@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>釉丸 × 墨窑枭雀 · 高定 3D 微型配饰方案（v3）</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif);
+    color: var(--foreground);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .top-bar h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .top-sub {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .viewport {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: #000000;
+    cursor: grab;
+    touch-action: none;
+    overflow: hidden;
+  }
+  .viewport.light-vp { background: #F7F6F2; }
+  .viewport:active { cursor: grabbing; }
+  .viewport canvas { width: 100%; height: 100%; display: block; }
+
+  .vp-tag {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 2.5px 8px;
+    border-radius: 999px;
+    pointer-events: none;
+    backdrop-filter: blur(8px);
+  }
+  .light-vp .vp-tag {
+    background: rgba(28, 27, 26, 0.06);
+    color: #55514B;
+  }
+  .dark-vp .vp-tag {
+    background: rgba(255, 255, 255, 0.10);
+    color: #CAC4BB;
+  }
+
+  .vp-clock {
+    position: absolute;
+    right: 14px;
+    top: 11px;
+    text-align: right;
+    pointer-events: none;
+    user-select: none;
+  }
+  .vp-clock .time {
+    font-size: 25px;
+    font-weight: 300;
+    letter-spacing: -1px;
+    color: #F5F2EC;
+    line-height: 1;
+  }
+  .vp-clock .sub {
+    font-size: 9.5px;
+    color: #847E76;
+    margin-top: 3px;
+  }
+
+  .vp-hint {
+    position: absolute;
+    right: 10px;
+    bottom: 9px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9px;
+    opacity: 0.62;
+    pointer-events: none;
+  }
+  .light-vp .vp-hint { color: #75716B; }
+  .dark-vp .vp-hint { color: #8A847C; }
+
+  .card-body {
+    padding: 11px 13px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    border-top: 1px solid var(--border);
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .card-num {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 600;
+    color: #D97736;
+    margin-right: 5px;
+  }
+  .card-pill {
+    font-size: 9.5px;
+    padding: 1.5px 6.5px;
+    border-radius: 999px;
+    background: rgba(217, 119, 54, 0.12);
+    color: #D97736;
+    white-space: nowrap;
+  }
+  .card-desc {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    line-height: 1.46;
+  }
+
+  .slot-bar {
+    margin-top: 12px;
+    padding: 11px 13px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 11px);
+    font-size: 11px;
+    color: var(--muted-foreground);
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .slot-bar { grid-template-columns: 1fr; }
+  }
+  .slot-bar strong { color: var(--foreground); }
+  code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: var(--foreground);
+  }
+</style>
+</head>
+<body>
+  <div class="top-bar">
+    <h1>釉丸 × 墨窑枭雀 · 高定微型配饰套装（v3 · 可交互 3D）</h1>
+    <span class="top-sub">仅限钛金 / 暖燕麦针织 / 暖琥珀釉瓷三类克制材质 · 自由组合槽位</span>
+  </div>
+
+  <div class="grid">
+    <!-- Look 01: 素釉晨雀 × 暖燕麦针织围巾 + 琥珀小铃铛 -->
+    <article class="card">
+      <div class="viewport light-vp" data-scene="0" data-yaw="0.24" data-pitch="0.10">
+        <span class="vp-tag">主屏瓷白 · 日常治愈配饰</span>
+        <canvas></canvas>
+        <span class="vp-hint">拖拽旋转 3D</span>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <div class="card-title"><span class="card-num">01</span>素釉晨雀 · 针织微围巾 + 琥珀铃铛</div>
+          <span class="card-pill">颈部槽位</span>
+        </div>
+        <div class="card-desc">暖燕麦细罗纹羊绒微围巾柔和环绕颈腹，一侧垂落短巾尾，配哑光钛金扣环与开槽暖琥珀陶铃，日常养宠温润治愈感拉满。</div>
+      </div>
+    </article>
+
+    <!-- Look 02: 釉丸 × 极简钛金头戴耳机（伴工/聆听语音态） -->
+    <article class="card">
+      <div class="viewport dark-vp" data-scene="1" data-yaw="-0.26" data-pitch="0.08">
+        <span class="vp-tag">背屏 OLED · 伴工 / 聆听态专属</span>
+        <div class="vp-clock">
+          <div class="time">21:22</div>
+          <div class="sub">釉丸 · 聆听中</div>
+        </div>
+        <canvas></canvas>
+        <span class="vp-hint">拖拽旋转 3D</span>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <div class="card-title"><span class="card-num">02</span>釉丸 Pro · 钛金头戴微耳机 + 琥珀光环</div>
+          <span class="card-pill">头戴槽位</span>
+        </div>
+        <div class="card-desc">极简拉丝钛金头梁与柔白耳罩轻贴双颊，耳壳外圈嵌入极细暖琥珀状态呼吸灯环；进入 <code>working / listening</code> 自动亮起。</div>
+      </div>
+    </article>
+
+    <!-- Look 03: 墨窑守夜枭雀 × 钛金细框圆镜 + 琥珀星环 -->
+    <article class="card">
+      <div class="viewport dark-vp" data-scene="2" data-yaw="0.22" data-pitch="0.08">
+        <span class="vp-tag">墨窑进化线 · 深夜代码审阅态</span>
+        <div class="vp-clock">
+          <div class="time">01:40</div>
+          <div class="sub">守夜枭 · 待拍板</div>
+        </div>
+        <canvas></canvas>
+        <span class="vp-hint">拖拽旋转 3D</span>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <div class="card-title"><span class="card-num">03</span>墨窑守夜枭 · 细框钛金圆镜 + 领扣</div>
+          <span class="card-pill">面部槽位</span>
+        </div>
+        <div class="card-desc">香槟拉丝钛金极细圆框眼镜 + 胸前深墨陶与暖琥珀双色小领扣，配头顶琥珀星环光珠，瞬间拉出“深夜首席代码审阅官”精致气场。</div>
+      </div>
+    </article>
+
+    <!-- Look 04: 金缮晴冠雀 × 暖燕麦小贝雷帽 + 琥珀陶领结 -->
+    <article class="card">
+      <div class="viewport light-vp" data-scene="3" data-yaw="-0.22" data-pitch="0.10">
+        <span class="vp-tag">金缮进化线 · 高频互动解锁</span>
+        <canvas></canvas>
+        <span class="vp-hint">拖拽旋转 3D</span>
+      </div>
+      <div class="card-body">
+        <div class="card-head">
+          <div class="card-title"><span class="card-num">04</span>金缮晴冠雀 · 羊绒贝雷帽 + 琥珀领结</div>
+          <span class="card-pill">帽饰 + 领结</span>
+        </div>
+        <div class="card-desc">微倾暖燕麦毛毡贝雷帽（顶缀一颗小暖琥珀陶蒂），搭配雕塑感暖琥珀釉面迷你领结与米玉温润瓷釉，兼具日系手办收藏感。</div>
+      </div>
+    </article>
+  </div>
+
+  <div class="slot-bar">
+    <div><strong>模块化配饰槽位设计：</strong>所有配饰均拆分为独立图层（<code>accHead</code> 帽/耳机、<code>accFace</code> 眼镜、<code>accNeck</code> 围巾/铃铛/领结），同一只釉丸与墨窑枭雀可自由混搭或随成就/伴工态自动穿戴。</div>
+    <div><strong>保持方向 A 克制红线：</strong>任意时刻建议最多同时启用 <strong>1~2 件</strong>微型配饰，确保小米 17 Pro 2.7 寸背屏远看剪影依然干净通透。</div>
+  </div>
+
+<script>
+(function () {
+  var VS = `#version 300 es
+  in vec2 aPos;
+  out vec2 vUv;
+  void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }`;
+
+  var FS = `#version 300 es
+  precision highp float;
+
+  in vec2 vUv;
+  out vec4 fragColor;
+
+  uniform vec2 uRes;
+  uniform int uScene;
+  uniform float uYaw;
+  uniform float uPitch;
+
+  mat2 rot(float a) {
+    float c = cos(a), s = sin(a);
+    return mat2(c, -s, s, c);
+  }
+
+  float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+
+  float noise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
+          mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
+      f.z);
+  }
+
+  float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+
+  float sdEllipsoid(vec3 p, vec3 r) {
+    float k0 = length(p / r);
+    float k1 = length(p / (r * r));
+    return k0 * (k0 - 1.0) / max(k1, 1e-5);
+  }
+
+  float sdCapsule(vec3 p, vec3 a, vec3 b, float ra, float rb) {
+    vec3 ba = b - a, pa = p - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
+  }
+
+  float sdTorus(vec3 p, vec2 t) {
+    vec2 q = vec2(length(p.xz) - t.x, p.y);
+    return length(q) - t.y;
+  }
+
+  float sdTorusXY(vec3 p, vec2 t) {
+    vec2 q = vec2(length(p.xy) - t.x, p.z);
+    return length(q) - t.y;
+  }
+
+  float sdTorusYZ(vec3 p, vec2 t) {
+    vec2 q = vec2(length(p.yz) - t.x, p.x);
+    return length(q) - t.y;
+  }
+
+  vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+
+  // 材质 ID：
+  // 1=素白瓷, 2=黑曜石玻璃眼, 3=暖琥珀高亮釉瓷, 4=暖石小爪, 5=暖燕麦针织/毛毡
+  // 6=发光暖琥珀光珠/灯环, 7=墨窑深石墨黑陶, 8=米玉金缮釉瓷, 9=地板
+  // 10=拉丝香槟钛金, 11=柔白耳机皮垫
+  vec2 mapPet(vec3 p, int scene) {
+    bool isOwl   = (scene == 2);
+    bool isJade  = (scene == 3);
+    float bodyMat = isJade ? 8.0 : 1.0;
+
+    // 1. 共同精修白瓷/米玉团雀主身（茶碗沉稳重心 + 柔润双颊）
+    float belly = sdEllipsoid(p - vec3(0.0, -0.22, 0.0), vec3(0.84, 0.72, 0.78));
+    float head  = sdEllipsoid(p - vec3(0.0, 0.24, 0.03), vec3(0.72, 0.66, 0.70));
+    float body  = smin(belly, head, 0.34);
+
+    vec3 ps = vec3(abs(p.x), p.y, p.z);
+    float cheeks = sdEllipsoid(ps - vec3(0.36, -0.02, 0.44), vec3(0.30, 0.24, 0.26));
+    body = smin(body, cheeks, 0.22);
+    body = smax(body, -(p.y + 0.90), 0.07);
+
+    // 眼窝微凹
+    float eyeSocket = length(ps - vec3(0.28, 0.17, 0.64)) - 0.135;
+    body = smax(body, -eyeSocket, 0.035);
+
+    vec2 res = vec2(body, bodyMat);
+
+    // 2. 羽冠或墨窑枭耳簇
+    if (isOwl) {
+      float earTuft = sdCapsule(ps, vec3(0.28, 0.68, 0.04), vec3(0.56, 1.06, -0.10), 0.15, 0.052);
+      res = opU(res, vec2(earTuft, 7.0));
+    } else if (!isJade) {
+      // 场景 0 & 1 保留精致三簇白瓷羽冠（在耳机头梁后方俏皮探出）
+      float t1 = sdCapsule(p, vec3(-0.04, 0.78, -0.04), vec3(-0.15, 1.08, -0.12), 0.10, 0.048);
+      float t2 = sdCapsule(p, vec3(0.05, 0.80, -0.06), vec3(0.15, 1.05, -0.14), 0.088, 0.044);
+      float t3 = sdCapsule(p, vec3(-0.01, 0.80, 0.03), vec3(0.02, 0.98, 0.04), 0.068, 0.034);
+      float tufts = smin(smin(t1, t2, 0.05), t3, 0.04);
+      res.x = smin(res.x, tufts, 0.06);
+    }
+
+    // 3. 雕塑感贴身短翼
+    vec3 pw = ps - vec3(0.76, -0.18, -0.02);
+    pw.xy *= rot(0.34);
+    pw.xz *= rot(-0.22);
+    float wing = sdEllipsoid(pw, vec3(0.17, 0.42, 0.32));
+    wing = smax(wing, -(pw.x + 0.10), 0.04);
+    if (isOwl) {
+      res = opU(res, vec2(wing, 7.0));
+    } else {
+      res.x = smin(res.x, wing, 0.035);
+    }
+
+    // 4. 翘尾
+    float tail = sdCapsule(p, vec3(0.0, -0.48, -0.68), vec3(0.14, -0.14, -1.06), 0.16, 0.082);
+    if (isOwl) {
+      res = opU(res, vec2(tail, 7.0));
+    } else {
+      res.x = smin(res.x, tail, 0.06);
+    }
+
+    // 5. 黑曜石玻璃双眸 & 暖琥珀圆喙 & 小陶爪
+    float eye = length(ps - vec3(0.28, 0.17, 0.645)) - 0.118;
+    res = opU(res, vec2(eye, 2.0));
+
+    vec3 pbk = p - vec3(0.0, 0.04, 0.745);
+    float beakTop = sdEllipsoid(pbk - vec3(0.0, 0.012, 0.0), vec3(0.105, 0.062, 0.10));
+    float beakBot = sdEllipsoid(pbk - vec3(0.0, -0.024, -0.015), vec3(0.072, 0.044, 0.078));
+    res = opU(res, vec2(smin(beakTop, beakBot, 0.028), 3.0));
+
+    float foot = sdEllipsoid(ps - vec3(0.22, -0.92, 0.18), vec3(0.12, 0.055, 0.16));
+    res = opU(res, vec2(foot, 4.0));
+
+    // ======================================================
+    // 高定微型配饰系统（按场景分别雕琢）
+    // ======================================================
+
+    // --- Look 01: 暖燕麦细罗纹羊绒微围巾 + 钛金扣环 + 开槽暖琥珀陶铃 ---
+    if (scene == 0) {
+      vec3 psc = p - vec3(0.0, -0.31, 0.02);
+      float ang = atan(psc.z, psc.x);
+      float rib = sin(ang * 34.0) * 0.009;
+      float scarfDrop = 0.09 * max(psc.z, 0.0);
+      // 主围巾圈（带轻微罗纹针织凹凸）
+      float scarfLoop = sdTorus(vec3(psc.x, (psc.y + scarfDrop) * 1.15, psc.z * 1.03), vec2(0.815, 0.115)) + rib;
+      // 左侧垂落短巾尾
+      vec3 pt = p - vec3(-0.34, -0.54, 0.74);
+      pt.xy *= rot(-0.16);
+      pt.yz *= rot(0.18);
+      float scarfTail = sdEllipsoid(pt, vec3(0.145, 0.25, 0.058)) + sin(pt.y * 42.0) * 0.005;
+      float scarf = smin(scarfLoop, scarfTail, 0.04);
+      res = opU(res, vec2(scarf, 5.0));
+
+      // 哑光拉丝钛金小挂环
+      float ringLoop = sdTorusXY(p - vec3(0.08, -0.44, 0.885), vec2(0.042, 0.012));
+      res = opU(res, vec2(ringLoop, 10.0));
+
+      // 开槽暖琥珀釉面小铃铛
+      vec3 pbl = p - vec3(0.08, -0.535, 0.885);
+      float bell = length(pbl) - 0.105;
+      // 铃铛底部极细音槽与腰线微凹
+      float slit = sdCapsule(pbl, vec3(-0.07, -0.085, 0.06), vec3(0.07, -0.085, 0.06), 0.016, 0.016);
+      bell = smax(bell, -slit, 0.012);
+      res = opU(res, vec2(bell, 3.0));
+    }
+
+    // --- Look 02: 极简拉丝钛金头戴微耳机 + 暖琥珀呼吸灯环 + 协同悬浮光珠 ---
+    if (scene == 1) {
+      // 头戴式拉丝钛金头梁（精致薄弧带，轻架头顶）
+      vec3 phb = p - vec3(0.0, 0.20, 0.06);
+      float band = sdTorusXY(vec3(phb.x * 0.96, phb.y * 1.02, phb.z * 0.70), vec2(0.825, 0.038));
+      band = smax(band, -(phb.y - 0.02), 0.02);
+      // 顶部柔软皮垫内衬
+      float padTop = sdTorusXY(vec3(phb.x * 0.96, (phb.y + 0.015) * 1.02, phb.z * 0.76), vec2(0.79, 0.028));
+      padTop = smax(padTop, -(phb.y - 0.56), 0.02);
+      res = opU(res, vec2(band, 10.0));
+      res = opU(res, vec2(padTop, 11.0));
+
+      // 双侧圆润工业风耳罩（柔白耳垫 + 钛金外壳 + 暖琥珀 LED 状态微光环）
+      vec3 pec = ps - vec3(0.755, 0.14, 0.06);
+      pec.xy *= rot(0.14);
+      float cushion = sdTorusYZ(pec - vec3(-0.02, 0.0, 0.0), vec2(0.185, 0.065));
+      float cupShell = sdEllipsoid(pec - vec3(0.055, 0.0, 0.0), vec3(0.095, 0.23, 0.23));
+      // 金属小连接臂
+      float yoke = sdCapsule(pec, vec3(0.11, 0.0, 0.0), vec3(0.08, 0.28, 0.0), 0.026, 0.022);
+      res = opU(res, vec2(cushion, 11.0));
+      res = opU(res, vec2(smin(cupShell, yoke, 0.02), 10.0));
+
+      // 外耳壳嵌入式暖琥珀 LED 呼吸灯环
+      float ledRing = sdTorusYZ(pec - vec3(0.132, 0.0, 0.0), vec2(0.125, 0.014));
+      res = opU(res, vec2(ledRing, 6.0));
+
+      // 悬浮协同暖琥珀光珠
+      float orb = length(p - vec3(0.0, 1.44, 0.02)) - 0.115;
+      res = opU(res, vec2(orb, 6.0));
+    }
+
+    // --- Look 03: 墨窑守夜枭 × 拉丝香槟钛金细框圆镜 + 胸前领扣 + 琥珀星环 ---
+    if (scene == 2) {
+      // 左右极细圆形金属镜框（微贴面部弧度）
+      vec3 pg = ps - vec3(0.285, 0.17, 0.785);
+      pg.xz *= rot(0.24);
+      float rim = sdTorusXY(pg, vec2(0.185, 0.0145));
+      // 鼻梁精致弧形微桥
+      float bridge = sdCapsule(p, vec3(-0.105, 0.20, 0.815), vec3(0.105, 0.20, 0.815), 0.013, 0.013);
+      // 细镜腿轻贴颊侧向后延伸
+      float temple = sdCapsule(ps, vec3(0.455, 0.19, 0.73), vec3(0.72, 0.22, 0.22), 0.013, 0.012);
+      float glasses = smin(smin(rim, bridge, 0.015), temple, 0.015);
+      res = opU(res, vec2(glasses, 10.0));
+
+      // 胸前极简深墨陶+暖琥珀小领结扣
+      vec3 pbt = ps - vec3(0.085, -0.36, 0.805);
+      pbt.xy *= rot(0.26);
+      float bowWing = sdEllipsoid(pbt, vec3(0.105, 0.062, 0.042));
+      float bowCenter = length(p - vec3(0.0, -0.36, 0.825)) - 0.046;
+      res = opU(res, vec2(bowWing, 7.0));
+      res = opU(res, vec2(bowCenter, 3.0));
+
+      // 头顶悬浮暖琥珀星环光珠
+      float orb = length(p - vec3(0.0, 1.44, 0.02)) - 0.115;
+      vec3 pr = p - vec3(0.0, 1.44, 0.02);
+      pr.yz *= rot(0.32);
+      pr.xy *= rot(-0.18);
+      float halo = sdTorus(pr, vec2(0.23, 0.016));
+      res = opU(res, vec2(orb, 6.0));
+      res = opU(res, vec2(halo, 6.0));
+    }
+
+    // --- Look 04: 金缮晴冠雀 × 俏皮斜戴暖燕麦贝雷帽 + 暖琥珀陶领结 ---
+    if (scene == 3) {
+      // 斜戴在左上方头顶的羊绒毛毡小贝雷帽
+      vec3 pht = p - vec3(-0.18, 0.86, 0.04);
+      pht.xy *= rot(-0.34);
+      pht.yz *= rot(-0.14);
+      float hatDome = sdEllipsoid(pht, vec3(0.44, 0.17, 0.42));
+      float hatRim  = sdTorus(pht - vec3(0.0, -0.06, 0.0), vec2(0.34, 0.055));
+      float beret   = smin(hatDome, hatRim, 0.06);
+      res = opU(res, vec2(beret, 5.0));
+
+      // 帽顶小暖琥珀釉面蒂珠
+      float stem = sdCapsule(pht, vec3(0.0, 0.14, 0.0), vec3(0.04, 0.25, -0.02), 0.032, 0.044);
+      res = opU(res, vec2(stem, 3.0));
+
+      // 胸前暖琥珀雕塑迷你领结 + 极细拉丝钛金胸环
+      vec3 pbn = ps - vec3(0.095, -0.35, 0.805);
+      pbn.xy *= rot(0.24);
+      float bowLobe = sdEllipsoid(pbn, vec3(0.115, 0.068, 0.048));
+      float bowMid  = length(p - vec3(0.0, -0.35, 0.825)) - 0.05;
+      res = opU(res, vec2(smin(bowLobe, bowMid, 0.02), 3.0));
+
+      // 精致钛金细项圈线
+      vec3 pc = p - vec3(0.0, -0.28, 0.0);
+      float neckWire = sdTorus(vec3(pc.x, pc.y + 0.09 * max(pc.z, 0.0), pc.z * 1.02), vec2(0.815, 0.013));
+      res = opU(res, vec2(neckWire, 10.0));
+    }
+
+    return res;
+  }
+
+  vec2 map(vec3 p) {
+    vec2 d = mapPet(p, uScene);
+    vec2 fl = vec2(p.y + 0.955, 9.0);
+    return opU(d, fl);
+  }
+
+  vec3 calcNormal(vec3 p, float matId) {
+    vec2 e = vec2(0.0012, -0.0012);
+    vec3 n = normalize(
+      e.xyy * map(p + e.xyy).x +
+      e.yyx * map(p + e.yyx).x +
+      e.yxy * map(p + e.yxy).x +
+      e.xxx * map(p + e.xxx).x
+    );
+    // 瓷釉与毛毡微表面颗粒质感
+    if (matId == 1.0 || matId == 7.0 || matId == 8.0) {
+      float g1 = noise3(p * 42.0);
+      float g2 = noise3(p * 42.0 + vec3(3.1, 1.7, 2.3));
+      float g3 = noise3(p * 42.0 + vec3(5.2, 4.1, 0.9));
+      n = normalize(n + (vec3(g1, g2, g3) - 0.5) * 0.015);
+    } else if (matId == 5.0) {
+      float f1 = noise3(p * 75.0);
+      float f2 = noise3(p * 75.0 + vec3(2.4, 5.1, 1.3));
+      float f3 = noise3(p * 75.0 + vec3(6.1, 0.8, 3.7));
+      n = normalize(n + (vec3(f1, f2, f3) - 0.5) * 0.055);
+    }
+    return n;
+  }
+
+  float calcAO(vec3 pos, vec3 nor) {
+    float occ = 0.0, sca = 1.0;
+    for (int i = 0; i < 6; i++) {
+      float h = 0.018 + 0.11 * float(i) / 5.0;
+      float d = map(pos + h * nor).x;
+      occ += (h - d) * sca;
+      sca *= 0.72;
+    }
+    return clamp(1.0 - 2.4 * occ, 0.0, 1.0);
+  }
+
+  float calcSoftShadow(vec3 ro, vec3 rd, float mint, float maxt, float k) {
+    float res = 1.0, t = mint;
+    for (int i = 0; i < 28; i++) {
+      float h = map(ro + rd * t).x;
+      res = min(res, k * h / t);
+      t += clamp(h, 0.02, 0.20);
+      if (res < 0.005 || t > maxt) break;
+    }
+    return clamp(res, 0.0, 1.0);
+  }
+
+  float calcSSS(vec3 p, vec3 l) {
+    float s1 = clamp(map(p + l * 0.14).x / 0.14, 0.0, 1.0);
+    float s2 = clamp(map(p + l * 0.30).x / 0.30, 0.0, 1.0);
+    return (s1 + s2) * 0.5;
+  }
+
+  vec3 renderRay(vec2 uv) {
+    bool isDark = (uScene == 1 || uScene == 2);
+    vec3 bgCol = isDark ? vec3(0.0) : mix(vec3(0.925, 0.910, 0.882), vec3(0.975, 0.970, 0.955), clamp(uv.y * 0.7 + 0.55, 0.0, 1.0));
+
+    float camDist = isDark ? 7.20 : 6.30;
+    vec3 ta = isDark ? vec3(0.0, 0.24, 0.0) : vec3(0.0, 0.07, 0.0);
+    vec3 ro = vec3(0.0, 0.28, camDist);
+    ro.yz *= rot(-uPitch);
+    ro.xz *= rot(uYaw);
+    ro += ta;
+
+    vec3 cw = normalize(ta - ro);
+    vec3 cu = normalize(cross(cw, vec3(0.0, 1.0, 0.0)));
+    vec3 cv = cross(cu, cw);
+    vec3 rd = normalize(uv.x * cu + uv.y * cv + 2.35 * cw);
+
+    float t = 0.0, matId = -1.0;
+    for (int i = 0; i < 88; i++) {
+      vec3 p = ro + rd * t;
+      vec2 h = map(p);
+      if (h.x < 0.0012) { matId = h.y; break; }
+      t += h.x;
+      if (t > 13.0) break;
+    }
+
+    vec3 col = bgCol;
+
+    if (matId > 0.0) {
+      vec3 p = ro + rd * t;
+      vec3 n = calcNormal(p, matId);
+      vec3 v = -rd;
+
+      if (matId == 9.0) {
+        float distC = length(p.xz);
+        float sh = calcSoftShadow(p + vec3(0, 0.01, 0), normalize(vec3(-0.55, 0.92, 0.52)), 0.03, 3.2, 5.5);
+        float ao = calcAO(p, n);
+        if (isDark) {
+          float spot = exp(-distC * distC * 1.35);
+          float bgRad = length(uv - vec2(0.0, -0.02));
+          vec3 backHalo = vec3(0.92, 0.56, 0.26) * exp(-bgRad * bgRad * 3.8) * 0.055;
+          col = backHalo + vec3(0.88, 0.52, 0.24) * (spot * ao * 0.16) * (0.45 + 0.55 * sh);
+        } else {
+          float fade = smoothstep(2.4, 0.35, distC);
+          float shadowStrength = mix(1.0, 0.62 + 0.38 * sh * ao, fade);
+          col = mix(bgCol, vec3(0.955, 0.947, 0.930) * shadowStrength, fade);
+        }
+        return col;
+      }
+
+      vec3 albedo = vec3(0.95, 0.93, 0.89);
+      float rough = 0.40, specStr = 0.24, sssStr = 0.22, metallic = 0.0;
+
+      if (matId == 1.0) {
+        albedo = vec3(0.96, 0.94, 0.90);
+        if (uScene != 2) {
+          vec3 ps = vec3(abs(p.x), p.y, p.z);
+          float blush = exp(-dot(ps - vec3(0.42, 0.01, 0.58), ps - vec3(0.42, 0.01, 0.58)) * 18.0);
+          albedo = mix(albedo, vec3(0.94, 0.70, 0.60), blush * 0.30);
+        }
+      } else if (matId == 2.0) {
+        albedo = vec3(0.018, 0.016, 0.016); rough = 0.04; specStr = 1.25; sssStr = 0.0;
+      } else if (matId == 3.0) {
+        albedo = vec3(0.68, 0.175, 0.032); rough = 0.15; specStr = 0.72; sssStr = 0.28;
+      } else if (matId == 4.0) {
+        albedo = vec3(0.58, 0.50, 0.43); rough = 0.45; specStr = 0.18; sssStr = 0.05;
+      } else if (matId == 5.0) {
+        // 暖燕麦羊绒针织 / 哑光毛毡（线性空间偏暖燕麦驼色，与白瓷形成温润层次对比）
+        albedo = vec3(0.56, 0.46, 0.36); rough = 0.86; specStr = 0.05; sssStr = 0.06;
+      } else if (matId == 6.0) {
+        float fres = pow(1.0 - max(dot(n, v), 0.0), 2.2);
+        vec3 core = mix(vec3(0.95, 0.30, 0.06), vec3(1.45, 0.72, 0.24), 0.35 + 0.45 * max(dot(n, normalize(vec3(-0.4, 0.7, 0.6))), 0.0));
+        return core + vec3(1.0, 0.48, 0.16) * fres * 0.50;
+      } else if (matId == 7.0) {
+        albedo = vec3(0.11, 0.10, 0.095); rough = 0.44; specStr = 0.30; sssStr = 0.03;
+      } else if (matId == 8.0) {
+        // 金缮暖米玉瓷釉 + 腹际极细暖琥珀金缮细纹
+        albedo = vec3(0.96, 0.90, 0.79);
+        vec3 ps = vec3(abs(p.x), p.y, p.z);
+        float blush = exp(-dot(ps - vec3(0.42, 0.01, 0.58), ps - vec3(0.42, 0.01, 0.58)) * 18.0);
+        albedo = mix(albedo, vec3(0.93, 0.68, 0.56), blush * 0.32);
+        // 腹侧极细金缮纹理
+        float kintsugi = exp(-pow((p.y + 0.58 - 0.12 * sin(p.x * 2.8)) * 44.0, 2.0)) * smoothstep(0.55, 0.32, abs(p.x)) * step(0.25, p.z);
+        albedo = mix(albedo, vec3(0.72, 0.26, 0.06), kintsugi * 0.85);
+        rough = mix(0.38, 0.14, kintsugi);
+        specStr = mix(0.26, 0.85, kintsugi);
+        sssStr = 0.26;
+      } else if (matId == 10.0) {
+        // 拉丝香槟钛金（Apple 工业金属质感）
+        albedo = vec3(0.76, 0.69, 0.60); rough = 0.22; specStr = 1.15; sssStr = 0.0; metallic = 0.82;
+      } else if (matId == 11.0) {
+        // 耳机柔白蛋白皮耳垫
+        albedo = vec3(0.88, 0.84, 0.79); rough = 0.58; specStr = 0.14; sssStr = 0.08;
+      }
+
+      float ao = calcAO(p, n);
+      vec3 l1 = normalize(vec3(-0.62, 0.82, 0.68));
+      float sh1 = calcSoftShadow(p + n * 0.008, l1, 0.02, 2.8, 6.5);
+      float diff1 = max(dot(n, l1), 0.0);
+      float wrap1 = clamp((dot(n, l1) + 0.28) / 1.28, 0.0, 1.0);
+      vec3 h1 = normalize(l1 + v);
+      float specExp = mix(190.0, 12.0, rough * rough);
+      float spec1 = pow(max(dot(n, h1), 0.0), specExp) * specStr;
+
+      vec3 l2 = normalize(vec3(0.82, 0.22, 0.52));
+      float diff2 = clamp((dot(n, l2) + 0.35) / 1.35, 0.0, 1.0);
+      vec3 h2 = normalize(l2 + v);
+      float spec2 = pow(max(dot(n, h2), 0.0), specExp * 0.6) * specStr * 0.35;
+
+      vec3 lRim = normalize(vec3(-0.45, 0.58, -0.78));
+      float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.2);
+      float rimMask = clamp(dot(n, lRim) * 0.6 + 0.55, 0.0, 1.0);
+      float rimIntensity = isDark ? 0.62 : 0.24;
+
+      float bounce = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0) * smoothstep(0.6, -0.9, p.y);
+
+      vec3 lightCol = vec3(0.0);
+      vec3 keyTint = isDark ? vec3(1.02, 0.96, 0.90) : vec3(1.00, 0.98, 0.95);
+      vec3 specTint = mix(keyTint, albedo * keyTint * 1.3, metallic);
+
+      lightCol += albedo * (1.0 - metallic * 0.65) * keyTint * (mix(diff1, wrap1, 0.45) * (0.35 + 0.65 * sh1) * (isDark ? 0.92 : 0.86));
+      lightCol += specTint * spec1 * (0.25 + 0.75 * sh1);
+      lightCol += specTint * spec2 * ao;
+
+      lightCol += albedo * vec3(0.90, 0.91, 0.94) * diff2 * (isDark ? 0.16 : 0.28) * ao;
+      lightCol += albedo * (isDark ? vec3(0.11, 0.10, 0.09) : vec3(0.28, 0.27, 0.25)) * ao;
+
+      vec3 bounceTint = isDark ? vec3(0.75, 0.45, 0.22) : vec3(0.95, 0.88, 0.80);
+      lightCol += albedo * bounceTint * bounce * (isDark ? 0.22 : 0.16) * ao;
+
+      if (sssStr > 0.0) {
+        float sss = calcSSS(p, l1);
+        lightCol += albedo * vec3(1.0, 0.78, 0.58) * sss * sssStr * 0.28;
+      }
+
+      vec3 rimTint = (matId == 7.0) ? vec3(0.95, 0.86, 0.76) : mix(vec3(1.0, 0.95, 0.88), albedo * 1.4, metallic);
+      lightCol += rimTint * fresnel * rimMask * rimIntensity * (0.4 + 0.6 * ao);
+
+      // 金属拉丝环境反射
+      if (metallic > 0.5) {
+        vec3 rDir = reflect(rd, n);
+        float env = smoothstep(-0.2, 0.8, rDir.y) * 0.45 + 0.15;
+        lightCol += albedo * env * metallic * ao;
+      }
+
+      if (isDark) {
+        vec3 orbPos = vec3(0.0, 1.44, 0.02);
+        vec3 toOrb = orbPos - p;
+        float dOrb = length(toOrb);
+        vec3 lOrb = toOrb / max(dOrb, 0.001);
+        float atten = 1.0 / (0.20 + dOrb * dOrb * 1.35);
+        float orbDiff = max(dot(n, lOrb), 0.0);
+        vec3 hOrb = normalize(lOrb + v);
+        float orbSpec = pow(max(dot(n, hOrb), 0.0), mix(90.0, 14.0, rough)) * specStr * 0.85;
+        lightCol += (albedo * orbDiff + orbSpec) * vec3(1.0, 0.42, 0.10) * atten * 1.05;
+      }
+
+      if (matId == 2.0) {
+        vec3 rDir = reflect(rd, n);
+        float win1 = smoothstep(0.915, 0.955, dot(rDir, normalize(vec3(-0.46, 0.54, 0.70))));
+        float win2 = smoothstep(0.972, 0.992, dot(rDir, normalize(vec3(0.42, -0.26, 0.86))));
+        float lowerWarm = smoothstep(0.55, 0.92, dot(rDir, normalize(vec3(0.0, -0.65, 0.75))));
+        lightCol += vec3(1.0, 0.99, 0.97) * win1 * 1.35;
+        lightCol += vec3(0.96, 0.92, 0.88) * win2 * 0.55;
+        lightCol += vec3(0.58, 0.34, 0.18) * lowerWarm * 0.18;
+      }
+
+      col = lightCol;
+    }
+
+    if (isDark) {
+      vec3 orbPos = vec3(0.0, 1.44, 0.02);
+      vec3 oc = orbPos - ro;
+      float proj = dot(oc, rd);
+      if (proj > 0.0 && (matId < 0.0 || proj < t + 0.15)) {
+        float distRay = length(oc - rd * proj);
+        float glow = exp(-distRay * distRay * 14.0) * 0.36 + exp(-distRay * distRay * 3.5) * 0.08;
+        col += vec3(1.0, 0.44, 0.12) * glow;
+      }
+      if (matId < 0.0) {
+        float rad = length(uv - vec2(0.0, -0.02));
+        col += vec3(0.92, 0.56, 0.26) * exp(-rad * rad * 3.8) * 0.055;
+      }
+    }
+
+    return col;
+  }
+
+  vec3 aces(vec3 x) {
+    float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
+
+  void main() {
+    vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+    vec2 px = vec2(0.25) / uRes.y;
+    vec3 col = 0.25 * (
+      renderRay(p + vec2(-px.x, -px.y)) +
+      renderRay(p + vec2( px.x, -px.y)) +
+      renderRay(p + vec2(-px.x,  px.y)) +
+      renderRay(p + vec2( px.x,  px.y))
+    );
+    col = pow(aces(col * 1.06), vec3(1.0 / 2.2));
+    fragColor = vec4(col, 1.0);
+  }`;
+
+  function compile(gl, type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error('Shader error:', gl.getShaderInfoLog(s));
+      return null;
+    }
+    return s;
+  }
+
+  function initViewport(vp) {
+    var canvas = vp.querySelector('canvas');
+    var gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+    if (!gl) return;
+    var prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    var buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    var uRes = gl.getUniformLocation(prog, 'uRes');
+    var uScene = gl.getUniformLocation(prog, 'uScene');
+    var uYaw = gl.getUniformLocation(prog, 'uYaw');
+    var uPitch = gl.getUniformLocation(prog, 'uPitch');
+
+    var scene = parseInt(vp.dataset.scene, 10) || 0;
+    var yaw = parseFloat(vp.dataset.yaw) || 0.22;
+    var pitch = parseFloat(vp.dataset.pitch) || 0.08;
+
+    function draw() {
+      var rect = vp.getBoundingClientRect();
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var w = Math.max(240, Math.round((rect.width || 330) * dpr));
+      var h = Math.max(240, Math.round((rect.height || 330) * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(prog);
+      gl.uniform2f(uRes, w, h);
+      gl.uniform1i(uScene, scene);
+      gl.uniform1f(uYaw, yaw);
+      gl.uniform1f(uPitch, pitch);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.finish();
+    }
+
+    draw();
+
+    var dragging = false, lx = 0, ly = 0;
+    vp.addEventListener('pointerdown', function (e) {
+      dragging = true; lx = e.clientX; ly = e.clientY;
+      vp.setPointerCapture(e.pointerId);
+    });
+    vp.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      yaw += (e.clientX - lx) * 0.012;
+      pitch = Math.max(-0.35, Math.min(0.55, pitch + (e.clientY - ly) * 0.008));
+      lx = e.clientX; ly = e.clientY;
+      draw();
+    });
+    vp.addEventListener('pointerup', function () { dragging = false; });
+    vp.addEventListener('pointercancel', function () { dragging = false; });
+  }
+
+  document.querySelectorAll('.viewport').forEach(initViewport);
+})();
+</script>
+</body>
+</html>

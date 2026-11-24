@@ -1,21 +1,38 @@
 # 釉丸（Youwan）· M1 宠物形象与 Rive 资产交付规范
 
-> 定稿方案：**01 釉丸（瓷釉银喉团雀）+ 03 润石协同态暖琥珀微珠**  
-> 可视化规范板：[`youwan-spec-v1.html`](./youwan-spec-v1.html)  
-> 契约对齐基准：[`docs/DESIGN_SYSTEM.md`](../../docs/DESIGN_SYSTEM.md)、[`docs/TECH_STACK.md`](../../docs/TECH_STACK.md)
+> **状态**：**M1 已定稿（Signed Off）**  
+> **定稿方案**：**釉丸 Pro（瓷釉银喉团雀）+ 墨窑 · 守夜枭雀窑变线 + 模块化高定微配饰**  
+> **3D 棚拍精修定稿**：[`high-craft-v2.html`](./high-craft-v2.html) · [`youwan-accessories-v3.html`](./youwan-accessories-v3.html)  
+> **9 表情与成长总表**：[`youwan-spec-v1.html`](./youwan-spec-v1.html) · [`evolution-paths-v1.html`](./evolution-paths-v1.html)  
+> **契约对齐基准**：[`docs/DESIGN_SYSTEM.md`](../../docs/DESIGN_SYSTEM.md)、[`docs/TECH_STACK.md`](../../docs/TECH_STACK.md)
 
 ---
 
-## 1. 角色设计定调
+## 1. 角色设计定调与高定 3D→Rive 制作管线
 
 - **中文名 / 代号**：釉丸（`Youwan` / `Porcelain Wren`）
-- **核心气质**：温润极简的日系窑变白瓷银喉团雀，兼具活物陪伴治愈感与高端消费电子桌面摆件气质。
-- **材质规范（无硬描边）**：
-  - 严禁使用黑色外轮廓硬描边（AOD 极细息屏线稿模式除外）。
-  - 依靠「左上 35° 定向漫反射主高光 + 暖灰体积过渡 + 底部桌面暖色环境反射 + 黑曜石玻璃双高光瞳孔」构建 3D 磨砂软胶/陶瓷微立体质感。
+- **核心气质**：日系窑变白瓷 / 黑陶手办级银喉团雀，茶碗般沉稳微梨形体态（非扁平几何圆球），带内凹眼窝柔影、蛋壳磨砂瓷微颗粒与柔光箱黑曜石玻璃瞳。
+- **高定渲染落地管线（已升级）**：
+  - 放弃纯手写扁平矢量，采用 **Blender Cycles 3D 棚拍分件渲染（头身 / 双翼 / 羽冠或枭耳 / 翘尾 / 眼瞳 / 琥珀喙 / 配饰独立 PNG/WebP 透明分件）→ 导入 Rive 进行 2D Mesh 网格变形与骨骼绑定**；
+  - 既保留真正 ¥499 级陶瓷手办的次表面散射、环境遮蔽（AO）与微磨砂质感，又维持 `.riv` 轻量体积与 60fps 交互。
 - **单一强调色法则（`#D97736`）**：
-  - 日常态：仅由**暖琥珀圆润小喙**（以及成年态极简胸扣微珠）承担视觉焦点；
-  - Agent 协同态（`working / waiting_decision / listening`）：浮现**头顶/侧上方悬浮暖琥珀微珠或极简声波**，让用户在办公桌反扣手机时无需读字即可扫一眼感知 Agent 状态。
+  - 日常态：仅由**暖琥珀高亮釉瓷小喙**及颈部铃铛/领结承担主焦点；
+  - Agent 协同态（`working / waiting_decision / listening`）：浮现**头顶悬浮暖琥珀微珠（墨窑分支带星环）或耳机暖琥珀 LED 呼吸灯环**，远看即可一眼感知 Agent 状态。
+
+---
+
+## 1.5 窑变成长路径与模块化微型配饰扩展（预留契约）
+
+为增强长期养成羁绊同时实现 **9 种表情动画 100% 共享复用**，建议在主线程协议扩展时预留以下可选数值槽位（默认均为 `0`，完全向后兼容 M1 基线）：
+
+| 扩展 Input | 类型 / 取值 | 说明（与基础团雀共享同一骨架与 9 表情动画） |
+| :--- | :--- | :--- |
+| `evolutionPath` | Number (`0~3`) | `0` 素釉晨雀（默认白瓷双簇羽冠） / `1` 墨窑守夜枭雀（高频伴工/深夜拍板：黑陶双耳簇+黑陶翼尾+星环微珠） / `2` 金缮晴冠雀（高频喂养/聊宠：暖米玉釉+腹际金缮纹） / `3` 云团静眠雀（佛系挂机） |
+| `accHead` | Number (`0~2`) | `0` 无 / `1` 极简拉丝钛金头戴微耳机（带琥珀灯环，伴工/聆听可自动穿戴） / `2` 暖燕麦羊绒贝雷帽（顶缀琥珀蒂珠） |
+| `accFace` | Number (`0~1`) | `0` 无 / `1` 香槟拉丝钛金极细圆框眼镜（适配墨窑守夜枭深夜审阅态） |
+| `accNeck` | Number (`0~3`) | `0` 无 / `1` 暖燕麦罗纹微围巾+琥珀陶铃 / `2` 米白细绳+琥珀陶珠坠 / `3` 暖琥珀（或墨陶双色）迷你领结 |
+
+> **方向 A 极简配饰红线**：任意时刻仅允许同时佩戴 **1~2 件**微型配饰；材质严格限定于**拉丝香槟钛金、暖燕麦针织/毛毡、深石墨黑陶、暖琥珀釉瓷 `#D97736`**，不引入高饱和多色杂饰。
 
 ---
 
@@ -60,8 +77,11 @@ PetStage (512×512)
 │   ├── Face_LookRig           # 受 lookX/lookY 约束的 2.5D 球面视差组
 │   │   ├── Blush_L / Blush_R # 0.7× 视差跟随
 │   │   ├── Eyes_Group         # 1.0× 跟随（含自然随机眨眼层 + 9 态眼型切换）
-│   │   └── Beak_Amber_Group   # 0.85× 跟随（闭合 / 开心微张 / 饥饿圆口 / 说话开合）
-│   └── Adult_Chest_Bead       # stage == 3 专属胸口暖琥珀微珠
+│   │   ├── Beak_Amber_Group   # 0.85× 跟随（闭合 / 开心微张 / 饥饿圆口 / 说话开合）
+│   │   └── Acc_Face_Slot      # accFace: 0 无 / 1 香槟钛金细框圆镜（跟随 Face_LookRig）
+│   ├── Acc_Head_Slot          # accHead: 0 无 / 1 钛金头戴微耳机 / 2 暖燕麦贝雷帽
+│   ├── Acc_Neck_Slot          # accNeck: 0 无 / 1 针织微围巾+琥珀铃 / 2 细绳琥珀坠 / 3 迷你领结
+│   └── Adult_Chest_Bead       # stage == 3 且 accNeck == 0 时默认显示
 └── AOD_Wireframe_Group        # isAod == true 独占层（其余所有层强制 opacity=0）
 ```
 
@@ -108,3 +128,24 @@ PetStage (512×512)
 3. **M2 真机 WASM 降级导出规范（仅当背屏 WebView 禁用 WASM 时启用）**：
    - 从同一份 `.riv` 工程按 `320 × 320 px`、`15 fps`、透明底导出 6 组循环轻量 WebP（`idle / happy / hungry / sleepy / working / waiting_decision`）+ 1 张静态 `aod.png`（`< 8 KB`）；
    - 单文件目标 `< 45 KB`，全套降级资源总计 `< 280 KB`，由 `apps/rearscreen` 叠合 CSS 轻触弹性层与 `isDarkCanvas` 棚拍阴影无缝兜底。
+
+---
+
+## 6. M1 定稿资产清单与交接摘要
+
+### 6.1 本目录产出清单（`design/pet-concepts/`）
+
+| 文件 | 定位 |
+| :--- | :--- |
+| [`youwan-rive-spec.md`](./youwan-rive-spec.md) | **唯一真相源规范文档**：角色定调、3D→Rive 管线、双底光影 Tokens、`PetStateMachine` 契约与扩展槽位 |
+| [`high-craft-v2.html`](./high-craft-v2.html) | **3D 雕塑定稿展板**：可交互 WebGL2 PBR 棚拍对照（釉丸 Pro 瓷白/纯黑 + 墨窑守夜枭雀） |
+| [`youwan-accessories-v3.html`](./youwan-accessories-v3.html) | **高定微配饰定稿展板**：可交互 3D 配饰 4 套方案（针织围巾+琥珀铃、钛金微耳机、细框圆镜、羊绒贝雷帽+领结） |
+| [`youwan-spec-v1.html`](./youwan-spec-v1.html) | **MVP 9 表情与 4 成长阶段总表**：含 `mood 0~8` 双底切换校验、`stage 0~3` 与 AOD 息屏线稿规范 |
+| [`evolution-paths-v1.html`](./evolution-paths-v1.html) | **4 条窑变成长路径概念表**：素釉晨雀 / 墨窑守夜枭雀 / 金缮晴冠雀 / 云团静眠雀 |
+| [`concepts-v1.html`](./concepts-v1.html) | 初轮 4 物种概念横评归档 |
+
+### 6.2 给主线程工程侧的对接建议（不阻塞 M1，按需排期）
+
+1. **M1 基线零破坏**：Rive 资产继续严格遵守现有 `PetStage` / `PetStateMachine` 8 项标准 Inputs（`mood / stage / isDarkCanvas / isAod / tapTrigger / feedTrigger / lookX / lookY`）。
+2. **协议预留扩展**：若主线程在后续版本中引入窑变分支与配饰系统，建议在 `PocketPetState` / `PocketPetSnapshot` 中以可选数值字段扩展 `evolutionPath?: 0 | 1 | 2 | 3` 与 `accessories?: { head: number; face: number; neck: number }`（缺省按 `0` 处理，完全兼容现有 Golden Tests）。
+3. **3D 资产分件清单（Blender → Rive）**：按 2×（`1024×1024`）透明底分件导出 `body_{white,ink,jade}.webp`、`wing_{l,r}_{white,ink}.webp`、`tuft_white.webp`、`ear_ink_{l,r}.webp`、`tail_{white,ink}.webp`、`eyes_obsidian.webp`、`beak_amber_{closed,open,round}.webp`、`orb_amber.webp`、`acc_{scarf_bell,headphone,glasses,beret,bow}.webp`，进入 Rive 搭建 2D Mesh 与骨骼约束。

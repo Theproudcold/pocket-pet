@@ -14,10 +14,10 @@
 - [x] 补齐方向 A 完整双端高保真界面（主屏客厅/决策中心/照料与商店/设备联动校准/语音字幕 + 背屏常态/工作/审批/多选/语音/AOD）
 
 ## M2 · Flutter 双端主屏 App 与硬件延伸真机联调
-- [x] 初始化 `apps/mobile` Flutter（Android + iOS）工程骨架与方向 A 客厅主屏（待 M2 接入 Drift SQLite、Riverpod、GoRouter 与正式 Rive `.riv` 资产）
-- [ ] 实现 Android 极薄原生层：零引擎唤醒的 `ContentProvider`（`content://com.pocketpet.provider/*`）与背屏 MAML 双通道导出（Download 引导 + Shizuku 可选一键写入）
-- [ ] 实现 iOS 极薄原生层：WidgetKit 桌面小组件与 Live Activities / 灵动岛伴工态和决策提醒
-- [ ] 小米 17 Pro 真机实测：免 Root 替换上屏、Rive WASM 帧率与内存摸底（含降级预案验证）、触控热区、息屏恢复、AOD 防烧屏偏移
+- [x] 初始化 `apps/mobile` Flutter（Android + iOS）工程骨架、共享 `pocket_pet.db`（WAL 模式 SQLite）持久化与 App 生命周期离线动作合并
+- [x] 实现 Android 极薄原生层：零引擎唤醒的 `ContentProvider`（`content://com.pocketpet.provider/*`）、线性马达波形驱动与背屏 MAML 双通道导出（Download 引导 + Shizuku 检测写入），已通过 Android Debug APK 完整编译验证
+- [x] 实现 iOS 极薄原生层：App Group 快照同步、WidgetKit/Live Activities（灵动岛）共享契约、Deep Link 与 Taptic Engine 触觉桥接
+- [ ] 小米 17 Pro / iPhone 真机实测：免 Root 替换上屏、Rive WASM 帧率与内存摸底（含降级预案验证）、触控热区、息屏恢复、AOD 防烧屏偏移与灵动岛真机联调
 
 ## M3 · Mac 协同桥接、AI 决策中心与双路语音
 - [ ] 实现 `apps/mac-bridge`（Fastify + `ws` + Bearer Token 二维码配对 + 通用 Webhook / Claude Code Hooks / 内置轻量 MCP Server）

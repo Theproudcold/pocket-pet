@@ -1,35 +1,113 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  小米 17 Pro 妙享背屏 MAML 模板（免 Root 替换 / REAREye 通用）
-  主屏 App 导出时会替换 {{CANVAS_WIDTH}} / {{CANVAS_HEIGHT}} 校准参数。
-  通过自有 ContentProvider（content://com.pocketpet.provider/state）直接供数，不依赖第三方 UriRoute。
+  小米 17 Pro（HyperOS 3/4）妙享背屏 MAML 模板（真机实测规范版 · 实时双向联动）
+  - 根标签 <Widget version="2" scaleByDensity="false" transparentSurface="true">
+  - 单文件内联页面置于包内 web/index.html（web/ 文件数 = 1，严守 <=5 防黑屏红线）
+  - 通过自有 ContentProvider（content://com.pocketpet.provider/*）零外部中间件实时双向同步
 -->
-<Lockscreen version="1" frameRate="30" screenWidth="{{CANVAS_WIDTH}}" screenHeight="{{CANVAS_HEIGHT}}">
+<Widget
+  version="2"
+  frameRate="30"
+  scaleByDensity="false"
+  screenWidth="{{CANVAS_WIDTH}}"
+  screenHeight="{{CANVAS_HEIGHT}}"
+  transparentSurface="true"
+  useVariableUpdater="DateTime.Minute">
+
+  <Var name="rear_action_type" type="string" expression="'pet_tap'" const="true" />
+  <Var name="rear_action_payload" type="string" expression="''" const="true" />
+  <Var name="rear_haptic_pattern" type="string" expression="'pet_tap'" const="true" />
+
   <VariableBinders>
+    <!-- 零 Flutter Engine 冷启直读最新宠物状态快照；查询完成瞬间自动推送给 WebView -->
     <ContentProviderBinder
       name="pocketPetState"
       uri="content://com.pocketpet.provider/state"
       columns="snapshot_json"
-      countName="has_snapshot"
-      dependency="trigger_refresh">
+      countName="has_snapshot">
       <Variable name="snapshot_json" type="string" column="snapshot_json" row="0" />
+      <Trigger>
+        <WebViewCommand
+          target="wv"
+          command="runjs"
+          params="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'" />
+      </Trigger>
+    </ContentProviderBinder>
+
+    <!-- 背屏触控动作回写队列（按需触发，同时唤醒主屏 App 实时回流结算） -->
+    <ContentProviderBinder
+      name="pocketPetAction"
+      uriExp="'content://com.pocketpet.provider/action?type=' + @rear_action_type + '&amp;payload=' + @rear_action_payload"
+      columns="ok"
+      queryAtStart="false">
+      <Variable name="action_ok" type="number" column="ok" row="0" />
+    </ContentProviderBinder>
+
+    <!-- 背屏线性马达波形触发（按需触发） -->
+    <ContentProviderBinder
+      name="pocketPetHaptic"
+      uriExp="'content://com.pocketpet.provider/haptic?pattern=' + @rear_haptic_pattern"
+      columns="ok"
+      queryAtStart="false">
+      <Variable name="haptic_ok" type="number" column="ok" row="0" />
     </ContentProviderBinder>
   </VariableBinders>
 
+  <Rectangle x="0" y="0" w="#view_width" h="#view_height" fillColor="#000000" />
+
   <WebView
-    name="pocketPetView"
+    name="wv"
     x="0"
     y="0"
-    w="{{CANVAS_WIDTH}}"
-    h="{{CANVAS_HEIGHT}}"
-    uri="file:///android_asset/index.html"
+    w="#view_width"
+    h="#view_height"
+    local="true"
+    cachePage="true"
     useNetwork="false"
-    transparent="false" />
+    uri="web/index.html">
+    <!-- window.maml.doAction 触发的是 WebView 内部的 Triggers -->
+    <Triggers>
+      <Trigger action="rear_sync">
+        <BinderCommand name="pocketPetState" command="refresh" />
+      </Trigger>
+      <Trigger action="rear_action">
+        <BinderCommand name="pocketPetAction" command="refresh" />
+      </Trigger>
+      <Trigger action="rear_haptic">
+        <BinderCommand name="pocketPetHaptic" command="refresh" />
+      </Trigger>
+    </Triggers>
+  </WebView>
 
-  <Triggers>
+  <ExternalCommands>
+    <Trigger action="init">
+      <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="650" />
+    </Trigger>
     <Trigger action="resume">
       <BinderCommand name="pocketPetState" command="refresh" />
-      <WebViewCommand target="pocketPetView" command="runjs" value="window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(@snapshot_json)" />
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(0)'" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="220" />
     </Trigger>
-  </Triggers>
-</Lockscreen>
+    <Trigger action="enterAod">
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(1)'" />
+    </Trigger>
+    <Trigger action="exitAod">
+      <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(0)'" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="220" />
+    </Trigger>
+  </ExternalCommands>
+</Widget>

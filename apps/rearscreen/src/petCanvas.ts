@@ -78,7 +78,7 @@ export class PlaceholderPetRenderer {
     const scaleByStage = 0.86 + this.inputs.stage * 0.07;
 
     this.container.innerHTML = `
-      <svg class="pet-figure" viewBox="-120 -120 240 240" width="248" height="248" aria-label="Pocket Pet 占位角色">
+      <svg class="pet-figure" viewBox="-120 -120 240 240" width="286" height="286" aria-label="Pocket Pet 占位角色">
         <defs>
           <radialGradient id="petMatte" cx="32%" cy="22%" r="74%">
             <stop offset="0%" stop-color="#ffffff"/>
@@ -191,7 +191,7 @@ export class PlaceholderPetRenderer {
   /** AOD 低亮单色线稿（严格控制总亮像素占比 < 8%） */
   private renderAodLineArt(): string {
     return `
-      <svg class="pet-figure aod-art" viewBox="-120 -120 240 240" width="220" height="220" aria-label="AOD 休眠线稿">
+      <svg class="pet-figure aod-art" viewBox="-120 -120 240 240" width="256" height="256" aria-label="AOD 休眠线稿">
         <path d="M-46 -22 C-54 -56 -42 -68 -18 -48" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
         <path d="M46 -22 C54 -56 42 -68 18 -48" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
         <rect x="-64" y="-48" width="128" height="122" rx="58" fill="none" stroke="#706b65" stroke-width="2"/>

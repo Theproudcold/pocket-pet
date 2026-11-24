@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小米 17 Pro 背屏 USB 开发热重载专用模板（仅通过 pnpm deploy:rearscreen:dev 临时调试使用）
+  配合 adb reverse tcp:5178 tcp:5178 与 Vite 开发服务器实现改代码零重装实时预览。
+  生产发版请始终使用 manifest.template.xml（useNetwork="false" + web/index.html 纯离线包）。
+-->
+<Widget
+  version="2"
+  frameRate="30"
+  scaleByDensity="false"
+  screenWidth="{{CANVAS_WIDTH}}"
+  screenHeight="{{CANVAS_HEIGHT}}"
+  transparentSurface="true"
+  useVariableUpdater="DateTime.Minute">
+
+  <Var name="rear_action_type" type="string" expression="'pet_tap'" const="true" />
+  <Var name="rear_action_payload" type="string" expression="''" const="true" />
+  <Var name="rear_haptic_pattern" type="string" expression="'pet_tap'" const="true" />
+
+  <VariableBinders>
+    <ContentProviderBinder
+      name="pocketPetState"
+      uri="content://com.pocketpet.provider/state"
+      columns="snapshot_json"
+      countName="has_snapshot">
+      <Variable name="snapshot_json" type="string" column="snapshot_json" row="0" />
+      <Trigger>
+        <WebViewCommand
+          target="wv"
+          command="runjs"
+          params="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'" />
+      </Trigger>
+    </ContentProviderBinder>
+
+    <ContentProviderBinder
+      name="pocketPetAction"
+      uriExp="'content://com.pocketpet.provider/action?type=' + @rear_action_type + '&amp;payload=' + @rear_action_payload"
+      columns="ok"
+      queryAtStart="false">
+      <Variable name="action_ok" type="number" column="ok" row="0" />
+    </ContentProviderBinder>
+
+    <ContentProviderBinder
+      name="pocketPetHaptic"
+      uriExp="'content://com.pocketpet.provider/haptic?pattern=' + @rear_haptic_pattern"
+      columns="ok"
+      queryAtStart="false">
+      <Variable name="haptic_ok" type="number" column="ok" row="0" />
+    </ContentProviderBinder>
+  </VariableBinders>
+
+  <Rectangle x="0" y="0" w="#view_width" h="#view_height" fillColor="#000000" />
+
+  <WebView
+    name="wv"
+    x="0"
+    y="0"
+    w="#view_width"
+    h="#view_height"
+    local="false"
+    cachePage="false"
+    useNetwork="true"
+    uri="http://127.0.0.1:5178/">
+    <Triggers>
+      <Trigger action="rear_sync">
+        <BinderCommand name="pocketPetState" command="refresh" />
+      </Trigger>
+      <Trigger action="rear_action">
+        <BinderCommand name="pocketPetAction" command="refresh" />
+      </Trigger>
+      <Trigger action="rear_haptic">
+        <BinderCommand name="pocketPetHaptic" command="refresh" />
+      </Trigger>
+    </Triggers>
+  </WebView>
+
+  <ExternalCommands>
+    <Trigger action="init">
+      <BinderCommand name="pocketPetState" command="refresh" />
+    </Trigger>
+    <Trigger action="resume">
+      <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(0)'" />
+    </Trigger>
+    <Trigger action="enterAod">
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(1)'" />
+    </Trigger>
+    <Trigger action="exitAod">
+      <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand target="wv" command="runjs" params="'window.__setAod &amp;&amp; window.__setAod(0)'" />
+    </Trigger>
+  </ExternalCommands>
+</Widget>

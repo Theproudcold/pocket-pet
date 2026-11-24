@@ -9,12 +9,17 @@ import { applyAction, createInitialSnapshot, deriveExpression, settleState } fro
 
 declare global {
   interface Window {
-    /** 小米 MAML WebView 注入的宿主动作通道 */
+    /** 小米 MAML WebView 注入的宿主通信通道 */
     maml?: {
-      doAction: (uri: string) => void;
+      doAction: (actionName: string) => void;
+      putString?: (name: string, value: string) => void;
+      putInt?: (name: string, value: number) => void;
+      getDoubleByName?: (name: string) => number;
     };
-    /** MAML ContentProviderBinder 通过 runjs 推入的最新快照 JSON */
-    __POCKET_PET_PUSH_SNAPSHOT__?: (json: string) => void;
+    /** MAML ContentProviderBinder 通过 runjs 推入的最新快照（兼容对象与 JSON 字符串） */
+    __POCKET_PET_PUSH_SNAPSHOT__?: (payload: string | PocketPetSnapshot) => void;
+    /** MAML enterAod / exitAod 生命周期回调 */
+    __setAod?: (flag: number | boolean) => void;
   }
 }
 
@@ -37,9 +42,12 @@ export class MamlBridge implements RearScreenBridge {
 
   constructor() {
     this.snapshot = createInitialSnapshot(Date.now());
-    window.__POCKET_PET_PUSH_SNAPSHOT__ = (json: string) => {
+    window.__POCKET_PET_PUSH_SNAPSHOT__ = (payload: string | PocketPetSnapshot) => {
       try {
-        const parsed = JSON.parse(json) as PocketPetSnapshot;
+        const parsed =
+          typeof payload === 'string'
+            ? (JSON.parse(payload) as PocketPetSnapshot)
+            : payload;
         if (parsed && parsed.schemaVersion === 1) {
           this.snapshot = parsed;
           this.emit();
@@ -48,6 +56,10 @@ export class MamlBridge implements RearScreenBridge {
         // 忽略非法增量推送，保留上一次有效快照
       }
     };
+    // 页面挂载完成后主动请求 MAML 刷新一次 ContentProvider，确保冷启动立刻与主屏 App 状态同步
+    window.setTimeout(() => {
+      window.maml?.doAction('rear_sync');
+    }, 120);
   }
 
   getSnapshot(): PocketPetSnapshot {
@@ -66,8 +78,10 @@ export class MamlBridge implements RearScreenBridge {
 
   dispatch(action: PetAction): void {
     const payload = encodeURIComponent(JSON.stringify(action));
-    const uri = `content://com.pocketpet.provider/action?type=${encodeURIComponent(action.type)}&payload=${payload}`;
-    window.maml?.doAction(uri);
+    // 将动作类型与载荷写入 MAML 变量，再由 WebView 内 <Trigger action="rear_action"> 驱动 ContentProviderBinder
+    window.maml?.putString?.('rear_action_type', action.type);
+    window.maml?.putString?.('rear_action_payload', payload);
+    window.maml?.doAction('rear_action');
     // 同步做本地乐观反馈，待宿主 ContentProvider 回推权威快照对齐
     this.snapshot = applyAction(this.snapshot, action, Date.now());
     this.emit();

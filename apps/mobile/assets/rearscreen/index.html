@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Pocket Pet · 小米 17 Pro 背屏 1:1 模拟器</title>
+  <script type="module" crossorigin>(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const a of document.querySelectorAll('link[rel="modulepreload"]'))i(a);new MutationObserver(a=>{for(const r of a)if(r.type==="childList")for(const d of r.addedNodes)d.tagName==="LINK"&&d.rel==="modulepreload"&&i(d)}).observe(document,{childList:!0,subtree:!0});function s(a){const r={};return a.integrity&&(r.integrity=a.integrity),a.referrerPolicy&&(r.referrerPolicy=a.referrerPolicy),a.crossOrigin==="use-credentials"?r.credentials="include":a.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function i(a){if(a.ep)return;a.ep=!0;const r=s(a);fetch(a.href,r)}})();const Z={idle:0,happy:1,hungry:2,sleepy:3,sick:4,working:5,waiting_decision:6,listening:7,speaking:8},z={egg:0,baby:1,teen:2,adult:3},Y={mi17pro:{preset:"mi17pro",canvasWidth:904,canvasHeight:572,cutoutWidth:282,cornerRadius:92,offsetX:0,offsetY:0,aodEnabled:!0},mi17promax:{preset:"mi17promax",canvasWidth:976,canvasHeight:596,cutoutWidth:296,cornerRadius:96,offsetX:0,offsetY:0,aodEnabled:!0}},S={hunger:5,hygiene:3,mood:2,healthPenaltyWhenNeglected:2.5,hygienePenaltyPerPoop:1},m={minHealthFloor:15,minMoodFloor:10,neglectThreshold:25,sickHealthThreshold:40,hungryExpressionThreshold:35,sleepyExpressionThreshold:35,happyThreshold:80},$={poopIntervalHours:4,maxPoopCount:3,coinDropIntervalHours:4,coinDropPerInterval:10,maxCoinDrop:50},p={feed:{hunger:30,mood:5,exp:8},snack:{hunger:12,mood:15,exp:5},clean:{hygiene:35,mood:8,exp:6},medicine:{health:40,exp:4},petTap:{mood:6,exp:3},resolveDecision:{coins:20,exp:15,mood:6}},V={working:{defaultHours:2,coinsPerHour:40,expPerHour:20},studying:{defaultHours:2,coinsPerHour:10,expPerHour:45},traveling:{defaultHours:4,coinsPerHour:25,expPerHour:30}},U=100,P={baby:2,teen:5,adult:10},F=36e5;function f(e,t,s){return Math.max(t,Math.min(s,Math.round(e)))}function G(e){const t=Math.max(0,Math.floor(e)),s=Math.floor(t/U)+1;let i="egg";return s>=P.adult?i="adult":s>=P.teen?i="teen":s>=P.baby&&(i="baby"),{level:s,stage:i}}function k(e){return e.voice.status==="listening"?"listening":e.voice.status==="speaking"?"speaking":e.pendingDecisions.length>0?"waiting_decision":e.stats.isSick?"sick":e.agentBridge.connected&&e.agentBridge.activeCount>0||e.activity.type!=="idle"?"working":e.stats.hunger<=m.hungryExpressionThreshold?"hungry":e.stats.mood<=m.sleepyExpressionThreshold?"sleepy":e.stats.hunger>=m.happyThreshold&&e.stats.hygiene>=m.happyThreshold&&e.stats.mood>=m.happyThreshold?"happy":"idle"}function O(e,t="糯米"){const s={schemaVersion:1,pet:{name:t,species:"origin",stage:"baby",level:2,exp:120,coins:160,skinId:"default"},stats:{hunger:86,hygiene:92,mood:88,health:96,isSick:!1},expression:"happy",activity:{type:"idle",startedAt:0,endsAt:0},events:{poopCount:0,coinDrop:0,lastTickAt:e},inventory:{food:6,snack:4,medicine:2},agentBridge:{connected:!1,activeCount:0,earnedCoinsThisSession:0,updatedAt:e},pendingDecisions:[],voice:{status:"idle",route:"phone_mic",silentSubtitleOnly:!0,updatedAt:e},calibration:{...Y.mi17pro}};return{...s,expression:k(s)}}function K(e,t){if(e.activity.type==="idle"||t<e.activity.endsAt)return{pet:{...e.pet},activity:{...e.activity}};const s=V[e.activity.type],i=Math.max(1,Math.round((e.activity.endsAt-e.activity.startedAt)/F)),a=e.pet.exp+i*s.expPerHour,r=e.pet.coins+i*s.coinsPerHour,{level:d,stage:c}=G(a);return{pet:{...e.pet,exp:a,coins:r,level:d,stage:c},activity:{type:"idle",startedAt:0,endsAt:0}}}function j(e,t){const s=t-e.events.lastTickAt;if(s<=0){const H=e.pendingDecisions.filter(Q=>Q.expiresAt>t),W={...e,pendingDecisions:H};return{...W,expression:k(W)}}const i=s/F,a=e.events.poopCount*S.hygienePenaltyPerPoop,r=f(e.stats.hunger-i*S.hunger,0,100),d=f(e.stats.hygiene-i*(S.hygiene+a),0,100),c=f(e.stats.mood-i*S.mood,m.minMoodFloor,100),u=r<=m.neglectThreshold||d<=m.neglectThreshold?i*S.healthPenaltyWhenNeglected:0,v=f(e.stats.health-u,m.minHealthFloor,100),y=e.stats.isSick||v<=m.sickHealthThreshold,D=Math.floor(i/$.poopIntervalHours),I=Math.min($.maxPoopCount,e.events.poopCount+D),w=Math.floor(i/$.coinDropIntervalHours),M=Math.min($.maxCoinDrop,e.events.coinDrop+w*$.coinDropPerInterval),{pet:T,activity:C}=K(e,t),A=e.pendingDecisions.filter(H=>H.expiresAt>t),X={...e,pet:T,activity:C,stats:{hunger:r,hygiene:d,mood:c,health:v,isSick:y},events:{poopCount:I,coinDrop:M,lastTickAt:t},pendingDecisions:A};return{...X,expression:k(X)}}function x(e,t,s=0){const i=e.exp+t,{level:a,stage:r}=G(i);return{...e,exp:i,coins:e.coins+s,level:a,stage:r}}function q(e,t,s){const i=j(e,s);let a=i;switch(t.type){case"feed":{if(i.inventory.food<=0)return i;a={...i,pet:x(i.pet,p.feed.exp),inventory:{...i.inventory,food:i.inventory.food-1},stats:{...i.stats,hunger:f(i.stats.hunger+p.feed.hunger,0,100),mood:f(i.stats.mood+p.feed.mood,0,100)}};break}case"snack":{if(i.inventory.snack<=0)return i;a={...i,pet:x(i.pet,p.snack.exp),inventory:{...i.inventory,snack:i.inventory.snack-1},stats:{...i.stats,hunger:f(i.stats.hunger+p.snack.hunger,0,100),mood:f(i.stats.mood+p.snack.mood,0,100)}};break}case"clean":{a={...i,pet:x(i.pet,p.clean.exp),stats:{...i.stats,hygiene:f(i.stats.hygiene+p.clean.hygiene,0,100),mood:f(i.stats.mood+p.clean.mood,0,100)},events:{...i.events,poopCount:0}};break}case"medicine":{if(i.inventory.medicine<=0)return i;const r=f(i.stats.health+p.medicine.health,0,100);a={...i,pet:x(i.pet,p.medicine.exp),inventory:{...i.inventory,medicine:i.inventory.medicine-1},stats:{...i.stats,health:r,isSick:r<=m.sickHealthThreshold}};break}case"pet_tap":{a={...i,pet:x(i.pet,p.petTap.exp),stats:{...i.stats,mood:f(i.stats.mood+p.petTap.mood,0,100)}};break}case"collect_coins":{if(i.events.coinDrop<=0)return i;a={...i,pet:{...i.pet,coins:i.pet.coins+i.events.coinDrop},events:{...i.events,coinDrop:0}};break}case"start_activity":{const r=V[t.activityType],d=Math.max(1,t.durationHours??r.defaultHours);a={...i,activity:{type:t.activityType,label:t.label,startedAt:s,endsAt:s+d*F}};break}case"cancel_activity":{a={...i,activity:{type:"idle",startedAt:0,endsAt:0}};break}case"resolve_decision":{const r=t.resolution.decisionId;if(!i.pendingDecisions.some(y=>y.decisionId===r))return i;const c=i.pendingDecisions.filter(y=>y.decisionId!==r),g=t.resolution.outcome==="deferred"?0:p.resolveDecision.coins,u=t.resolution.outcome==="deferred"?0:p.resolveDecision.exp,v=t.resolution.outcome==="deferred"?0:p.resolveDecision.mood;a={...i,pet:x(i.pet,u,g),stats:{...i.stats,mood:f(i.stats.mood+v,0,100)},pendingDecisions:c};break}}return{...a,expression:k(a)}}class J{isMamlRuntime=!0;snapshot;listeners=new Set;constructor(){this.snapshot=O(Date.now()),window.__POCKET_PET_PUSH_SNAPSHOT__=t=>{try{const s=typeof t=="string"?JSON.parse(t):t;s&&s.schemaVersion===1&&(this.snapshot=s,this.emit())}catch{}}}getSnapshot(){return this.snapshot}getNowMs(){return Date.now()}subscribe(t){return this.listeners.add(t),t(this.snapshot,this.getNowMs()),()=>this.listeners.delete(t)}dispatch(t){const s=encodeURIComponent(JSON.stringify(t));window.maml?.putString?.("rear_action_type",t.type),window.maml?.putString?.("rear_action_payload",s),window.maml?.doAction("rear_action"),this.snapshot=q(this.snapshot,t,Date.now()),this.emit()}emit(){const t=this.getNowMs();for(const s of this.listeners)s(this.snapshot,t)}}class B{isMamlRuntime=!1;simulatedNowMs;snapshot;listeners=new Set;constructor(){this.simulatedNowMs=Date.now(),this.snapshot=O(this.simulatedNowMs)}getSnapshot(){return this.snapshot}getNowMs(){return this.simulatedNowMs}subscribe(t){return this.listeners.add(t),t(this.snapshot,this.simulatedNowMs),()=>this.listeners.delete(t)}dispatch(t){this.snapshot=q(this.snapshot,t,this.simulatedNowMs),this.emit()}fastForwardHours(t){this.simulatedNowMs+=Math.round(t*36e5),this.snapshot=j(this.snapshot,this.simulatedNowMs),this.emit()}setDevicePreset(t){this.snapshot={...this.snapshot,calibration:{...Y[t]}},this.emit()}injectDecision(t){const s={...t,createdAt:this.simulatedNowMs,expiresAt:this.simulatedNowMs+18e5},i={...this.snapshot,pendingDecisions:[s,...this.snapshot.pendingDecisions.filter(a=>a.decisionId!==s.decisionId)]};this.snapshot={...i,expression:k(i)},this.emit()}toggleAgentWorking(){const t=this.snapshot.agentBridge.connected&&this.snapshot.agentBridge.activeCount>0,s={...this.snapshot,agentBridge:{connected:!t,activeCount:t?0:1,currentTaskSummary:t?void 0:"Codex 正在重构背屏渲染层",earnedCoinsThisSession:this.snapshot.agentBridge.earnedCoinsThisSession+(t?0:15),updatedAt:this.simulatedNowMs}};this.snapshot={...s,expression:k(s)},this.emit()}setVoicePreview(t){const s={...this.snapshot,voice:{...this.snapshot.voice,...t,updatedAt:this.simulatedNowMs}};this.snapshot={...s,expression:k(s)},this.emit()}reset(){this.simulatedNowMs=Date.now(),this.snapshot=O(this.simulatedNowMs),this.emit()}emit(){for(const t of this.listeners)t(this.snapshot,this.simulatedNowMs)}}function ee(){return typeof window<"u"&&typeof window.maml?.doAction=="function"?new J:new B}const te={pet_tap:{label:"轻触抚摸",timelineMs:[12],visualImpulse:"soft"},pet_combo:{label:"连戳撒娇",timelineMs:[10,55,14],visualImpulse:"medium"},care_feed:{label:"喂食满足",timelineMs:[14,80,22],visualImpulse:"medium"},care_clean:{label:"深度清洁",timelineMs:[10,45,12],visualImpulse:"soft"},coin_drop:{label:"金币入袋",timelineMs:[8,42,8,42,12],visualImpulse:"medium"},hold_25:{label:"蓄力 25%",timelineMs:[8],visualImpulse:"soft"},hold_50:{label:"蓄力 50%",timelineMs:[14],visualImpulse:"medium"},hold_75:{label:"蓄力 75%",timelineMs:[20],visualImpulse:"medium"},hold_confirm:{label:"高危确认锁定",timelineMs:[28,70,20],visualImpulse:"strong"},decision_deny:{label:"拒绝 / 取消",timelineMs:[18,95,10],visualImpulse:"soft"}};function ie(e,t){const s=te[e];t?(window.maml?.putString?.("rear_haptic_pattern",e),window.maml?.doAction("rear_haptic")):typeof navigator<"u"&&typeof navigator.vibrate=="function"&&navigator.vibrate(s.timelineMs);const i=document.querySelector(".rear-bezel");return i&&!t&&(i.classList.remove("haptic-soft","haptic-medium","haptic-strong"),i.offsetWidth,i.classList.add(`haptic-${s.visualImpulse}`)),{kind:e,label:s.label,timelineMs:s.timelineMs,triggeredAt:Date.now()}}function se(e){return{mood:Z[e.expression],stage:z[e.stage],isDarkCanvas:e.isDarkCanvas,isAod:e.isAod,lookX:e.lookX??0,lookY:e.lookY??0}}class oe{container;inputs;expression="idle";bounceTimeoutId=null;constructor(t,s){this.container=t,this.inputs=s,this.render()}update(t,s){this.expression=t,this.inputs=s,this.render()}triggerPulse(t){const s=this.container.querySelector(".pet-figure");s&&(s.classList.remove("pulse-tap","pulse-feed"),s.offsetWidth,s.classList.add(t==="feed"?"pulse-feed":"pulse-tap"),this.bounceTimeoutId!==null&&window.clearTimeout(this.bounceTimeoutId),this.bounceTimeoutId=window.setTimeout(()=>{s.classList.remove("pulse-tap","pulse-feed")},520))}render(){if(this.inputs.isAod){this.container.innerHTML=this.renderAodLineArt();return}const t=Math.max(-5,Math.min(5,this.inputs.lookX*.05)),s=Math.max(-4,Math.min(4,this.inputs.lookY*.04)),i=this.expression==="waiting_decision"?-8:this.expression==="sick"?5:0,a=.86+this.inputs.stage*.07;this.container.innerHTML=`
+      <svg class="pet-figure" viewBox="-120 -120 240 240" width="286" height="286" aria-label="Pocket Pet 占位角色">
+        <defs>
+          <radialGradient id="petMatte" cx="32%" cy="22%" r="74%">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="44%" stop-color="#efeae1"/>
+            <stop offset="80%" stop-color="#beb4a7"/>
+            <stop offset="100%" stop-color="#7c7368"/>
+          </radialGradient>
+          <radialGradient id="petBlush" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#e58d73" stop-opacity="0.46"/>
+            <stop offset="100%" stop-color="#e58d73" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="petEye" cx="34%" cy="28%" r="68%">
+            <stop offset="0%" stop-color="#3c3835"/>
+            <stop offset="55%" stop-color="#141211"/>
+            <stop offset="100%" stop-color="#050505"/>
+          </radialGradient>
+          <radialGradient id="amberDot" cx="30%" cy="26%" r="70%">
+            <stop offset="0%" stop-color="#f8c890"/>
+            <stop offset="55%" stop-color="#d97736"/>
+            <stop offset="100%" stop-color="#8c4215"/>
+          </radialGradient>
+          <radialGradient id="floorAmber" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#e5a066" stop-opacity="0.22"/>
+            <stop offset="58%" stop-color="#d97736" stop-opacity="0.06"/>
+            <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+
+        <ellipse cx="0" cy="90" rx="84" ry="18" fill="url(#floorAmber)"/>
+
+        <g class="pet-breathe" transform="rotate(${i}) scale(${a.toFixed(2)})">
+          \x3C!-- 极简磨砂微立体主体（待并行设计会话产出最终物种与 .riv 后替换） -->
+          <path d="M-54 -28 C-64 -70 -50 -84 -20 -58 Z" fill="url(#petMatte)"/>
+          <path d="M54 -28 C64 -70 50 -84 20 -58 Z" fill="url(#petMatte)"/>
+          <rect x="-72" y="-58" width="144" height="142" rx="66" fill="url(#petMatte)"/>
+          <ellipse cx="-24" cy="-36" rx="36" ry="12" fill="#ffffff" fill-opacity="0.56" transform="rotate(-14 -24 -36)"/>
+          <ellipse cx="-42" cy="14" rx="18" ry="12" fill="url(#petBlush)"/>
+          <ellipse cx="42" cy="14" rx="18" ry="12" fill="url(#petBlush)"/>
+
+          ${this.renderFace(t,s)}
+
+          \x3C!-- 暖琥珀唯一强调点睛 -->
+          <circle cx="0" cy="64" r="9.5" fill="url(#amberDot)"/>
+          ${this.renderStatusBadge()}
+        </g>
+      </svg>
+    `}renderFace(t,s){if(this.expression==="sleepy")return`
+        <path d="M-38 -2 Q-27 4 -16 -2" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M16 -2 Q27 4 38 -2" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+        <circle cx="0" cy="14" r="3.5" fill="#4d443e"/>
+      `;if(this.expression==="sick")return`
+        <path d="M-34 -7 L-20 4 M-20 -7 L-34 4" stroke="#3c342e" stroke-width="3" stroke-linecap="round"/>
+        <path d="M20 -7 L34 4 M34 -7 L20 4" stroke="#3c342e" stroke-width="3" stroke-linecap="round"/>
+        <path d="M-9 17 Q0 10 9 17" fill="none" stroke="#4d443e" stroke-width="2.6" stroke-linecap="round"/>
+      `;if(this.expression==="happy")return`
+        <path d="M-38 0 Q-27 -10 -16 0" fill="none" stroke="#262220" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M16 0 Q27 -10 38 0" fill="none" stroke="#262220" stroke-width="3.4" stroke-linecap="round"/>
+        <path d="M-9 10 Q0 18 9 10" fill="none" stroke="#3c342e" stroke-width="2.8" stroke-linecap="round"/>
+      `;const i=this.expression==="hungry"?'<ellipse cx="0" cy="14" rx="6" ry="5" fill="#4d443e"/>':this.expression==="speaking"?'<ellipse cx="0" cy="14" rx="8" ry="6" fill="#3c342e"/>':this.expression==="waiting_decision"?'<path d="M-6 13 Q0 12 6 14" fill="none" stroke="#3c342e" stroke-width="2.6" stroke-linecap="round"/>':'<path d="M-7 10 Q0 16 7 10" fill="none" stroke="#3c342e" stroke-width="2.8" stroke-linecap="round"/>';return`
+      <g transform="translate(${t.toFixed(1)}, ${s.toFixed(1)})">
+        <circle cx="-27" cy="-2" r="11.5" fill="url(#petEye)"/>
+        <circle cx="-31" cy="-6" r="3.8" fill="#ffffff" fill-opacity="0.94"/>
+        <circle cx="-24" cy="2" r="1.5" fill="#ffffff" fill-opacity="0.52"/>
+        <circle cx="27" cy="-2" r="11.5" fill="url(#petEye)"/>
+        <circle cx="23" cy="-6" r="3.8" fill="#ffffff" fill-opacity="0.94"/>
+        <circle cx="30" cy="2" r="1.5" fill="#ffffff" fill-opacity="0.52"/>
+      </g>
+      ${i}
+    `}renderStatusBadge(){return this.expression==="working"?'<circle cx="56" cy="-58" r="7" fill="#d97736" opacity="0.9"/>':this.expression==="listening"?`
+        <circle cx="0" cy="-76" r="6" fill="#d97736"/>
+        <circle cx="0" cy="-76" r="13" fill="none" stroke="#d97736" stroke-opacity="0.45" stroke-width="2"/>
+      `:""}renderAodLineArt(){return`
+      <svg class="pet-figure aod-art" viewBox="-120 -120 240 240" width="256" height="256" aria-label="AOD 休眠线稿">
+        <path d="M-46 -22 C-54 -56 -42 -68 -18 -48" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
+        <path d="M46 -22 C54 -56 42 -68 18 -48" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
+        <rect x="-64" y="-48" width="128" height="122" rx="58" fill="none" stroke="#706b65" stroke-width="2"/>
+        <path d="M-32 0 Q-22 6 -12 0" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
+        <path d="M12 0 Q22 6 32 0" fill="none" stroke="#706b65" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="0" cy="54" r="5" fill="none" stroke="#9d643c" stroke-width="1.8"/>
+      </svg>
+    `}}const ne=1e3,n={dockOpen:!1,decisionOpen:!1,showCutout:!0,showSafeZone:!1,aodMode:!1,aodShiftX:0,aodShiftY:0,lookX:0,lookY:0},o=ee();let R=null,L=null,b=null,_=0,N=null;function h(e,t){b=ie(e,o.isMamlRuntime);const s=document.getElementById("hapticTelemetry");s&&b&&(s.textContent=`${b.label} [${b.timelineMs.join(", ")}ms]`);const i=document.getElementById("rearFxLayer");if(!i)return;const a=document.createElement("div");if(a.className="rear-ripple",i.appendChild(a),window.setTimeout(()=>a.remove(),700),t){const r=document.createElement("div");r.className="rear-float-note",r.textContent=t,i.appendChild(r),window.setTimeout(()=>r.remove(),840)}}o.isMamlRuntime&&(document.body.classList.add("maml-mode"),n.showCutout=!1,window.__setAod=e=>{const t=!!e;n.aodMode=t,n.dockOpen=!1,n.decisionOpen=!1,t?(n.aodShiftX=Math.floor(Math.random()*13)-6,n.aodShiftY=Math.floor(Math.random()*13)-6):(n.aodShiftX=0,n.aodShiftY=0),l(o.getSnapshot(),o.getNowMs())});function ae(e){const t=new Date(e),s=String(t.getHours()).padStart(2,"0"),i=String(t.getMinutes()).padStart(2,"0"),a=t.getMonth()+1,r=t.getDate();return{time:`${s}:${i}`,date:`${a} 月 ${r} 日`}}function re(e){return e.pendingDecisions.length>0?`${e.pet.name} 等你拍板 · ${e.pendingDecisions.length} 项待办`:e.stats.isSick?`${e.pet.name} 有点虚弱 · 需要照料`:e.agentBridge.connected&&e.agentBridge.activeCount>0?e.agentBridge.currentTaskSummary??"正在安静伴工中":e.activity.type!=="idle"?e.activity.label??"外出日程进行中":e.stats.hunger<=35?`${e.pet.name} 肚子饿了`:`${e.pet.name} 状态正好`}function E(){L!==null&&window.clearTimeout(L),L=window.setTimeout(()=>{n.dockOpen=!1,l(o.getSnapshot(),o.getNowMs())},6e3)}function ce(e,t){const s=e.querySelector(".hold-fill");let i=null,a=0,r=0;const d=g=>{i!==null&&(window.cancelAnimationFrame(i),i=null),e.classList.remove("charging"),e.style.transform="",s&&(s.style.width="0%"),g&&r>0&&h("decision_deny"),r=0},c=g=>{const u=Math.min(1,(g-a)/ne);s&&(s.style.width=`${(u*100).toFixed(1)}%`),u>=.75&&r<3?(r=3,h("hold_75")):u>=.5&&r<2?(r=2,h("hold_50")):u>=.25&&r<1&&(r=1,h("hold_25"));const v=Math.sin(u*Math.PI*22)*(.8+u*1.8);if(e.style.transform=`translateX(${v.toFixed(2)}px) scale(${(1-u*.015).toFixed(3)})`,u>=1){d(!1),h("hold_confirm","已锁定批准"),t();return}i=window.requestAnimationFrame(c)};e.addEventListener("pointerdown",g=>{g.stopPropagation(),r=0,a=performance.now(),e.classList.add("charging"),h("hold_25"),i=window.requestAnimationFrame(c)}),e.addEventListener("pointerup",()=>d(!0)),e.addEventListener("pointerleave",()=>d(!0)),e.addEventListener("pointercancel",()=>d(!0))}function de(e){const t={low:"常规确认",medium:"中风险",high:"高危 · 需长按 1s",critical:"极高危 · 强制主屏"};let s="";return e.riskLevel==="critical"?s=`
+      <div class="decision-actions">
+        <button class="decision-btn" data-act="defer-decision"><span class="btn-label">稍后在主屏审阅完整 Diff</span></button>
+      </div>
+    `:e.kind==="choice"&&e.options&&e.options.length>0?s=`<div class="choice-list">${e.options.slice(0,3).map(a=>`
+        <button class="choice-btn ${a.recommended?"recommended":""}" data-act="select-option" data-option-id="${a.id}">
+          <span>${a.label}</span>
+          ${a.recommended?'<small style="color:#f3ae78">推荐</small>':""}
+        </button>
+      `).join("")}</div>`:e.riskLevel==="high"?s=`
+      <div class="decision-actions">
+        <button class="decision-btn" data-act="deny-decision"><span class="btn-label">拒绝</span></button>
+        <button class="decision-btn hold-danger" data-act="hold-approve">
+          <div class="hold-fill"></div>
+          <span class="btn-label">长按 1s 批准</span>
+        </button>
+      </div>
+    `:s=`
+      <div class="decision-actions">
+        <button class="decision-btn" data-act="deny-decision"><span class="btn-label">拒绝</span></button>
+        <button class="decision-btn primary" data-act="approve-decision"><span class="btn-label">确认执行</span></button>
+      </div>
+    `,`
+    <div class="decision-overlay" data-stop-prop="true">
+      <div>
+        <div class="decision-head">
+          <span>${e.source}</span>
+          <span class="risk-pill ${e.riskLevel}">${t[e.riskLevel]}</span>
+        </div>
+        <h2 class="decision-title">${e.title}</h2>
+        <p class="decision-summary">${e.summary}</p>
+      </div>
+      ${s}
+    </div>
+  `}function l(e,t){const s=document.getElementById("app");if(!s)return;const{time:i,date:a}=ae(t),r=e.pendingDecisions[0];r||(n.decisionOpen=!1);const d=se({expression:e.expression,stage:e.pet.stage,isDarkCanvas:!0,isAod:n.aodMode,lookX:n.lookX,lookY:n.lookY}),c=e.calibration,g=n.aodMode?`translate(${n.aodShiftX}px, ${n.aodShiftY}px)`:"translate(0px, 0px)",u=Math.max(document.documentElement.clientWidth||0,window.innerWidth||0),v=Math.max(document.documentElement.clientHeight||0,window.innerHeight||0),y=u>0?u/c.canvasWidth:1,D=v>0?v/c.canvasHeight:1,I=o.isMamlRuntime?`transform-origin:top left;transform:scale(${y.toFixed(5)}, ${D.toFixed(5)});border-radius:0;`:`border-radius:${c.cornerRadius}px;`,w=[];!n.aodMode&&e.events.poopCount>0&&w.push(`<button class="micro-pill" data-act="clean">待清理 ×${e.events.poopCount}</button>`),!n.aodMode&&e.events.coinDrop>0&&w.push(`<button class="micro-pill" data-act="collect_coins">拾取 +${e.events.coinDrop} 金币</button>`);const M=!n.aodMode&&e.voice.status!=="idle",T=!n.aodMode&&!n.dockOpen&&!n.decisionOpen&&!M&&!!r,C=!n.aodMode&&n.dockOpen&&!n.decisionOpen&&!M;s.innerHTML=`
+    <div class="workbench">
+      <div class="stage-column">
+        <div class="stage-header">
+          <h1>小米 17 Pro 妙享背屏 · 1:1 交互模拟器</h1>
+          <span class="stage-meta">${c.canvasWidth} × ${c.canvasHeight} · R=${c.cornerRadius} · 避让区 ${c.cutoutWidth}px</span>
+        </div>
+
+        <div class="rear-bezel" style="border-radius: ${c.cornerRadius+12}px">
+          <div
+            class="rear-canvas ${n.aodMode?"aod-mode":""}"
+            id="rearCanvas"
+            style="width:${c.canvasWidth}px;height:${c.canvasHeight}px;${I}"
+          >
+            ${n.showCutout?`
+                  <div class="camera-cutout" style="width:${c.cutoutWidth}px">
+                    <div class="lens top"></div>
+                    <div class="lens bottom"></div>
+                  </div>
+                `:""}
+            <div class="safe-zone-guide ${n.showSafeZone?"visible":""}" style="left:${c.cutoutWidth+16}px"></div>
+
+            <div class="stage-content" style="left:${c.cutoutWidth+16}px;transform:${g}">
+              ${w.length>0?`<div class="micro-drop-bar">${w.join("")}</div>`:""}
+
+              <div class="hero-row">
+                <div class="pet-slot" id="petSlot">
+                  <div class="ambient-glow"></div>
+                  <div id="petArtMount"></div>
+                  <div class="rear-fx-layer" id="rearFxLayer"></div>
+                </div>
+
+                <div class="clock-block">
+                  <div class="clock-time">${i}</div>
+                  <div class="clock-date">${a}</div>
+                  <div class="clock-status">${re(e)}</div>
+                  ${T&&r?`
+                        <button class="decision-teaser" data-act="open-decision">
+                          <span class="amber-dot ${r.riskLevel==="high"||r.riskLevel==="critical"?"danger":""}"></span>
+                          <span>${r.source} · 待拍板</span>
+                        </button>
+                      `:""}
+                </div>
+              </div>
+
+              ${C?`
+                    <div class="care-dock" data-stop-prop="true">
+                      <button class="care-btn" data-act="feed">喂食<small>剩余 ${e.inventory.food}</small></button>
+                      <button class="care-btn" data-act="clean">清洁<small>清洁 ${e.stats.hygiene}</small></button>
+                      <button class="care-btn" data-act="${e.stats.isSick?"medicine":"work"}">
+                        ${e.stats.isSick?"用药":"打工"}
+                        <small>${e.stats.isSick?`剩余 ${e.inventory.medicine}`:e.activity.type==="working"?"进行中":"2h 挂机"}</small>
+                      </button>
+                      <button class="care-btn" data-act="close-dock">收起<small>返回常态</small></button>
+                    </div>
+                  `:""}
+
+              ${M?`
+                    <div class="voice-banner" data-stop-prop="true">
+                      <span class="voice-text">${e.voice.replyText??e.voice.transcript??"正在聆听…"}</span>
+                      <span class="voice-route-tag">${e.voice.route==="mac_mic"?"Mac 麦 · 静音字幕":"本机麦"}</span>
+                    </div>
+                  `:""}
+
+              ${n.decisionOpen&&r?de(r):""}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      ${le(e,d)}
+    </div>
+  `;const A=document.getElementById("petArtMount");A&&(R=new oe(A,d)),pe(e,r)}function le(e,t){return o instanceof B?`
+    <aside class="sim-sidebar">
+      <div class="sim-section">
+        <h3>画布与机型预设</h3>
+        <div class="btn-grid">
+          <button class="sim-btn ${e.calibration.preset==="mi17pro"?"active":""}" data-sim="preset-17pro">17 Pro (904×572)</button>
+          <button class="sim-btn ${e.calibration.preset==="mi17promax"?"active":""}" data-sim="preset-17promax">17 Pro Max (976×596)</button>
+          <button class="sim-btn ${n.showCutout?"active":""}" data-sim="toggle-cutout">双摄遮罩</button>
+          <button class="sim-btn ${n.showSafeZone?"active":""}" data-sim="toggle-safe">安全区标尺</button>
+          <button class="sim-btn ${n.aodMode?"active":""}" data-sim="toggle-aod">AOD 息屏模式</button>
+          <button class="sim-btn" data-sim="aod-shift">模拟 ±6px 防烧屏偏移</button>
+        </div>
+      </div>
+
+      <div class="sim-section">
+        <h3>离线时间戳快进（settleState）</h3>
+        <div class="btn-grid">
+          <button class="sim-btn" data-sim="ff-1">+1 小时</button>
+          <button class="sim-btn" data-sim="ff-4">+4 小时</button>
+          <button class="sim-btn" data-sim="ff-12">+12 小时</button>
+          <button class="sim-btn" data-sim="ff-48">+48 小时（虚弱）</button>
+        </div>
+      </div>
+
+      <div class="sim-section">
+        <h3>AI 协同与决策事件注入</h3>
+        <div class="btn-grid">
+          <button class="sim-btn" data-sim="dec-low">普通审批（单击）</button>
+          <button class="sim-btn" data-sim="dec-high">高危审批（长按 1s）</button>
+          <button class="sim-btn" data-sim="dec-critical">极高危（拦截）</button>
+          <button class="sim-btn" data-sim="dec-choice">多选决策（3 选 1）</button>
+          <button class="sim-btn ${e.agentBridge.activeCount>0?"active":""}" data-sim="toggle-agent">切换伴工态</button>
+          <button class="sim-btn" data-sim="toggle-voice">模拟静音字幕</button>
+          <button class="sim-btn" data-sim="reset" style="grid-column: span 2">重置初始状态</button>
+        </div>
+      </div>
+
+      <div class="sim-section">
+        <h3>状态机 & Rive Inputs 监视</h3>
+        <dl class="kv-table">
+          <dt>LV / 阶段</dt><dd>LV.${e.pet.level} (${e.pet.stage})</dd>
+          <dt>经验 / 金币</dt><dd>${e.pet.exp} EXP / ${e.pet.coins}</dd>
+          <dt>四维数值</dt><dd>饱 ${e.stats.hunger} · 洁 ${e.stats.hygiene} · 乐 ${e.stats.mood} · 健 ${e.stats.health}</dd>
+          <dt>expression</dt><dd>${e.expression}</dd>
+          <dt>Rive.mood</dt><dd>${t.mood}</dd>
+          <dt>Rive.stage</dt><dd>${t.stage}</dd>
+          <dt>Rive.isAod</dt><dd>${String(t.isAod)}</dd>
+          <dt>触觉马达波形</dt><dd id="hapticTelemetry">${b?`${b.label} [${b.timelineMs.join(", ")}ms]`:"待触发"}</dd>
+        </dl>
+      </div>
+    </aside>
+  `:""}function pe(e,t){const s=document.getElementById("rearCanvas");document.getElementById("petSlot")?.addEventListener("click",a=>{if(a.stopPropagation(),n.aodMode){n.aodMode=!1,l(o.getSnapshot(),o.getNowMs());return}_++,N!==null&&window.clearTimeout(N),N=window.setTimeout(()=>{_=0},1200),o.dispatch({type:"pet_tap"}),R?.triggerPulse("tap"),h(_>=3?"pet_combo":"pet_tap",_>=3?`开心连击 ×${_}`:"+3 EXP")}),s?.addEventListener("click",()=>{if(n.aodMode){n.aodMode=!1,l(o.getSnapshot(),o.getNowMs());return}n.decisionOpen||(n.dockOpen=!n.dockOpen,n.dockOpen&&E(),l(o.getSnapshot(),o.getNowMs()))}),s?.addEventListener("pointermove",a=>{if(n.aodMode)return;const r=s.getBoundingClientRect();n.lookX=((a.clientX-r.left)/r.width-.5)*100,n.lookY=((a.clientY-r.top)/r.height-.5)*100}),document.querySelectorAll('[data-stop-prop="true"]').forEach(a=>{a.addEventListener("click",r=>r.stopPropagation())}),document.querySelectorAll("[data-act]").forEach(a=>{const r=a.dataset.act;if(r==="hold-approve"&&t){ce(a,()=>{n.decisionOpen=!1,o.dispatch({type:"resolve_decision",resolution:{decisionId:t.decisionId,outcome:"approved",resolvedFrom:"rearscreen",resolvedAt:o.getNowMs()}})});return}a.addEventListener("click",d=>{switch(d.stopPropagation(),r){case"feed":o.dispatch({type:"feed"}),R?.triggerPulse("feed"),h("care_feed","+30 饱食"),E();break;case"clean":o.dispatch({type:"clean"}),h("care_clean","焕然一新"),E();break;case"medicine":o.dispatch({type:"medicine"}),h("care_feed","+40 健康"),E();break;case"work":o.dispatch({type:"start_activity",activityType:"working",label:"安静桌面打工中",durationHours:2}),n.dockOpen=!1,l(o.getSnapshot(),o.getNowMs()),h("pet_tap","开始 2h 打工");break;case"collect_coins":o.dispatch({type:"collect_coins"}),h("coin_drop","金币入袋");break;case"close-dock":n.dockOpen=!1,l(o.getSnapshot(),o.getNowMs());break;case"open-decision":h("pet_tap"),n.decisionOpen=!0,n.dockOpen=!1,l(o.getSnapshot(),o.getNowMs());break;case"approve-decision":t&&(n.decisionOpen=!1,o.dispatch({type:"resolve_decision",resolution:{decisionId:t.decisionId,outcome:"approved",resolvedFrom:"rearscreen",resolvedAt:o.getNowMs()}}),h("coin_drop","+20 金币"));break;case"deny-decision":t&&(n.decisionOpen=!1,o.dispatch({type:"resolve_decision",resolution:{decisionId:t.decisionId,outcome:"denied",resolvedFrom:"rearscreen",resolvedAt:o.getNowMs()}}),h("decision_deny"));break;case"defer-decision":t&&(n.decisionOpen=!1,o.dispatch({type:"resolve_decision",resolution:{decisionId:t.decisionId,outcome:"deferred",resolvedFrom:"rearscreen",resolvedAt:o.getNowMs()}}));break;case"select-option":t&&(n.decisionOpen=!1,o.dispatch({type:"resolve_decision",resolution:{decisionId:t.decisionId,outcome:"selected",selectedOptionId:a.dataset.optionId,resolvedFrom:"rearscreen",resolvedAt:o.getNowMs()}}));break}})}),o instanceof B&&document.querySelectorAll("[data-sim]").forEach(a=>{a.addEventListener("click",()=>{switch(a.dataset.sim){case"preset-17pro":o.setDevicePreset("mi17pro");break;case"preset-17promax":o.setDevicePreset("mi17promax");break;case"toggle-cutout":n.showCutout=!n.showCutout,l(o.getSnapshot(),o.getNowMs());break;case"toggle-safe":n.showSafeZone=!n.showSafeZone,l(o.getSnapshot(),o.getNowMs());break;case"toggle-aod":n.aodMode=!n.aodMode,n.dockOpen=!1,n.decisionOpen=!1,l(o.getSnapshot(),o.getNowMs());break;case"aod-shift":n.aodMode=!0,n.aodShiftX=Math.floor(Math.random()*13)-6,n.aodShiftY=Math.floor(Math.random()*13)-6,l(o.getSnapshot(),o.getNowMs());break;case"ff-1":o.fastForwardHours(1);break;case"ff-4":o.fastForwardHours(4);break;case"ff-12":o.fastForwardHours(12);break;case"ff-48":o.fastForwardHours(48);break;case"dec-low":o.injectDecision({decisionId:`dec-low-${Date.now()}`,source:"Claude Code",kind:"approval",riskLevel:"low",title:"运行单元测试套件？",summary:"执行 pnpm test 验证离线状态机全部用例。"}),n.decisionOpen=!0,l(o.getSnapshot(),o.getNowMs());break;case"dec-high":o.injectDecision({decisionId:`dec-high-${Date.now()}`,source:"Codex",kind:"approval",riskLevel:"high",title:"推送 main 分支并构建？",summary:"即将推送 3 个提交并触发生产构建流水线。"}),n.decisionOpen=!0,l(o.getSnapshot(),o.getNowMs());break;case"dec-critical":o.injectDecision({decisionId:`dec-crit-${Date.now()}`,source:"T3 Code",kind:"approval",riskLevel:"critical",title:"删除生产数据库快照？",summary:"不可逆高风险操作，背屏仅提醒并禁止直接批准。"}),n.decisionOpen=!0,l(o.getSnapshot(),o.getNowMs());break;case"dec-choice":o.injectDecision({decisionId:`dec-choice-${Date.now()}`,source:"T3 Code",kind:"choice",riskLevel:"medium",title:"选择缓存失效策略",summary:"当前接口响应偏慢，请拍板一种落地策略：",options:[{id:"opt-ttl",label:"短 TTL 5 分钟",recommended:!0},{id:"opt-event",label:"写操作主动清缓存"},{id:"opt-none",label:"暂不加缓存"}]}),n.decisionOpen=!0,l(o.getSnapshot(),o.getNowMs());break;case"toggle-agent":o.toggleAgentWorking();break;case"toggle-voice":e.voice.status==="idle"?o.setVoicePreview({status:"listening",route:"mac_mic",silentSubtitleOnly:!0,transcript:"「帮我通过第一个方案，顺便给糯米喂点吃的」"}):o.setVoicePreview({status:"idle",transcript:void 0,replyText:void 0});break;case"reset":n.aodMode=!1,n.dockOpen=!1,n.decisionOpen=!1,o.reset();break}})})}o.subscribe((e,t)=>{l(e,t)});if(o.isMamlRuntime){const e=()=>l(o.getSnapshot(),o.getNowMs());window.addEventListener("resize",e),window.requestAnimationFrame(e),window.setTimeout(e,250)}</script>
+  <style rel="stylesheet" crossorigin>:root{--bg-workbench: #121211;--panel-bg: #1a1918;--panel-border: rgba(255, 255, 255, .08);--text-main: #f5f3ef;--text-muted: #8b857e;--accent-amber: #d97736;--danger-crimson: #d64545;--glass-bg: rgba(255, 255, 255, .09);--glass-border: rgba(255, 255, 255, .14)}*{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}html,body{margin:0;padding:0;background:var(--bg-workbench);color:var(--text-main);font-family:-apple-system,BlinkMacSystemFont,SF Pro Display,Inter,PingFang SC,sans-serif;min-height:100%}body.maml-mode{background:#000;width:100vw;height:100vh;overflow:hidden}body.maml-mode .workbench,body.maml-mode .stage-column,body.maml-mode .rear-bezel{display:block;width:100vw;height:100vh;padding:0!important;margin:0!important;max-width:none!important;zoom:1!important;border-radius:0!important;background:#000!important;box-shadow:none!important;overflow:hidden}body.maml-mode .rear-canvas{position:fixed;left:0;top:0;border-radius:0!important}.workbench{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;padding:24px;max-width:1380px;margin:0 auto;align-items:start}body.maml-mode .workbench{display:block;padding:0;max-width:none}body.maml-mode .sim-sidebar,body.maml-mode .stage-header{display:none}.stage-column{display:flex;flex-direction:column;gap:14px;align-items:center}.stage-header{width:100%;display:flex;justify-content:space-between;align-items:baseline;padding:0 4px}.stage-header h1{margin:0;font-size:16px;font-weight:600;letter-spacing:-.01em}.stage-meta{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text-muted)}.rear-bezel{padding:12px;border-radius:104px;background:linear-gradient(145deg,#323130,#191817 55%,#0c0b0b);box-shadow:0 24px 60px #0009,inset 0 1px #ffffff24;transform-origin:top center}.rear-bezel.haptic-soft{animation:bezelHapticSoft .14s ease-out}.rear-bezel.haptic-medium{animation:bezelHapticMedium .19s ease-out}.rear-bezel.haptic-strong{animation:bezelHapticStrong .26s ease-out}@keyframes bezelHapticSoft{0%,to{transform:translate(0)}35%{transform:translate(1.5px)}70%{transform:translate(-1px)}}@keyframes bezelHapticMedium{0%,to{transform:translate(0)}25%{transform:translate(2.4px)}55%{transform:translate(-2px)}80%{transform:translate(1px)}}@keyframes bezelHapticStrong{0%,to{transform:translate(0)}20%{transform:translate(-3px,1px)}45%{transform:translate(3px,-1px)}70%{transform:translate(-2px)}}.rear-fx-layer{position:absolute;inset:0;pointer-events:none;z-index:12}.rear-ripple{position:absolute;left:50%;top:50%;width:24px;height:24px;margin-left:-12px;margin-top:-12px;border-radius:50%;border:2px solid rgba(217,119,54,.72);animation:rearRippleExpand .68s cubic-bezier(.22,1,.36,1) forwards}.rear-float-note{position:absolute;left:50%;top:12px;transform:translate(-50%);font-size:18px;font-weight:600;color:#f3ae78;letter-spacing:.02em;animation:rearFloatUp .82s ease-out forwards;white-space:nowrap}@keyframes rearRippleExpand{0%{transform:scale(1);opacity:.85}to{transform:scale(7.5);opacity:0}}@keyframes rearFloatUp{0%{transform:translate(-50%,10px);opacity:0}20%{opacity:1}to{transform:translate(-50%,-32px);opacity:0}}.decision-btn.hold-danger.charging{box-shadow:0 0 26px #d645455c}body.maml-mode .rear-bezel{padding:0;border-radius:0;background:#000;box-shadow:none}.rear-canvas{position:relative;width:904px;height:572px;border-radius:92px;background:#000;overflow:hidden;cursor:pointer}.camera-cutout{position:absolute;inset:0 auto 0 0;width:282px;pointer-events:none;z-index:20}.lens{position:absolute;left:49px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#22201f,#0d0c0c 55%,#020202);border:3px solid #1b1a19;box-shadow:inset 0 0 0 24px #060606}.lens.top{top:63px}.lens.bottom{bottom:63px}.lens:after{content:"";position:absolute;left:58px;top:52px;width:14px;height:14px;border-radius:50%;background:#ffffff1f}.safe-zone-guide{position:absolute;inset:34px 36px 34px 298px;border:1.5px dashed rgba(217,119,54,.55);border-radius:56px;pointer-events:none;z-index:30;display:none}.safe-zone-guide.visible{display:block}.safe-zone-guide:before{content:"安全交互区 570×504（左侧 282px 双摄禁区）";position:absolute;top:10px;left:18px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#d97736d9}.stage-content{position:absolute;inset:34px 36px 34px 298px;transition:transform .35s ease}.hero-row{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:14px;padding:0 12px 0 8px}.ambient-glow{position:absolute;left:50%;top:50%;width:340px;height:340px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(242,213,179,.16) 0%,rgba(217,119,54,.05) 58%,transparent 76%);pointer-events:none;z-index:0}.rear-canvas.aod-mode .ambient-glow{opacity:0}.pet-slot{position:relative;flex:0 0 286px;width:286px;height:286px;display:flex;align-items:center;justify-content:center;z-index:5}.pet-slot svg.pet-figure{position:relative;z-index:2}.pet-breathe{animation:petBreathe 3.8s ease-in-out infinite;transform-origin:center 40px}@keyframes petBreathe{0%,to{transform:translateY(0)}50%{transform:translateY(-4px)}}.pulse-tap{animation:pulseTap .45s cubic-bezier(.22,1.35,.36,1)}.pulse-feed{animation:pulseFeed .5s ease-out}@keyframes pulseTap{0%{transform:scale(1)}30%{transform:scale(1.08,.91)}65%{transform:scale(.96,1.05)}to{transform:scale(1)}}@keyframes pulseFeed{0%{transform:scale(1)}35%{transform:scale(1.09)}to{transform:scale(1)}}.clock-block{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;text-align:right;z-index:6}.clock-time{font-size:88px;font-weight:300;letter-spacing:-3.5px;line-height:.96;color:#f5f3ef;font-variant-numeric:tabular-nums}.rear-canvas.aod-mode .clock-time{color:#706b65}.clock-date{margin-top:14px;font-size:21px;color:#8b857e;font-weight:400}.clock-status{margin-top:6px;font-size:22px;color:#dcd6ce;font-weight:400;line-height:1.3;word-break:break-word}.rear-canvas.aod-mode .clock-date,.rear-canvas.aod-mode .clock-status{color:#55514c}.micro-drop-bar{position:absolute;left:12px;top:10px;display:flex;gap:10px;z-index:8}.micro-pill{height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--glass-border);background:var(--glass-bg);color:var(--text-main);font-size:15px;cursor:pointer;backdrop-filter:blur(14px)}.decision-teaser{margin-top:22px;min-width:196px;height:68px;padding:0 20px;border-radius:34px;border:1px solid var(--glass-border);background:var(--glass-bg);color:var(--text-main);display:inline-flex;align-items:center;justify-content:center;gap:10px;font-size:17px;font-weight:500;cursor:pointer;backdrop-filter:blur(18px);z-index:10}.amber-dot{width:11px;height:11px;border-radius:50%;background:var(--accent-amber);flex-shrink:0}.amber-dot.danger{background:var(--danger-crimson)}.care-dock{position:absolute;left:10px;right:10px;bottom:12px;padding:12px;border-radius:44px;background:#181716d6;border:1px solid var(--glass-border);backdrop-filter:blur(22px);display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:10px;z-index:14}.care-btn{min-width:120px;min-height:76px;border-radius:32px;border:1px solid rgba(255,255,255,.1);background:#ffffff14;color:#f5f3ef;font-size:17px;font-weight:500;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.care-btn small{font-size:12px;color:#a9a299}.care-btn:active{transform:scale(.96)}.decision-overlay{position:absolute;inset:12px;border-radius:44px;background:#100f0ee6;border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(24px);padding:28px 30px;display:flex;flex-direction:column;justify-content:space-between;z-index:16}.decision-head{display:flex;justify-content:space-between;align-items:center;font-size:15px;color:#a9a299}.risk-pill{padding:4px 12px;border-radius:99px;font-size:13px;background:#d9773629;color:#f3ae78}.risk-pill.high,.risk-pill.critical{background:#d6454533;color:#ff8c8c}.decision-title{margin:12px 0 6px;font-size:28px;font-weight:600;color:#f5f3ef;line-height:1.25}.decision-summary{margin:0;font-size:18px;color:#b4ada4;line-height:1.45}.decision-actions{display:flex;gap:14px;margin-top:20px}.decision-btn{position:relative;overflow:hidden;flex:1;min-width:120px;min-height:82px;border-radius:41px;border:1px solid rgba(255,255,255,.16);background:#ffffff1a;color:#f5f3ef;font-size:19px;font-weight:600;cursor:pointer}.decision-btn.primary{background:#f5f3ef;color:#1c1b1a;border-color:transparent}.decision-btn.hold-danger{background:#d6454533;border-color:#d6454580;color:#fff4f4}.hold-fill{position:absolute;inset:0 auto 0 0;width:0%;background:var(--danger-crimson);pointer-events:none;z-index:0}.decision-btn span.btn-label{position:relative;z-index:1}.choice-list{display:flex;flex-direction:column;gap:10px;margin-top:14px}.choice-btn{min-height:76px;border-radius:26px;border:1px solid rgba(255,255,255,.15);background:#ffffff14;color:#f5f3ef;padding:0 22px;font-size:18px;font-weight:500;display:flex;justify-content:space-between;align-items:center;cursor:pointer}.choice-btn.recommended{border-color:#d97736a6}.voice-banner{position:absolute;left:16px;right:16px;bottom:18px;min-height:76px;padding:16px 24px;border-radius:38px;background:#181716e0;border:1px solid rgba(217,119,54,.45);backdrop-filter:blur(20px);display:flex;align-items:center;justify-content:space-between;gap:14px;z-index:15}.voice-text{font-size:18px;color:#f5f3ef}.voice-route-tag{font-size:13px;color:#f3ae78;white-space:nowrap}.sim-sidebar{background:var(--panel-bg);border:1px solid var(--panel-border);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:16px}.sim-section h3{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}.btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sim-btn{padding:9px 10px;border-radius:10px;border:1px solid var(--panel-border);background:#ffffff0d;color:var(--text-main);font-size:12.5px;cursor:pointer;text-align:center}.sim-btn:hover{background:#ffffff1a}.sim-btn.active{border-color:var(--accent-amber);color:#f7c399}.kv-table{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}.kv-table dt{color:var(--text-muted)}.kv-table dd{margin:0;text-align:right;color:var(--text-main)}@media(max-width:1340px){.workbench{grid-template-columns:1fr;max-width:1020px}.sim-sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px}}@media(max-width:980px){.rear-bezel{zoom:.78}.sim-sidebar{grid-template-columns:1fr}}</style>
+</head>
+<body>
+  <div id="app"></div>
+</body>
+</html>

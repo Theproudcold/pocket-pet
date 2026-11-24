@@ -16,7 +16,7 @@ enum ShopItemKind {
   final int price;
 }
 
-// 按需浮现的照料、挂机日程与商店背包抽屉（避免常驻主屏产生数值焦虑）
+// 照料、挂机日程与极简小店页面（支持嵌入一级 Tab 页或作为抽屉弹出）
 class CareDrawerSheet extends StatelessWidget {
   const CareDrawerSheet({
     super.key,
@@ -24,15 +24,298 @@ class CareDrawerSheet extends StatelessWidget {
     required this.onAction,
     required this.onBuyItem,
     required this.onFastForwardHours,
+    this.embedded = false,
   });
 
   final PocketPetSnapshot snapshot;
   final ValueChanged<PetAction> onAction;
   final ValueChanged<ShopItemKind> onBuyItem;
   final ValueChanged<int> onFastForwardHours;
+  final bool embedded;
+
+  void _maybeClose(BuildContext context) {
+    if (!embedded) {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(22, embedded ? 14 : 18, 22, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '照料与日程',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontSize: embedded ? 24 : 21,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: DirectionATokens.warmMist,
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              'LV.${snapshot.pet.level} · ${snapshot.pet.coins} 金币',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: DirectionATokens.graphiteInk,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final scrollBody = SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        6,
+        20,
+        embedded ? 108 + bottomInset : 28 + bottomInset,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 四维轻量化状态条（按需展开）
+          FrostedSurface(
+            borderRadius: 22,
+            padding: const EdgeInsets.all(16),
+            opacity: 0.9,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatMeter(
+                        label: '饱食',
+                        value: snapshot.stats.hunger,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: _StatMeter(
+                        label: '清洁',
+                        value: snapshot.stats.hygiene,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatMeter(
+                        label: '心情',
+                        value: snapshot.stats.mood,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: _StatMeter(
+                        label: snapshot.stats.isSick ? '健康 (虚弱)' : '健康',
+                        value: snapshot.stats.health,
+                        forceWarn: snapshot.stats.isSick,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 18),
+          const _SectionTitle('日常照料'),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _CareTile(
+                  title: '正餐',
+                  meta: '余 ${snapshot.inventory.food}',
+                  enabled: snapshot.inventory.food > 0,
+                  onTap: () {
+                    onAction(const FeedAction());
+                    _maybeClose(context);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CareTile(
+                  title: '零食',
+                  meta: '余 ${snapshot.inventory.snack}',
+                  enabled: snapshot.inventory.snack > 0,
+                  onTap: () {
+                    onAction(const SnackAction());
+                    _maybeClose(context);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CareTile(
+                  title: '清洁',
+                  meta: snapshot.events.poopCount > 0
+                      ? '待清 ${snapshot.events.poopCount}'
+                      : '整洁',
+                  enabled: true,
+                  onTap: () {
+                    onAction(const CleanAction());
+                    _maybeClose(context);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CareTile(
+                  title: '用药',
+                  meta: '余 ${snapshot.inventory.medicine}',
+                  enabled: snapshot.inventory.medicine > 0,
+                  highlight: snapshot.stats.isSick,
+                  onTap: () {
+                    onAction(const MedicineAction());
+                    _maybeClose(context);
+                  },
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+          const _SectionTitle('离线挂机日程（按时间戳结算）'),
+          const SizedBox(height: 8),
+          _buildActivityCard(context),
+
+          const SizedBox(height: 20),
+          const _SectionTitle('极简小店'),
+          const SizedBox(height: 8),
+          FrostedSurface(
+            borderRadius: 22,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            opacity: 0.9,
+            child: Column(
+              children: ShopItemKind.values.map((item) {
+                final canAfford = snapshot.pet.coins >= item.price;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.title,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: DirectionATokens.graphiteInk,
+                              ),
+                            ),
+                            Text(
+                              item.subtitle,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: DirectionATokens.mutedStone,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: canAfford ? () => onBuyItem(item) : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: DirectionATokens.graphiteInk,
+                          disabledBackgroundColor: DirectionATokens.warmMist,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          minimumSize: Size.zero,
+                        ),
+                        child: Text(
+                          '${item.price} 金币',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+
+          if (!embedded) ...[
+            const SizedBox(height: 20),
+            const _SectionTitle('离线时间戳演练'),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (final hrs in const [4, 12, 48]) ...[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        onFastForwardHours(hrs);
+                        _maybeClose(context);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DirectionATokens.charcoalSub,
+                        side: const BorderSide(
+                          color: DirectionATokens.subtleLine,
+                        ),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          hrs == 48 ? '+48h 虚弱' : '+${hrs}h',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (hrs != 48) const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (embedded) {
+      return SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            Expanded(child: scrollBody),
+          ],
+        ),
+      );
+    }
+
     final maxHeight = MediaQuery.of(context).size.height * 0.84;
 
     return Container(
@@ -53,244 +336,8 @@ class CareDrawerSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 18, 24, 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '照料与日程',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontSize: 21,
-                      ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: DirectionATokens.warmMist,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    'LV.${snapshot.pet.level} · ${snapshot.pet.coins} 金币',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: DirectionATokens.graphiteInk,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // 四维轻量化状态条（按需展开）
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.all(16),
-                    opacity: 0.9,
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _StatMeter(
-                                label: '饱食',
-                                value: snapshot.stats.hunger,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: _StatMeter(
-                                label: '清洁',
-                                value: snapshot.stats.hygiene,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _StatMeter(
-                                label: '心情',
-                                value: snapshot.stats.mood,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: _StatMeter(
-                                label: snapshot.stats.isSick ? '健康 (虚弱)' : '健康',
-                                value: snapshot.stats.health,
-                                forceWarn: snapshot.stats.isSick,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 18),
-                  const _SectionTitle('日常照料'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _CareTile(
-                          title: '正餐',
-                          meta: '余 ${snapshot.inventory.food}',
-                          enabled: snapshot.inventory.food > 0,
-                          onTap: () {
-                            onAction(const FeedAction());
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _CareTile(
-                          title: '零食',
-                          meta: '余 ${snapshot.inventory.snack}',
-                          enabled: snapshot.inventory.snack > 0,
-                          onTap: () {
-                            onAction(const SnackAction());
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _CareTile(
-                          title: '清洁',
-                          meta: snapshot.events.poopCount > 0
-                              ? '待清 ${snapshot.events.poopCount}'
-                              : '整洁',
-                          enabled: true,
-                          onTap: () {
-                            onAction(const CleanAction());
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _CareTile(
-                          title: '用药',
-                          meta: '余 ${snapshot.inventory.medicine}',
-                          enabled: snapshot.inventory.medicine > 0,
-                          highlight: snapshot.stats.isSick,
-                          onTap: () {
-                            onAction(const MedicineAction());
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 20),
-                  const _SectionTitle('离线挂机日程（按时间戳结算）'),
-                  const SizedBox(height: 8),
-                  _buildActivityCard(context),
-
-                  const SizedBox(height: 20),
-                  const _SectionTitle('极简小店'),
-                  const SizedBox(height: 8),
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    opacity: 0.9,
-                    child: Column(
-                      children: ShopItemKind.values.map((item) {
-                        final canAfford = snapshot.pet.coins >= item.price;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.title,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: DirectionATokens.graphiteInk,
-                                      ),
-                                    ),
-                                    Text(
-                                      item.subtitle,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: DirectionATokens.mutedStone,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              FilledButton(
-                                onPressed: canAfford ? () => onBuyItem(item) : null,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: DirectionATokens.graphiteInk,
-                                  disabledBackgroundColor: DirectionATokens.warmMist,
-                                  shape: const StadiumBorder(),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 8,
-                                  ),
-                                  minimumSize: Size.zero,
-                                ),
-                                child: Text(
-                                  '${item.price} 金币',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-                  const _SectionTitle('离线时间戳演练'),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      for (final hrs in const [4, 12, 48]) ...[
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () {
-                              onFastForwardHours(hrs);
-                              Navigator.of(context).pop();
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: DirectionATokens.charcoalSub,
-                              side: const BorderSide(
-                                color: DirectionATokens.subtleLine,
-                              ),
-                              shape: const StadiumBorder(),
-                            ),
-                            child: Text(
-                              hrs == 48 ? '+48h 虚弱' : '+${hrs}h',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ),
-                        if (hrs != 48) const SizedBox(width: 8),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+          header,
+          Flexible(child: scrollBody),
         ],
       ),
     );
@@ -338,7 +385,7 @@ class CareDrawerSheet extends StatelessWidget {
             TextButton(
               onPressed: () {
                 onAction(const CancelActivityAction());
-                Navigator.of(context).pop();
+                _maybeClose(context);
               },
               child: const Text('提前召回'),
             ),
@@ -361,7 +408,7 @@ class CareDrawerSheet extends StatelessWidget {
                   durationHours: 2,
                 ),
               );
-              Navigator.of(context).pop();
+              _maybeClose(context);
             },
           ),
         ),
@@ -378,7 +425,7 @@ class CareDrawerSheet extends StatelessWidget {
                   durationHours: 2,
                 ),
               );
-              Navigator.of(context).pop();
+              _maybeClose(context);
             },
           ),
         ),
@@ -395,7 +442,7 @@ class CareDrawerSheet extends StatelessWidget {
                   durationHours: 4,
                 ),
               );
-              Navigator.of(context).pop();
+              _maybeClose(context);
             },
           ),
         ),
@@ -441,15 +488,19 @@ class _StatMeter extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12,
-                color: DirectionATokens.mutedStone,
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: DirectionATokens.mutedStone,
+                ),
               ),
             ),
+            const SizedBox(width: 6),
             Text(
               '$value',
               style: TextStyle(
@@ -513,20 +564,30 @@ class _CareTile extends StatelessWidget {
           ),
           child: Column(
             children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: DirectionATokens.graphiteInk,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: DirectionATokens.graphiteInk,
+                  ),
                 ),
               ),
               const SizedBox(height: 3),
-              Text(
-                meta,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: DirectionATokens.mutedStone,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  meta,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: DirectionATokens.mutedStone,
+                  ),
                 ),
               ),
             ],
@@ -564,20 +625,32 @@ class _ScheduleCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: DirectionATokens.graphiteInk,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                title,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: DirectionATokens.graphiteInk,
+                ),
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              reward,
-              style: const TextStyle(
-                fontSize: 11,
-                color: DirectionATokens.mutedStone,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                reward,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: DirectionATokens.mutedStone,
+                ),
               ),
             ),
           ],

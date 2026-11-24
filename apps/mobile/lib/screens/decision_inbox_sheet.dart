@@ -19,7 +19,7 @@ class DecisionHistoryEntry {
   final String? selectedOptionLabel;
 }
 
-// 完整决策与审批中心抽屉（主屏 App 专属完整审阅体验：命令预览、Diff 增删行、多方案对比与历史归档）
+// 完整决策与审批中心（支持嵌入一级 Tab 页或作为抽屉弹出：命令预览、Diff 增删行、多方案对比与历史归档）
 class DecisionInboxSheet extends StatefulWidget {
   const DecisionInboxSheet({
     super.key,
@@ -27,6 +27,7 @@ class DecisionInboxSheet extends StatefulWidget {
     required this.history,
     required this.onResolve,
     required this.onInjectDemo,
+    this.embedded = false,
   });
 
   final List<PendingDecision> pendingDecisions;
@@ -34,6 +35,7 @@ class DecisionInboxSheet extends StatefulWidget {
   final void Function(PendingDecision decision, DecisionResolution resolution)
       onResolve;
   final void Function(String kind) onInjectDemo;
+  final bool embedded;
 
   @override
   State<DecisionInboxSheet> createState() => _DecisionInboxSheetState();
@@ -42,6 +44,12 @@ class DecisionInboxSheet extends StatefulWidget {
 class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
   int _tabIndex = 0;
   final Map<String, bool> _criticalUnlocked = {};
+
+  void _maybeClose() {
+    if (!widget.embedded) {
+      Navigator.of(context).pop();
+    }
+  }
 
   String _riskLabel(DecisionRiskLevel risk) => switch (risk) {
         DecisionRiskLevel.low => '常规确认',
@@ -59,6 +67,62 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(22, widget.embedded ? 14 : 18, 22, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '决策信箱',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontSize: widget.embedded ? 24 : 21,
+                  ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 0,
+            child: _SegmentedToggle(
+              selectedIndex: _tabIndex,
+              labels: [
+                '待拍板 (${widget.pendingDecisions.length})',
+                '已归档 (${widget.history.length})',
+              ],
+              onChanged: (idx) => setState(() => _tabIndex = idx),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final scrollBody = SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        4,
+        20,
+        widget.embedded ? 108 + bottomInset : 28 + bottomInset,
+      ),
+      child: _tabIndex == 0
+          ? _buildPendingList(context)
+          : _buildHistoryList(context),
+    );
+
+    if (widget.embedded) {
+      return SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            Expanded(child: scrollBody),
+          ],
+        ),
+      );
+    }
+
     final maxHeight = MediaQuery.of(context).size.height * 0.86;
 
     return Container(
@@ -79,36 +143,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '决策信箱',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontSize: 21,
-                      ),
-                ),
-                _SegmentedToggle(
-                  selectedIndex: _tabIndex,
-                  labels: [
-                    '待拍板 (${widget.pendingDecisions.length})',
-                    '已归档 (${widget.history.length})',
-                  ],
-                  onChanged: (idx) => setState(() => _tabIndex = idx),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-              child: _tabIndex == 0
-                  ? _buildPendingList(context)
-                  : _buildHistoryList(context),
-            ),
-          ),
+          header,
+          Flexible(child: scrollBody),
         ],
       ),
     );
@@ -146,7 +182,10 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '你可以用下方按钮模拟 Mac 端 Agent 推来一条审批或方案多选',
+                  widget.embedded
+                      ? '电脑端 Agent 需要确认时会同步到这里，也可在「设置 · 本地演练」中模拟推送'
+                      : '你可以用下方按钮模拟 Mac 端 Agent 推来一条审批或方案多选',
+                  textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -155,62 +194,96 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
         else
           ...widget.pendingDecisions.map(_buildDecisionCard),
 
-        const SizedBox(height: 12),
-        // 联调模拟区（M3 接入真实 Mac Bridge 后移入开发者菜单）
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: DirectionATokens.warmMist.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                '本地演练 · 模拟 Mac Agent 推送',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: DirectionATokens.mutedStone,
+        if (!widget.embedded) ...[
+          const SizedBox(height: 12),
+          // 联调模拟区（嵌入 Tab 后已统一收口至「设置 · 本地演练」）
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: DirectionATokens.warmMist.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '本地演练 · 模拟 Mac Agent 推送',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: DirectionATokens.mutedStone,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        widget.onInjectDemo('high_diff');
-                        Navigator.of(context).pop();
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: DirectionATokens.graphiteInk,
-                        side: const BorderSide(color: DirectionATokens.subtleLine),
-                        shape: const StadiumBorder(),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          widget.onInjectDemo('high_diff');
+                          _maybeClose();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: DirectionATokens.graphiteInk,
+                          side: const BorderSide(
+                            color: DirectionATokens.subtleLine,
+                          ),
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          minimumSize: const Size(0, 40),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '高危 Diff 审批',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                        ),
                       ),
-                      child: const Text('高危 Diff 审批', style: TextStyle(fontSize: 12.5)),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        widget.onInjectDemo('choice');
-                        Navigator.of(context).pop();
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: DirectionATokens.graphiteInk,
-                        side: const BorderSide(color: DirectionATokens.subtleLine),
-                        shape: const StadiumBorder(),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          widget.onInjectDemo('choice');
+                          _maybeClose();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: DirectionATokens.graphiteInk,
+                          side: const BorderSide(
+                            color: DirectionATokens.subtleLine,
+                          ),
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          minimumSize: const Size(0, 40),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '3 选 1 方案',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                        ),
                       ),
-                      child: const Text('3 选 1 方案', style: TextStyle(fontSize: 12.5)),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -229,29 +302,35 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: riskColor,
-                        shape: BoxShape.circle,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: riskColor,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      decision.source,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: DirectionATokens.mutedStone,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          decision.source,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
@@ -365,7 +444,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                               resolvedAt: DateTime.now().millisecondsSinceEpoch,
                             ),
                           );
-                          Navigator.of(context).pop();
+                          _maybeClose();
                         },
                         style: OutlinedButton.styleFrom(
                           foregroundColor: DirectionATokens.charcoalSub,
@@ -403,7 +482,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                           DateTime.now().millisecondsSinceEpoch,
                                     ),
                                   );
-                                  Navigator.of(context).pop();
+                                  _maybeClose();
                                 },
                               ),
                             ),
@@ -422,7 +501,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                         DateTime.now().millisecondsSinceEpoch,
                                   ),
                                 );
-                                Navigator.of(context).pop();
+                                _maybeClose();
                               },
                               style: FilledButton.styleFrom(
                                 backgroundColor: DirectionATokens.graphiteInk,
@@ -460,7 +539,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                   resolvedAt: DateTime.now().millisecondsSinceEpoch,
                 ),
               );
-              Navigator.of(context).pop();
+              _maybeClose();
             },
             child: Container(
               width: double.infinity,
@@ -480,17 +559,19 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        opt.label,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: DirectionATokens.graphiteInk,
+                      Expanded(
+                        child: Text(
+                          opt.label,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                          ),
                         ),
                       ),
-                      if (recommended)
+                      if (recommended) ...[
+                        const SizedBox(width: 8),
                         const Text(
                           '推荐',
                           style: TextStyle(
@@ -499,6 +580,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                             color: DirectionATokens.warmAmber,
                           ),
                         ),
+                      ],
                     ],
                   ),
                   if (opt.detail != null) ...[
@@ -573,7 +655,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                     ],
                   ),
                 ),
-                if (item.outcome != 'deferred')
+                if (item.outcome != 'deferred') ...[
+                  const SizedBox(width: 10),
                   const Text(
                     '+20 金币',
                     style: TextStyle(
@@ -582,6 +665,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                       color: DirectionATokens.warmAmber,
                     ),
                   ),
+                ],
               ],
             ),
           ),
@@ -664,13 +748,15 @@ class _SegmentedToggle extends StatelessWidget {
           return GestureDetector(
             onTap: () => onChanged(i),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: active ? Colors.white : Colors.transparent,
                 borderRadius: BorderRadius.circular(99),
               ),
               child: Text(
                 labels[i],
+                maxLines: 1,
+                softWrap: false,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,

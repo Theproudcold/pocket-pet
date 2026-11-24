@@ -60,65 +60,75 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
         color: DirectionATokens.canvasPorcelain,
         borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
-      padding: const EdgeInsets.fromLTRB(22, 10, 22, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: DirectionATokens.subtleLine,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 10, 22, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: DirectionATokens.subtleLine,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 16),
               Row(
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: DirectionATokens.warmAmber,
-                      shape: BoxShape.circle,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: DirectionATokens.warmAmber,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            routeLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: DirectionATokens.charcoalSub,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    routeLabel,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: DirectionATokens.charcoalSub,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        '静音字幕',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: DirectionATokens.mutedStone,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Switch.adaptive(
+                        value: _silentOnly,
+                        activeTrackColor: DirectionATokens.graphiteInk,
+                        onChanged: (v) {
+                          setState(() => _silentOnly = v);
+                          widget.onToggleSilentMode(v);
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),
-              Row(
-                children: [
-                  const Text(
-                    '静音字幕',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: DirectionATokens.mutedStone,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Switch.adaptive(
-                    value: _silentOnly,
-                    activeTrackColor: DirectionATokens.graphiteInk,
-                    onChanged: (v) {
-                      setState(() => _silentOnly = v);
-                      widget.onToggleSilentMode(v);
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
           const SizedBox(height: 14),
           // 极简呼吸声波视觉
           AnimatedBuilder(
@@ -223,6 +233,8 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
             ],
           ),
         ],
+      ),
+        ),
       ),
     );
   }

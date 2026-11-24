@@ -7,17 +7,18 @@ import '../protocol/models.dart';
 
 const int _msPerHour = 3600000;
 
-const double _hungerDecayPerHour = 5.0;
-const double _hygieneDecayPerHour = 3.0;
+// 衰减与阈值常量对外可见，供通知规划器反推未来触发时刻，禁止在别处复制魔法数
+const double petHungerDecayPerHour = 5.0;
+const double petHygieneDecayPerHour = 3.0;
 const double _moodDecayPerHour = 2.0;
 const double _healthPenaltyPerHour = 2.5;
-const double _hygienePenaltyPerPoop = 1.0;
+const double petHygienePenaltyPerPoop = 1.0;
 
 const int _minHealthFloor = 15;
 const int _minMoodFloor = 10;
 const int _neglectThreshold = 25;
 const int _sickHealthThreshold = 40;
-const int _hungryExpressionThreshold = 35;
+const int petHungryExpressionThreshold = 35;
 const int _sleepyExpressionThreshold = 35;
 const int _happyThreshold = 80;
 
@@ -67,7 +68,7 @@ PetMoodExpression deriveExpression(PocketPetSnapshot snapshot) {
   if (snapshot.activity.type != PetActivityType.idle) {
     return PetMoodExpression.working;
   }
-  if (snapshot.stats.hunger <= _hungryExpressionThreshold) {
+  if (snapshot.stats.hunger <= petHungryExpressionThreshold) {
     return PetMoodExpression.hungry;
   }
   if (snapshot.stats.mood <= _sleepyExpressionThreshold) {
@@ -180,15 +181,15 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
   final elapsedHours = deltaMs / _msPerHour;
 
   // 1. 基础四维衰减
-  final poopPenalty = snapshot.events.poopCount * _hygienePenaltyPerPoop;
+  final poopPenalty = snapshot.events.poopCount * petHygienePenaltyPerPoop;
   final nextHunger = _clampInt(
-    snapshot.stats.hunger - elapsedHours * _hungerDecayPerHour,
+    snapshot.stats.hunger - elapsedHours * petHungerDecayPerHour,
     0,
     100,
   );
   final nextHygiene = _clampInt(
     snapshot.stats.hygiene -
-        elapsedHours * (_hygieneDecayPerHour + poopPenalty),
+        elapsedHours * (petHygieneDecayPerHour + poopPenalty),
     0,
     100,
   );

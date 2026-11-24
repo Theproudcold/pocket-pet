@@ -154,6 +154,8 @@ class PocketPetContentProvider : ContentProvider() {
         const val PREFS_BRIDGE = "pocket_pet_bridge_prefs"
         const val KEY_BASE_URL = "bridge_base_url"
         const val KEY_BEARER_TOKEN = "bridge_bearer_token"
+        const val ACTION_REAR_ACTION_ENQUEUED = "com.pocketpet.ACTION_REAR_ACTION_ENQUEUED"
+        const val EXTRA_ACTION_TYPE = "actionType"
 
         private const val CODE_STATE = 1
         private const val CODE_ACTION = 2

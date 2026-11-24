@@ -137,6 +137,10 @@ class MainActivity : FlutterActivity() {
                     result.success(exportResult)
                 }
 
+                "openRearScreenSettings" -> {
+                    result.success(RearScreenPackageExporter.openRearScreenSettings(this))
+                }
+
                 "saveBridgeCredentials" -> {
                     val baseUrl = call.argument<String>("baseUrl") ?: ""
                     val token = call.argument<String>("bearerToken") ?: ""
@@ -246,6 +250,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        rearActionReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+                // 忽略重复解绑
+            }
+        }
+        rearActionReceiver = null
         pendingPermissionResult = null
         nativeChannel = null
         super.onDestroy()

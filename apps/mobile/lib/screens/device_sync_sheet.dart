@@ -763,6 +763,45 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final ok = await NativeBridge.instance
+                                  .openRearScreenSettings();
+                              if (!context.mounted) return;
+                              if (!ok) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('请在小米 17 Pro 真机使用直达妙享背屏设置'),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                            label: const Text(
+                              '直达小米妙享背屏设置页',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DirectionATokens.charcoalSub,
+                              side: const BorderSide(
+                                color: DirectionATokens.subtleLine,
+                              ),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              minimumSize: const Size(0, 42),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                        ),
                         if (_lastExport != null) ...[
                           const SizedBox(height: 10),
                           Container(

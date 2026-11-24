@@ -82,23 +82,38 @@ class NativeBridge {
   bool get _supportsNative => !kIsWeb;
 
   void Function(String route)? _notificationTapHandler;
-  bool _tapHandlerInstalled = false;
+  void Function(String actionType)? _rearActionHandler;
+  bool _channelHandlerInstalled = false;
+
+  void _ensureChannelHandler() {
+    if (_channelHandlerInstalled) return;
+    _channelHandlerInstalled = true;
+    _channel.setMethodCallHandler(_handleIncomingChannelCall);
+  }
 
   /// 注册系统通知点击回调（原生侧通过 `onNotificationTapped` 主动回传 Deep Link）
   void setNotificationTapHandler(void Function(String route)? handler) {
     _notificationTapHandler = handler;
-    if (_tapHandlerInstalled) return;
-    _tapHandlerInstalled = true;
-    _channel.setMethodCallHandler(_handleNotificationChannelCall);
+    _ensureChannelHandler();
   }
 
-  Future<dynamic> _handleNotificationChannelCall(MethodCall call) async {
+  /// 注册小米背屏实时动作回流回调（原生侧通过 `onRearActionReceived` 推送）
+  void setRearActionHandler(void Function(String actionType)? handler) {
+    _rearActionHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  Future<dynamic> _handleIncomingChannelCall(MethodCall call) async {
     if (call.method == 'onNotificationTapped') {
       final args = call.arguments;
       final route = args is Map ? args['route'] as String? : null;
       if (route != null && route.isNotEmpty) {
         _notificationTapHandler?.call(route);
       }
+    } else if (call.method == 'onRearActionReceived') {
+      final args = call.arguments;
+      final actionType = args is Map ? args['actionType'] as String? : null;
+      _rearActionHandler?.call(actionType ?? 'unknown');
     }
     return null;
   }
@@ -347,6 +362,19 @@ class NativeBridge {
         outputPath: '',
         message: e.message ?? '背屏导出失败',
       );
+    }
+  }
+
+  /// 一键跳转小米 17 Pro 妙享背屏设置页（仅 Android 真机可用）
+  Future<bool> openRearScreenSettings() async {
+    if (!_supportsNative) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openRearScreenSettings');
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

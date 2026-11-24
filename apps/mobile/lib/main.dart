@@ -111,6 +111,9 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     HapticDirector.instance.lastPulse.addListener(_onHapticPulse);
     _notificationCoordinator = NotificationCoordinator();
     NativeBridge.instance.setNotificationTapHandler(_handleNotificationRoute);
+    NativeBridge.instance.setRearActionHandler((_) {
+      unawaited(_hydrateFromStorage());
+    });
     final now = DateTime.now().millisecondsSinceEpoch;
     _snapshot = _buildDefaultSnapshot(now);
     unawaited(_hydrateFromStorage());

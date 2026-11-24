@@ -1,0 +1,11 @@
+{
+  "name": "@pocket-pet/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "description": "主屏 App、小米 17 Pro 背屏与 Mac 协同桥接共享数据契约",
+  "type": "module",
+  "exports": {
+    ".": "./types.ts",
+    "./golden-cases.json": "./golden-cases.json"
+  }
+}

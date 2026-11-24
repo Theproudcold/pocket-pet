@@ -1,0 +1,4 @@
+packages:
+  - "packages/*"
+  - "apps/rearscreen"
+  - "apps/mac-bridge"

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小米 17 Pro 妙享背屏 MAML 模板（免 Root 替换 / REAREye 通用）
+  主屏 App 导出时会替换 {{CANVAS_WIDTH}} / {{CANVAS_HEIGHT}} 校准参数。
+  通过自有 ContentProvider（content://com.pocketpet.provider/state）直接供数，不依赖第三方 UriRoute。
+-->
+<Lockscreen version="1" frameRate="30" screenWidth="{{CANVAS_WIDTH}}" screenHeight="{{CANVAS_HEIGHT}}">
+  <VariableBinders>
+    <ContentProviderBinder
+      name="pocketPetState"
+      uri="content://com.pocketpet.provider/state"
+      columns="snapshot_json"
+      countName="has_snapshot"
+      dependency="trigger_refresh">
+      <Variable name="snapshot_json" type="string" column="snapshot_json" row="0" />
+    </ContentProviderBinder>
+  </VariableBinders>
+
+  <WebView
+    name="pocketPetView"
+    x="0"
+    y="0"
+    w="{{CANVAS_WIDTH}}"
+    h="{{CANVAS_HEIGHT}}"
+    uri="file:///android_asset/index.html"
+    useNetwork="false"
+    transparent="false" />
+
+  <Triggers>
+    <Trigger action="resume">
+      <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand target="pocketPetView" command="runjs" value="window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(@snapshot_json)" />
+    </Trigger>
+  </Triggers>
+</Lockscreen>

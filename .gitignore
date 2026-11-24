@@ -1,0 +1,43 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Node / Web
+node_modules/
+dist/
+build/
+.turbo/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Env & Secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+local.properties
+
+# Android / Gradle / Kotlin
+.gradle/
+*.apk
+*.aab
+*.ap_
+captures/
+.cxx/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+
+# IDE & Worktrees
+.idea/
+.vscode/
+*.iml
+.worktrees/

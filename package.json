@@ -1,0 +1,24 @@
+{
+  "name": "pocket-pet-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pocket Pet 多端 monorepo（协议、离线状态机、小米 17 Pro 背屏模拟器与 Mac 协同桥接）",
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "verify:ts": "pnpm test && pnpm typecheck && pnpm build",
+    "verify:mobile": "cd apps/mobile && flutter analyze --no-pub && flutter test",
+    "verify": "pnpm verify:ts && pnpm verify:mobile",
+    "dev:rearscreen": "pnpm --filter @pocket-pet/rearscreen dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

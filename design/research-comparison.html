@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小米 17 Pro 背屏养宠</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    line-height: 1.45;
+  }
+  h2 {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  p.note {
+    margin: 0 0 14px;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+  }
+  .routes { display: grid; gap: 10px; }
+  .route {
+    background: var(--card);
+    color: var(--card-foreground);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .route header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .route h3 { margin: 0; font-size: 14px; }
+  .tag {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--primary);
+    white-space: nowrap;
+  }
+  .bars { display: grid; gap: 6px; margin-top: 10px; }
+  .bar-row { display: grid; grid-template-columns: 52px 1fr 28px; gap: 8px; align-items: center; font-size: 12px; }
+  .bar-row span:first-child { color: var(--muted-foreground); }
+  .track { height: 7px; background: var(--secondary); border-radius: 99px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; background: var(--chart-1); }
+  .fill.b { background: var(--chart-2); }
+  .fill.c { background: var(--chart-3); }
+  .score { font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; }
+  .meta { margin: 8px 0 0; font-size: 12.5px; color: var(--muted-foreground); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted-foreground); font-weight: 550; font-size: 11.5px; }
+  td.mono, .mono { font-family: var(--font-mono); font-size: 11.5px; }
+  .ok { color: var(--success); }
+  .mid { color: var(--warning); }
+  .no { color: var(--destructive); }
+  .section { margin-top: 18px; }
+  .pick {
+    background: var(--accent);
+    color: var(--accent-foreground);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-top: 14px;
+    font-size: 13.5px;
+  }
+  .pick strong { font-weight: 650; }
+</style>
+</head>
+<body>
+  <h2>三条上背屏的路</h2>
+  <p class="note">小米 17 Pro 背屏约 2.7 英寸、904×572，左侧镜头约占三成。没有公开的第三方应用 SDK。分数按「像 QQ 宠物」：常驻、点击喂养、离线计时、能自己画角色。</p>
+  <div class="routes">
+    <article class="route">
+      <header>
+        <h3>MAML 壁纸 + UriRoute</h3>
+        <span class="tag">建议</span>
+      </header>
+      <div class="bars">
+        <div class="bar-row"><span>常驻</span><div class="track"><div class="fill" style="width:90%"></div></div><span class="score">9</span></div>
+        <div class="bar-row"><span>养成</span><div class="track"><div class="fill" style="width:70%"></div></div><span class="score">7</span></div>
+        <div class="bar-row"><span>门槛</span><div class="track"><div class="fill b" style="width:80%"></div></div><span class="score">8</span></div>
+      </div>
+      <p class="meta">状态用 JS 记在 UriRoute，画面用背屏 WebView 或序列帧。可不 root，替换 AI 生图的 maml 目录。深度息屏时官方模块也会停更。</p>
+    </article>
+    <article class="route">
+      <header>
+        <h3>Shizuku 投到 display 1</h3>
+        <span class="tag">完整 App</span>
+      </header>
+      <div class="bars">
+        <div class="bar-row"><span>常驻</span><div class="track"><div class="fill c" style="width:45%"></div></div><span class="score">4</span></div>
+        <div class="bar-row"><span>养成</span><div class="track"><div class="fill c" style="width:85%"></div></div><span class="score">8</span></div>
+        <div class="bar-row"><span>门槛</span><div class="track"><div class="fill c" style="width:55%"></div></div><span class="score">5</span></div>
+      </div>
+      <p class="meta"><span class="mono">am start --display 1</span> 或 <span class="mono">am display move-stack</span>。无线调试即可，锁屏后容易被系统收回背屏桌面。</p>
+    </article>
+    <article class="route">
+      <header>
+        <h3>Root + LSPosed</h3>
+        <span class="tag">最自由</span>
+      </header>
+      <div class="bars">
+        <div class="bar-row"><span>常驻</span><div class="track"><div class="fill b" style="width:75%"></div></div><span class="score">7</span></div>
+        <div class="bar-row"><span>养成</span><div class="track"><div class="fill b" style="width:95%"></div></div><span class="score">9</span></div>
+        <div class="bar-row"><span>门槛</span><div class="track"><div class="fill b" style="width:30%"></div></div><span class="score">3</span></div>
+      </div>
+      <p class="meta">REAREye 放行任意 Activity、导入卡片；HyperChanger 可从背屏右滑启动应用。要解锁 Bootloader。</p>
+    </article>
+  </div>
+
+  <div class="section">
+    <h2>能拿来用的开源项目</h2>
+    <p class="note">没有仓库已经做成「背屏上的 QQ 宠物」。下面按角色拆开。</p>
+    <table>
+      <thead>
+        <tr><th>仓库</th><th>角色</th><th>协议</th><th>能不能直接当背屏宠物</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">Jawiiki/UriRoute</td>
+          <td>本地 JS 状态机，content:// 给背屏读</td>
+          <td>MIT</td>
+          <td class="ok">养成逻辑放这里</td>
+        </tr>
+        <tr>
+          <td class="mono">wmqc97/MAML-Theme-Reference</td>
+          <td>背屏 MAML / WebView / 点击 / AOD 文档</td>
+          <td>文档</td>
+          <td class="ok">画宠物的说明书</td>
+        </tr>
+        <tr>
+          <td class="mono">Jawiiki/UriRoute-For-Xiaomi-17-Rear-Screen</td>
+          <td>设备资讯等背屏模板，含免 root 安装法</td>
+          <td>—</td>
+          <td class="ok">照着改交互</td>
+        </tr>
+        <tr>
+          <td class="mono">killerprojecte/REAREye</td>
+          <td>背屏组件仓库、应用白名单，约 199 star</td>
+          <td>GPL-3.0</td>
+          <td class="mid">要 root，负责装上去</td>
+        </tr>
+        <tr>
+          <td class="mono">penguinyzsh/janus</td>
+          <td>自定义 MAML 卡片，已归档</td>
+          <td>GPL-3.0</td>
+          <td class="mid">只作导入参考</td>
+        </tr>
+        <tr>
+          <td class="mono">ColdP/HyperChanger</td>
+          <td>HyperOS 4 背屏启动应用，约 402 star</td>
+          <td>AGPL-3.0</td>
+          <td class="mid">系统更新后 Hook 会失效</td>
+        </tr>
+        <tr>
+          <td class="mono">wmqc97/folia-android</td>
+          <td>Shizuku 把界面挪到背屏的实例</td>
+          <td>AGPL-3.0</td>
+          <td class="mid">抄投屏，不抄歌词</td>
+        </tr>
+        <tr>
+          <td class="mono">AnkioTomas/qqpet</td>
+          <td>QQ 宠物玩法复刻，约 900 star，Android 是悬浮窗</td>
+          <td>GPL-3.0</td>
+          <td class="no">画面是腾讯 SWF，别搬美术</td>
+        </tr>
+        <tr>
+          <td class="mono">autosam/Tamaweb</td>
+          <td>浏览器电子宠物，HTML</td>
+          <td>CC BY-NC-SA</td>
+          <td class="mid">可塞进背屏 WebView，非商用</td>
+        </tr>
+        <tr>
+          <td class="mono">Suara17/MomoDesktopPet</td>
+          <td>序列帧、喂食、心情，Java 悬浮窗</td>
+          <td>—</td>
+          <td class="mid">动画状态机可参考</td>
+        </tr>
+        <tr>
+          <td class="mono">jacksonfdam/AnimatedPet</td>
+          <td>精灵图切片，体量很小</td>
+          <td>—</td>
+          <td class="mid">像素宠渲染参考</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pick">
+    <strong>和官方「方糖」的差别。</strong>
+    澎湃 OS 3.0.34 起，背屏趣味壁纸「方糖」已是像素猫：喂食、洗澡、互动约 24 小时成年、出游相册，没照顾会发抖。它不开源。要做出 QQ 宠物那种饥饿、清洁、心情、生病和离线计时，得自己做状态机，画面用原创像素，不要用腾讯企鹅素材。
+  </div>
+</body>
+</html>

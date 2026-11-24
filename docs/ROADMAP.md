@@ -1,0 +1,25 @@
+# 里程碑与实施路线图
+
+## M0 · 项目立项与基线确立（已完成）
+- [x] 完成小米 17 Pro 妙享背屏技术路线与开源项目调研
+- [x] 确立「主屏 App 为主体 + 小米 17 Pro 背屏 / iOS 灵动岛为原生延伸入口」产品形态
+- [x] 锁定「方向 A · 温润极简」视觉基调与零外部中间件架构
+- [x] 锁定全链路技术栈（Flutter 跨 Android/iOS + Rive 状态机 + 双通道免 Root/Shizuku + OpenAI 兼容 LLM / 可插拔 STT），详见 [`docs/TECH_STACK.md`](./TECH_STACK.md)
+- [x] 建立项目仓库、核心文档与跨端共享协议（`packages/protocol`）
+
+## M1 · 宠物形象定稿与可交互双端模拟器
+- [ ] 重新设计并定稿原创宠物角色（3D 磨砂软胶/陶瓷质感 + 遵循标准 Inputs 契约的 Rive `.riv` 状态机与 MVP 核心表情集，已开启并行设计会话）
+- [x] 完成 `apps/rearscreen` 桌面 1:1 背屏调试模拟器（含双摄遮罩、安全区标尺、时间快进、触摸手势、Rive Inputs 驱动与长按 1s 防误触）
+- [x] 跑通纯函数离线时间戳养宠状态机（`packages/engine` TS + `apps/mobile` Dart）与跨语言 JSON Golden Tests
+- [x] 补齐方向 A 完整双端高保真界面（主屏客厅/决策中心/照料与商店/设备联动校准/语音字幕 + 背屏常态/工作/审批/多选/语音/AOD）
+
+## M2 · Flutter 双端主屏 App 与硬件延伸真机联调
+- [x] 初始化 `apps/mobile` Flutter（Android + iOS）工程骨架与方向 A 客厅主屏（待 M2 接入 Drift SQLite、Riverpod、GoRouter 与正式 Rive `.riv` 资产）
+- [ ] 实现 Android 极薄原生层：零引擎唤醒的 `ContentProvider`（`content://com.pocketpet.provider/*`）与背屏 MAML 双通道导出（Download 引导 + Shizuku 可选一键写入）
+- [ ] 实现 iOS 极薄原生层：WidgetKit 桌面小组件与 Live Activities / 灵动岛伴工态和决策提醒
+- [ ] 小米 17 Pro 真机实测：免 Root 替换上屏、Rive WASM 帧率与内存摸底（含降级预案验证）、触控热区、息屏恢复、AOD 防烧屏偏移
+
+## M3 · Mac 协同桥接、AI 决策中心与双路语音
+- [ ] 实现 `apps/mac-bridge`（Fastify + `ws` + Bearer Token 二维码配对 + 通用 Webhook / Claude Code Hooks / 内置轻量 MCP Server）
+- [ ] 打通背屏、iOS 灵动岛与主屏双向审批/多选决策闭环（含高危长按 1s 防误触与主屏完整 Diff 查看）
+- [ ] 接入双路语音与 OpenAI 兼容 LLM 意图分流（默认云端 STT 跑通 + Mac 本地 `mlx-whisper` 可切换 + 静音字幕 / `flutter_tts`）

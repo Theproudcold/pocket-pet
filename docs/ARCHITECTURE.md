@@ -1,0 +1,64 @@
+# 系统架构与接口契约
+
+> 详细技术栈与依赖选型见 [`docs/TECH_STACK.md`](./TECH_STACK.md)。
+
+## 1. 总体三层架构（零外部中间件）
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ 硬件延伸入口（双生态）                                                 │
+│  [Android] 小米 17 Pro 妙享背屏（MAML manifest.xml + WebView + Rive）  │
+│  [iOS]     WidgetKit 桌面小组件 + Live Activities / 灵动岛             │
+│   - 纯展示与轻触控，不保存核心存档，不直接调浏览器麦克风                │
+└──────────────────────────┬───────────────────────────────────────────┘
+                           │ Android: window.maml / ContentProviderBinder
+                           │          content://com.pocketpet.provider/state
+                           │ iOS:     App Group 共享快照 + Deep Link
+                           ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ 主屏 App（Flutter 跨端主体 + 极薄 Kotlin/Swift 原生适配层）            │
+│   - 唯一数据真相源：Drift/SQLite + 预序列化快照表 + 动作出队表         │
+│   - 养宠时间戳状态机引擎 + Rive 状态机实时渲染                         │
+│   - 决策收件箱、完整 Diff 预览与历史归档                               │
+│   - 离桌本机录音与 TTS + 背屏 MAML 双通道导出（Download / Shizuku）    │
+└──────────────────────────┬───────────────────────────────────────────┘
+                           │ LAN / Tailscale WebSocket + HTTPS/HTTP
+                           │ Authorization: Bearer <token>
+                           ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ Mac 协同桥接守护进程（apps/mac-bridge, Node 22 / TypeScript / Fastify）│
+│   - 通用 Webhook + Claude Code Hooks + 内置轻量 MCP Server            │
+│   - 桌边语音采集（云端/本地 STT 可切换）与 OpenAI 兼容 LLM 意图分流    │
+│   - 电脑端 1:1 背屏调试模拟器                                         │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+## 2. 背屏免 Root 部署与通信链路
+
+### 2.1 免 Root 双通道上屏路径
+1. 用户在小米妙享背屏中任意生成一张系统 AI 壁纸，获取系统自动创建的 MAML 目录：
+   `Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml/<id>/rearscreen`
+2. 主屏 App 根据用户机型（17 Pro / 17 Pro Max）与孔位校准参数，生成定制 `manifest.xml`、单文件内联 WebView 页面与 Rive 资源包，并提供双通道落盘：
+   - **默认兜底通道**：导出至公共目录 `Download/PocketPet/rearscreen/`，配合图文引导手动覆盖；
+   - **Shizuku 自动通道**：检测到设备已授权 Shizuku（免 Root 无线调试）时一键自动覆写并刷新；
+   - 若设备已 Root 并安装 `REAREye`，可直接作为独立卡片导入，业务代码完全一致。
+
+### 2.2 自有 ContentProvider 替代第三方 UriRoute（零 Flutter 引擎唤醒）
+- **读取状态**：Flutter 每次状态变更将最新 `PocketPetSnapshot` JSON 写入 SQLite 快照表；MAML 通过 `<ContentProviderBinder uri="content://com.pocketpet.provider/state">` 直接由 Kotlin 原生层秒读并注入 WebView，无需冷启 Flutter Engine。
+- **提交动作**：背屏触控触发 `window.maml.doAction(...)` → 调用 `content://com.pocketpet.provider/action?type=<action>&payload=<encoded>` → Kotlin 原生层写入动作队列并做轻量乐观快照更新，若是决策拍板则直接由原生轻 HTTP 客户端异步回调 `mac-bridge`，App 唤醒后再由完整状态机对齐结算。
+
+## 3. 核心离线时间结算原则
+
+HyperOS 深度息屏会挂起背屏 JS/MAML 刷新，因此严禁使用前端 `setInterval` 累减状态：
+
+- 所有状态变更前必须先执行纯函数 `settleState(state, nowMs)`：
+  - 计算 `elapsedHours = max(0, (nowMs - state.events.lastTickAt) / 3600000)`；
+  - 一次性结算饱食/清洁/心情衰减、打工/学习/出游完成度与随机事件；
+  - 将 `lastTickAt` 推进至 `nowMs` 后再应用当前用户动作。
+
+## 4. 安全与防误触边界
+
+1. **私网隔离与鉴权**：`mac-bridge` 默认仅绑定局域网或 Tailscale 私网接口，强制校验共享 `Bearer Token`（首次扫码配对生成，不硬编码）。
+2. **幂等与防重放**：每条决策任务生成唯一 `decisionId` 与过期时间 `expiresAt`，消费一次即失效。
+3. **高危分级**：`riskLevel === "high"` 在背屏强制长按 1000ms 才允许发出回调；`riskLevel === "critical"` 仅展示提示并禁止背屏直接批准。
+4. **共享契约位置**：全部跨端数据模型统一维护于 [`packages/protocol/types.ts`](../packages/protocol/types.ts)。

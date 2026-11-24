@@ -1,0 +1,20 @@
+{
+  "name": "@pocket-pet/rearscreen",
+  "version": "0.1.0",
+  "private": true,
+  "description": "小米 17 Pro 妙享背屏前端包（MAML WebView 单文件产物 + 桌面 1:1 模拟器）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pocket-pet/engine": "workspace:*",
+    "@pocket-pet/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

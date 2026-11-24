@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>釉丸 · 多成长路径概念（窑变分化方案）</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif);
+    color: var(--foreground);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .top-bar h1 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .top-sub {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: var(--muted-foreground);
+  }
+
+  /* 进化流向指示条 */
+  .flow-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 11px;
+    margin-bottom: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 10px);
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+  .flow-step {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    padding: 1.5px 6px;
+    border-radius: 5px;
+    background: var(--muted);
+    color: var(--foreground);
+  }
+  .flow-step.amber {
+    background: rgba(217, 119, 54, 0.14);
+    color: #D97736;
+  }
+  .flow-arrow { color: var(--muted-foreground); opacity: 0.65; }
+  .flow-note { margin-left: auto; font-size: 10.5px; }
+
+  /* 2×2 四条窑变分支网格 */
+  .branch-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .branch-grid { grid-template-columns: 1fr; }
+    .flow-note { margin-left: 0; }
+  }
+
+  .branch-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 12px);
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .b-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .b-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .b-idx {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 600;
+    color: #D97736;
+  }
+  .b-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .b-trigger {
+    font-size: 9.5px;
+    padding: 1.5px 6.5px;
+    border-radius: 999px;
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .dual-stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mini-stage {
+    position: relative;
+    border-radius: 9px;
+    overflow: hidden;
+    cursor: pointer;
+    user-select: none;
+  }
+  .mini-light {
+    background: linear-gradient(180deg, #FAF9F6 0%, #F7F6F2 65%, #EFECE5 100%);
+    border: 1px solid rgba(28, 27, 26, 0.08);
+  }
+  .mini-dark {
+    background: #000000;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .mini-stage svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .mini-tag {
+    position: absolute;
+    left: 6px;
+    top: 5px;
+    font-size: 8.5px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+  .mini-light .mini-tag {
+    background: rgba(28, 27, 26, 0.06);
+    color: #635E57;
+  }
+  .mini-dark .mini-tag {
+    background: rgba(255, 255, 255, 0.09);
+    color: #B9B3AA;
+  }
+
+  .b-desc {
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    line-height: 1.42;
+  }
+  .b-desc strong {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+
+  /* 底部 Rive 复用说明 */
+  .arch-bar {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 11px);
+    font-size: 11px;
+    color: var(--muted-foreground);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .arch-bar strong { color: var(--foreground); }
+  code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: var(--foreground);
+  }
+
+  @keyframes pBreathe {
+    0%, 100% { transform: translateY(0px) scaleY(1); }
+    50% { transform: translateY(-1.6px) scaleY(1.012); }
+  }
+  .pb {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: pBreathe 4s ease-in-out infinite;
+  }
+</style>
+</head>
+<body>
+
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute;overflow:hidden">
+    <defs>
+      <!-- 通用基础白瓷 -->
+      <radialGradient id="ep_l_white" cx="35%" cy="24%" r="74%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="46%" stop-color="#F8F5EF"/>
+        <stop offset="80%" stop-color="#E4DCD0"/>
+        <stop offset="100%" stop-color="#C8BDB0"/>
+      </radialGradient>
+      <radialGradient id="ep_d_white" cx="32%" cy="21%" r="76%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="44%" stop-color="#EFEAE1"/>
+        <stop offset="78%" stop-color="#BEB5A8"/>
+        <stop offset="100%" stop-color="#746B60"/>
+      </radialGradient>
+      <radialGradient id="ep_l_wing" cx="32%" cy="25%" r="76%">
+        <stop offset="0%" stop-color="#FAF8F4"/>
+        <stop offset="60%" stop-color="#EAE2D6"/>
+        <stop offset="100%" stop-color="#CEC3B3"/>
+      </radialGradient>
+      <radialGradient id="ep_d_wing" cx="32%" cy="24%" r="76%">
+        <stop offset="0%" stop-color="#F4EFE6"/>
+        <stop offset="65%" stop-color="#C8BFB2"/>
+        <stop offset="100%" stop-color="#7D7469"/>
+      </radialGradient>
+
+      <!-- 分支1 墨窑枭雀：深石墨窑变雾灰翼/冠 -->
+      <radialGradient id="ep_l_ink" cx="32%" cy="24%" r="78%">
+        <stop offset="0%" stop-color="#8A847D"/>
+        <stop offset="55%" stop-color="#57524C"/>
+        <stop offset="100%" stop-color="#332F2C"/>
+      </radialGradient>
+      <radialGradient id="ep_d_ink" cx="30%" cy="22%" r="78%">
+        <stop offset="0%" stop-color="#9A938B"/>
+        <stop offset="55%" stop-color="#5D5751"/>
+        <stop offset="100%" stop-color="#2D2A27"/>
+      </radialGradient>
+      <radialGradient id="ep_l_inkbody" cx="36%" cy="26%" r="76%">
+        <stop offset="0%" stop-color="#FAF8F5"/>
+        <stop offset="56%" stop-color="#EAE5DE"/>
+        <stop offset="86%" stop-color="#CCC4BA"/>
+        <stop offset="100%" stop-color="#9E968D"/>
+      </radialGradient>
+      <radialGradient id="ep_d_inkbody" cx="34%" cy="24%" r="76%">
+        <stop offset="0%" stop-color="#F7F4EE"/>
+        <stop offset="52%" stop-color="#DBD5CC"/>
+        <stop offset="84%" stop-color="#9B9389"/>
+        <stop offset="100%" stop-color="#5A544E"/>
+      </radialGradient>
+
+      <!-- 分支2 金缮晴冠：温润暖米玉釉 -->
+      <radialGradient id="ep_l_jade" cx="35%" cy="24%" r="74%">
+        <stop offset="0%" stop-color="#FFFDF8"/>
+        <stop offset="48%" stop-color="#FAF1E3"/>
+        <stop offset="82%" stop-color="#E9D8C0"/>
+        <stop offset="100%" stop-color="#D2BC9E"/>
+      </radialGradient>
+      <radialGradient id="ep_d_jade" cx="32%" cy="21%" r="76%">
+        <stop offset="0%" stop-color="#FFFBF2"/>
+        <stop offset="46%" stop-color="#F1E4CF"/>
+        <stop offset="80%" stop-color="#C6B194"/>
+        <stop offset="100%" stop-color="#82705A"/>
+      </radialGradient>
+
+      <!-- 分支3 云团眠雀：极柔云雾白 -->
+      <radialGradient id="ep_l_cloud" cx="36%" cy="24%" r="76%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="55%" stop-color="#F5F3EF"/>
+        <stop offset="86%" stop-color="#E3DFD8"/>
+        <stop offset="100%" stop-color="#CFCAC1"/>
+      </radialGradient>
+      <radialGradient id="ep_d_cloud" cx="34%" cy="22%" r="76%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="52%" stop-color="#ECEAE4"/>
+        <stop offset="82%" stop-color="#BCB8B0"/>
+        <stop offset="100%" stop-color="#76726B"/>
+      </radialGradient>
+
+      <!-- 共用部件 -->
+      <radialGradient id="ep_eye" cx="34%" cy="28%" r="68%">
+        <stop offset="0%" stop-color="#45403D"/>
+        <stop offset="55%" stop-color="#171514"/>
+        <stop offset="100%" stop-color="#060505"/>
+      </radialGradient>
+      <radialGradient id="ep_beak" cx="32%" cy="28%" r="70%">
+        <stop offset="0%" stop-color="#F9C98E"/>
+        <stop offset="52%" stop-color="#D97736"/>
+        <stop offset="100%" stop-color="#9A4B19"/>
+      </radialGradient>
+      <radialGradient id="ep_orb" cx="32%" cy="26%" r="72%">
+        <stop offset="0%" stop-color="#FDE3BC"/>
+        <stop offset="48%" stop-color="#E3853C"/>
+        <stop offset="100%" stop-color="#A14B16"/>
+      </radialGradient>
+      <radialGradient id="ep_blush" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#E4967E" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#E4967E" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="ep_l_sh" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#8B7E6F" stop-opacity="0.26"/>
+        <stop offset="100%" stop-color="#8B7E6F" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="ep_d_fl" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#E39D63" stop-opacity="0.24"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="ep_d_au" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F2D2B0" stop-opacity="0.14"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+  </svg>
+
+  <div class="top-bar">
+    <h1>釉丸 · 四条「窑变成长路径」概念方案</h1>
+    <span class="top-sub">共用同一团雀骨架 · 仅通过 evolutionPath (0~3) 分化成年形态</span>
+  </div>
+
+  <div class="flow-bar">
+    <span class="flow-step">egg (0)</span>
+    <span class="flow-arrow">→</span>
+    <span class="flow-step">baby (1)</span>
+    <span class="flow-arrow">→</span>
+    <span class="flow-step">teen (2)</span>
+    <span class="flow-arrow">→</span>
+    <span class="flow-step amber">adult (3) × 4 窑变分支</span>
+    <span class="flow-note">依据主人 7 日养宠与伴工行为权重自然演化</span>
+  </div>
+
+  <div class="branch-grid">
+
+    <!-- 分支 0：素釉晨雀 -->
+    <article class="branch-card">
+      <div class="b-head">
+        <div class="b-title"><span class="b-idx">PATH 0</span><span class="b-name">素釉 · 晨雀</span></div>
+        <span class="b-trigger">均衡陪伴 · 默认线</span>
+      </div>
+      <div class="dual-stage">
+        <div class="mini-stage mini-light">
+          <span class="mini-tag">瓷白</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_l_sh)"/>
+            <g transform="translate(77, 74) scale(0.68)">
+              <g class="pb">
+                <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#ep_l_wing)"/>
+                <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#ep_l_white)"/>
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_l_white)"/>
+                <ellipse cx="-18" cy="-35" rx="22" ry="8" fill="#FFFFFF" fill-opacity="0.8" transform="rotate(-16 -18 -35)"/>
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_l_wing)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_l_wing)"/>
+                <ellipse cx="-30" cy="4" rx="12" ry="7.5" fill="url(#ep_blush)"/>
+                <ellipse cx="30" cy="4" rx="12" ry="7.5" fill="url(#ep_blush)"/>
+                <circle cx="-21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <circle cx="21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <path d="M -7.5 -1.5 C -4 -6 4 -6 7.5 -1.5 C 5 4.8 2 6.8 0 6.8 C -2 6.8 -5 4.8 -7.5 -1.5 Z" fill="url(#ep_beak)"/>
+                <circle cx="0" cy="36" r="5.2" fill="url(#ep_orb)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="mini-stage mini-dark">
+          <span class="mini-tag">纯黑 OLED</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="74" rx="58" ry="46" fill="url(#ep_d_au)"/>
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_d_fl)"/>
+            <g transform="translate(77, 74) scale(0.68)">
+              <g class="pb">
+                <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#ep_d_wing)"/>
+                <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#ep_d_white)"/>
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_d_white)"/>
+                <path d="M -53 -6 C -51 -38 -29 -54 0 -54 C 24 -54 44 -42 51 -20" fill="none" stroke="#FFF6EA" stroke-opacity="0.38" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_d_wing)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_d_wing)"/>
+                <circle cx="-21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <circle cx="21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <path d="M -7.5 -1.5 C -4 -6 4 -6 7.5 -1.5 C 5 4.8 2 6.8 0 6.8 C -2 6.8 -5 4.8 -7.5 -1.5 Z" fill="url(#ep_beak)"/>
+                <circle cx="0" cy="36" r="5.2" fill="url(#ep_orb)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="b-desc"><strong>特征：</strong>标准白瓷双簇羽冠 + 暖琥珀胸扣微珠。作息与喂养/伴工均衡时自然成型，最温润纯净。</div>
+    </article>
+
+    <!-- 分支 1：墨窑枭雀 -->
+    <article class="branch-card">
+      <div class="b-head">
+        <div class="b-title"><span class="b-idx">PATH 1</span><span class="b-name">墨窑 · 守夜枭雀</span></div>
+        <span class="b-trigger">高频伴工 / 深夜拍板</span>
+      </div>
+      <div class="dual-stage">
+        <div class="mini-stage mini-light">
+          <span class="mini-tag">瓷白</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_l_sh)"/>
+            <g transform="translate(77, 76) scale(0.66)">
+              <g class="pb">
+                <!-- 暖琥珀微星环 -->
+                <circle cx="0" cy="-76" r="10.5" fill="none" stroke="#D97736" stroke-opacity="0.45" stroke-width="1.6"/>
+                <circle cx="0" cy="-76" r="4.5" fill="url(#ep_orb)"/>
+                <!-- 墨釉短尾 -->
+                <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#ep_l_ink)"/>
+                <!-- 雕塑小猫头鹰双耳簇（墨窑灰釉） -->
+                <path d="M -42 -30 C -48 -60 -32 -66 -16 -46 Z" fill="url(#ep_l_ink)"/>
+                <path d="M 42 -30 C 48 -60 32 -66 16 -46 Z" fill="url(#ep_l_ink)"/>
+                <!-- 素白主身 -->
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_l_inkbody)"/>
+                <ellipse cx="-18" cy="-35" rx="20" ry="7.5" fill="#FFFFFF" fill-opacity="0.72" transform="rotate(-16 -18 -35)"/>
+                <!-- 深石墨窑变双翼 -->
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_l_ink)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_l_ink)"/>
+                <circle cx="-21" cy="-6" r="7.6" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.96"/>
+                <circle cx="21" cy="-6" r="7.6" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.96"/>
+                <path d="M -7.2 -1.5 C -4 -6 4 -6 7.2 -1.5 C 5 5 2 7 0 7 C -2 7 -5 5 -7.2 -1.5 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="mini-stage mini-dark">
+          <span class="mini-tag">纯黑 OLED</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="74" rx="58" ry="46" fill="url(#ep_d_au)"/>
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_d_fl)"/>
+            <g transform="translate(77, 76) scale(0.66)">
+              <g class="pb">
+                <circle cx="0" cy="-76" r="10.5" fill="none" stroke="#D97736" stroke-opacity="0.58" stroke-width="1.6"/>
+                <circle cx="0" cy="-76" r="4.5" fill="url(#ep_orb)"/>
+                <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#ep_d_ink)"/>
+                <path d="M -42 -30 C -48 -60 -32 -66 -16 -46 Z" fill="url(#ep_d_ink)"/>
+                <path d="M 42 -30 C 48 -60 32 -66 16 -46 Z" fill="url(#ep_d_ink)"/>
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_d_inkbody)"/>
+                <path d="M -53 -6 C -51 -38 -29 -54 0 -54 C 24 -54 44 -42 51 -20" fill="none" stroke="#FFF6EA" stroke-opacity="0.38" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_d_ink)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_d_ink)"/>
+                <circle cx="-21" cy="-6" r="7.6" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.96"/>
+                <circle cx="21" cy="-6" r="7.6" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.96"/>
+                <path d="M -7.2 -1.5 C -4 -6 4 -6 7.2 -1.5 C 5 5 2 7 0 7 C -2 7 -5 5 -7.2 -1.5 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="b-desc"><strong>特征：</strong>耳簇化作雕塑小枭耳，翼尾覆深石墨窑变釉，自带琥珀星环微珠。适合高频连 Mac 伴工/夜猫子开发者。</div>
+    </article>
+
+    <!-- 分支 2：金缮晴冠 -->
+    <article class="branch-card">
+      <div class="b-head">
+        <div class="b-title"><span class="b-idx">PATH 2</span><span class="b-name">金缮 · 晴冠雀</span></div>
+        <span class="b-trigger">高频喂养 / 语音聊宠</span>
+      </div>
+      <div class="dual-stage">
+        <div class="mini-stage mini-light">
+          <span class="mini-tag">瓷白</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_l_sh)"/>
+            <g transform="translate(77, 76) scale(0.67)">
+              <g class="pb">
+                <path d="M 38 20 C 66 14 76 -2 65 -10 C 54 -14 42 2 32 10 Z" fill="url(#ep_l_jade)"/>
+                <!-- 舒展三瓣晴冠 -->
+                <path d="M -16 -49 C -26 -68 -10 -74 -2 -56 C 0 -76 12 -75 10 -56 C 20 -70 30 -62 18 -48 Z" fill="url(#ep_l_jade)"/>
+                <circle cx="4" cy="-70" r="3.4" fill="url(#ep_orb)"/>
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_l_jade)"/>
+                <!-- 极克制金缮暖琥珀细釉纹 -->
+                <path d="M -28 34 Q 0 43 28 34" fill="none" stroke="#D97736" stroke-width="2.2" stroke-opacity="0.72" stroke-linecap="round"/>
+                <ellipse cx="-18" cy="-35" rx="22" ry="8" fill="#FFFFFF" fill-opacity="0.78" transform="rotate(-16 -18 -35)"/>
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_l_jade)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_l_jade)"/>
+                <ellipse cx="-30" cy="4" rx="13" ry="8" fill="url(#ep_blush)"/>
+                <ellipse cx="30" cy="4" rx="13" ry="8" fill="url(#ep_blush)"/>
+                <circle cx="-21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <circle cx="21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <path d="M -7.5 -1.5 C -4 -6 4 -6 7.5 -1.5 C 5 4.8 2 6.8 0 6.8 C -2 6.8 -5 4.8 -7.5 -1.5 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="mini-stage mini-dark">
+          <span class="mini-tag">纯黑 OLED</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="74" rx="58" ry="46" fill="url(#ep_d_au)"/>
+            <ellipse cx="78" cy="112" rx="34" ry="7" fill="url(#ep_d_fl)"/>
+            <g transform="translate(77, 76) scale(0.67)">
+              <g class="pb">
+                <path d="M 38 20 C 66 14 76 -2 65 -10 C 54 -14 42 2 32 10 Z" fill="url(#ep_d_jade)"/>
+                <path d="M -16 -49 C -26 -68 -10 -74 -2 -56 C 0 -76 12 -75 10 -56 C 20 -70 30 -62 18 -48 Z" fill="url(#ep_d_jade)"/>
+                <circle cx="4" cy="-70" r="3.4" fill="url(#ep_orb)"/>
+                <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#ep_d_jade)"/>
+                <path d="M -53 -6 C -51 -38 -29 -54 0 -54 C 24 -54 44 -42 51 -20" fill="none" stroke="#FFF4E0" stroke-opacity="0.40" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M -28 34 Q 0 43 28 34" fill="none" stroke="#E2843C" stroke-width="2.4" stroke-opacity="0.86" stroke-linecap="round"/>
+                <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#ep_d_jade)"/>
+                <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#ep_d_jade)"/>
+                <circle cx="-21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <circle cx="21" cy="-6" r="7.4" fill="url(#ep_eye)"/>
+                <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+                <path d="M -7.5 -1.5 C -4 -6 4 -6 7.5 -1.5 C 5 4.8 2 6.8 0 6.8 C -2 6.8 -5 4.8 -7.5 -1.5 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="b-desc"><strong>特征：</strong>暖米玉温润釉面、舒展三瓣冠羽与腹际一道极细琥珀金缮细纹。常抚摸、按时投喂与语音对话时解锁。</div>
+    </article>
+
+    <!-- 分支 3：云团眠雀 -->
+    <article class="branch-card">
+      <div class="b-head">
+        <div class="b-title"><span class="b-idx">PATH 3</span><span class="b-name">云团 · 静眠雀</span></div>
+        <span class="b-trigger">佛系挂机 / 低打扰</span>
+      </div>
+      <div class="dual-stage">
+        <div class="mini-stage mini-light">
+          <span class="mini-tag">瓷白</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="113" rx="38" ry="7.2" fill="url(#ep_l_sh)"/>
+            <g transform="translate(77, 79) scale(0.68)">
+              <g class="pb">
+                <!-- 柔卷云朵呆毛 -->
+                <path d="M -12 -46 C -22 -64 4 -68 6 -52 C 12 -58 20 -52 12 -45 Z" fill="url(#ep_l_cloud)"/>
+                <!-- 更圆扁软糯麻薯身形 -->
+                <path d="M -62 8 C -62 -30 -36 -48 0 -48 C 36 -48 62 -30 62 8 C 62 40 38 50 0 50 C -38 50 -62 40 -62 8 Z" fill="url(#ep_l_cloud)"/>
+                <ellipse cx="-20" cy="-30" rx="22" ry="7.5" fill="#FFFFFF" fill-opacity="0.82" transform="rotate(-14 -20 -30)"/>
+                <!-- 极简软云围领弧 -->
+                <path d="M -44 26 Q -22 38 0 32 Q 22 38 44 26" fill="none" stroke="#EAE4DA" stroke-width="9" stroke-linecap="round"/>
+                <path d="M -52 4 C -64 12 -62 32 -46 34 Z" fill="url(#ep_l_wing)"/>
+                <path d="M 52 4 C 64 12 62 32 46 34 Z" fill="url(#ep_l_wing)"/>
+                <ellipse cx="-31" cy="6" rx="12" ry="7" fill="url(#ep_blush)"/>
+                <ellipse cx="31" cy="6" rx="12" ry="7" fill="url(#ep_blush)"/>
+                <!-- 温和半眯放松豆眼 -->
+                <circle cx="-21" cy="-4" r="6.8" fill="url(#ep_eye)"/>
+                <circle cx="-23" cy="-6.2" r="2.2" fill="#FFFFFF" fill-opacity="0.92"/>
+                <circle cx="21" cy="-4" r="6.8" fill="url(#ep_eye)"/>
+                <circle cx="19" cy="-6.2" r="2.2" fill="#FFFFFF" fill-opacity="0.92"/>
+                <path d="M -6.8 0 C -3.8 -4.5 3.8 -4.5 6.8 0 C 4.5 5.8 1.8 7.2 0 7.2 C -1.8 7.2 -4.5 5.8 -6.8 0 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="mini-stage mini-dark">
+          <span class="mini-tag">纯黑 OLED</span>
+          <svg viewBox="0 0 155 130" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="78" cy="76" rx="58" ry="44" fill="url(#ep_d_au)"/>
+            <ellipse cx="78" cy="113" rx="38" ry="7.2" fill="url(#ep_d_fl)"/>
+            <g transform="translate(77, 79) scale(0.68)">
+              <g class="pb">
+                <path d="M -12 -46 C -22 -64 4 -68 6 -52 C 12 -58 20 -52 12 -45 Z" fill="url(#ep_d_cloud)"/>
+                <path d="M -62 8 C -62 -30 -36 -48 0 -48 C 36 -48 62 -30 62 8 C 62 40 38 50 0 50 C -38 50 -62 40 -62 8 Z" fill="url(#ep_d_cloud)"/>
+                <path d="M -58 -2 C -55 -30 -32 -46 0 -46 C 26 -46 47 -35 55 -14" fill="none" stroke="#FFF6EA" stroke-opacity="0.38" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M -44 26 Q -22 38 0 32 Q 22 38 44 26" fill="none" stroke="#D2CBC1" stroke-opacity="0.55" stroke-width="8" stroke-linecap="round"/>
+                <path d="M -52 4 C -64 12 -62 32 -46 34 Z" fill="url(#ep_d_wing)"/>
+                <path d="M 52 4 C 64 12 62 32 46 34 Z" fill="url(#ep_d_wing)"/>
+                <circle cx="-21" cy="-4" r="6.8" fill="url(#ep_eye)"/>
+                <circle cx="-23" cy="-6.2" r="2.2" fill="#FFFFFF" fill-opacity="0.92"/>
+                <circle cx="21" cy="-4" r="6.8" fill="url(#ep_eye)"/>
+                <circle cx="19" cy="-6.2" r="2.2" fill="#FFFFFF" fill-opacity="0.92"/>
+                <path d="M -6.8 0 C -3.8 -4.5 3.8 -4.5 6.8 0 C 4.5 5.8 1.8 7.2 0 7.2 C -1.8 7.2 -4.5 5.8 -6.8 0 Z" fill="url(#ep_beak)"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="b-desc"><strong>特征：</strong>更圆扁软糯的云朵轮廓、蓬松云领与柔卷呆毛。适合平时安静挂在背屏少打扰、主打低功耗陪伴的风格。</div>
+    </article>
+
+  </div>
+
+  <div class="arch-bar">
+    <div><strong>Rive 零冗余复用：</strong>仅在 <code>PetStateMachine</code> 增加 1 个 <code>evolutionPath (0~3)</code> Number Input，9 种表情动画 100% 复用，仅切换羽冠/翼尾/釉面叠加层。</div>
+    <div><strong>数据层对接：</strong>主线程可在 <code>PocketPetState</code> 统计 <code>workRatio / careRatio / nightRatio</code> 确定性结算，支持换代重孵或收集图鉴。</div>
+  </div>
+
+</body>
+</html>

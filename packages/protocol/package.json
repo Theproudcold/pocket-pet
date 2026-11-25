@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./types.ts",
-    "./golden-cases.json": "./golden-cases.json"
+    "./golden-cases.json": "./golden-cases.json",
+    "./band-golden-cases.json": "./band-golden-cases.json"
   }
 }

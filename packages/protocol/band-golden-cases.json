@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "description": "跨语言（TypeScript / Dart）小米手环精简快照投影 Golden Test 用例集",
+  "cases": [
+    {
+      "name": "risk_priority_and_expiry_filter",
+      "description": "多条待办按 critical > high > medium > low 排序并自动剔除已过期决策，剥离命令与 Diff",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "釉丸",
+          "species": "youwan",
+          "stage": "adult",
+          "level": 18,
+          "exp": 1200,
+          "coins": 460,
+          "skinId": "default",
+          "evolutionPath": 2,
+          "unlockedPaths": [0, 2],
+          "ascensionTier": 1
+        },
+        "stats": { "hunger": 82, "hygiene": 88, "mood": 90, "health": 96, "isSick": false },
+        "expression": "waiting_decision",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 4, "snack": 2, "medicine": 1 },
+        "agentBridge": {
+          "connected": true,
+          "activeCount": 2,
+          "currentTaskSummary": "正在重构背屏渲染器与单测",
+          "earnedCoinsThisSession": 20,
+          "updatedAt": 1700000000500
+        },
+        "pendingDecisions": [
+          {
+            "decisionId": "dec-expired",
+            "source": "Claude Code",
+            "kind": "approval",
+            "riskLevel": "critical",
+            "title": "已过期极高危任务",
+            "summary": "应该被自动过滤掉",
+            "createdAt": 1699990000000,
+            "expiresAt": 1700000000000
+          },
+          {
+            "decisionId": "dec-low",
+            "source": "Codex",
+            "kind": "approval",
+            "riskLevel": "low",
+            "title": "运行单测",
+            "summary": "执行 vitest 校验",
+            "createdAt": 1699999000000,
+            "expiresAt": 1700003600000
+          },
+          {
+            "decisionId": "dec-high",
+            "source": "Claude Code",
+            "kind": "approval",
+            "riskLevel": "high",
+            "title": "推送 main 分支？",
+            "summary": "将推送 3 个提交并触发构建",
+            "commandPreview": "git push origin main",
+            "diffPreview": "@@ -1,3 +1,5 @@ secret_diff",
+            "createdAt": 1699999500000,
+            "expiresAt": 1700003600000
+          }
+        ],
+        "voice": {
+          "status": "idle",
+          "route": "mac_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "expected": {
+        "v": 1,
+        "rev": 1700000000500,
+        "ts": 1700000000000,
+        "pet": {
+          "name": "釉丸",
+          "stage": 3,
+          "mood": 6,
+          "path": 2,
+          "tier": 1,
+          "lv": 18,
+          "coins": 460,
+          "sick": false
+        },
+        "stats": { "h": 82, "c": 88, "m": 90, "hp": 96 },
+        "inv": { "food": 4, "med": 1 },
+        "act": { "type": "idle", "endsAt": 0 },
+        "agent": { "on": true, "cnt": 2, "task": "正在重构背屏渲染器与单测" },
+        "pendingCount": 2,
+        "topDecision": {
+          "id": "dec-high",
+          "src": "Claude Code",
+          "kind": "approval",
+          "risk": "high",
+          "title": "推送 main 分支？",
+          "summary": "将推送 3 个提交并触发构建",
+          "expAt": 1700003600000
+        },
+        "voice": { "st": "idle", "at": 1700000000000 }
+      }
+    },
+    {
+      "name": "choice_truncation_and_byte_budget",
+      "description": "多选超过 3 项自动裁剪，超长中英文字段按码点安全截断，体积严格不超过 1200 字节",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "一只超级长名字的陶瓷小釉丸",
+          "species": "youwan",
+          "stage": "teen",
+          "level": 9,
+          "exp": 500,
+          "coins": 99,
+          "skinId": "default"
+        },
+        "stats": { "hunger": 70, "hygiene": 75, "mood": 80, "health": 90, "isSick": false },
+        "expression": "speaking",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 2, "snack": 0, "medicine": 0 },
+        "agentBridge": {
+          "connected": true,
+          "activeCount": 1,
+          "currentTaskSummary": "这是一段超过二十个字符上限的当前后台任务说明文字用于验证截断",
+          "earnedCoinsThisSession": 5,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [
+          {
+            "decisionId": "dec-choice-1",
+            "source": "SuperLongAgentName123",
+            "kind": "choice",
+            "riskLevel": "medium",
+            "title": "请选择一个适合小米手环窄屏的缓存失效落地策略方案",
+            "summary": "当前接口在弱网环境下响应偏慢，请从以下候选方案中选择一个作为本轮实施基线并且同步更新单元测试用例",
+            "options": [
+              { "id": "opt-1", "label": "短TTL五分钟并且自动刷新", "recommended": true },
+              { "id": "opt-2", "label": "写操作主动清理缓存" },
+              { "id": "opt-3", "label": "暂不启用缓存" },
+              { "id": "opt-4", "label": "第四项应被裁剪" }
+            ],
+            "createdAt": 1699999900000,
+            "expiresAt": 1700003600000
+          }
+        ],
+        "voice": {
+          "status": "speaking",
+          "route": "mac_mic",
+          "silentSubtitleOnly": true,
+          "transcript": "原始语音转写文本",
+          "replyText": "好的，已经帮你记下这个缓存失效方案啦，等你在小米手环上轻轻点一下确认我就立刻通知电脑端继续执行后续构建步骤",
+          "updatedAt": 1700000000800
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "expected": {
+        "v": 1,
+        "rev": 1700000000800,
+        "ts": 1700000000000,
+        "pet": {
+          "name": "一只超级长名字…",
+          "stage": 2,
+          "mood": 8,
+          "path": 0,
+          "tier": 0,
+          "lv": 9,
+          "coins": 99,
+          "sick": false
+        },
+        "stats": { "h": 70, "c": 75, "m": 80, "hp": 90 },
+        "inv": { "food": 2, "med": 0 },
+        "act": { "type": "idle", "endsAt": 0 },
+        "agent": { "on": true, "cnt": 1, "task": "这是一段超过二十个字符上限的当前后台任…" },
+        "pendingCount": 1,
+        "topDecision": {
+          "id": "dec-choice-1",
+          "src": "SuperLongAg…",
+          "kind": "choice",
+          "risk": "medium",
+          "title": "请选择一个适合小米手环窄屏的缓存失…",
+          "summary": "当前接口在弱网环境下响应偏慢，请从以下候选方案中选择一个作为本轮实施基…",
+          "options": [
+            { "id": "opt-1", "label": "短TTL五分钟并且…", "rec": true },
+            { "id": "opt-2", "label": "写操作主动清理缓存" },
+            { "id": "opt-3", "label": "暂不启用缓存" }
+          ],
+          "expAt": 1700003600000
+        },
+        "voice": {
+          "st": "speaking",
+          "sub": "好的，已经帮你记下这个缓存失效方案啦，等你在小米手环上轻轻点一下确认我就立刻通知电脑端继续执行…",
+          "at": 1700000000800
+        }
+      }
+    },
+    {
+      "name": "offline_4_hours_projection",
+      "description": "离线 4 小时投影前自动执行 settleState 结算衰减，TS 与 Dart 数值 100% 一致",
+      "nowMs": 1700014400000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default" },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "expected": {
+        "v": 1,
+        "rev": 1700014400000,
+        "ts": 1700014400000,
+        "pet": {
+          "name": "糯米",
+          "stage": 1,
+          "mood": 0,
+          "path": 0,
+          "tier": 0,
+          "lv": 2,
+          "coins": 120,
+          "sick": false
+        },
+        "stats": { "h": 65, "c": 78, "m": 80, "hp": 95 },
+        "inv": { "food": 5, "med": 2 },
+        "act": { "type": "idle", "endsAt": 0 },
+        "agent": { "on": false, "cnt": 0 },
+        "pendingCount": 0,
+        "voice": { "st": "idle", "at": 1700000000000 }
+      }
+    }
+  ]
+}

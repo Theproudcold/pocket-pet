@@ -17,6 +17,8 @@ interface GoldenCase {
     activityType?: PocketPetSnapshot['activity']['type'];
     pendingDecisionCount?: number;
     expression?: PocketPetSnapshot['expression'];
+    postcardCount?: number;
+    latestPostcardDestinationId?: string;
   };
 }
 
@@ -52,6 +54,15 @@ describe('packages/engine 离线时间戳状态机（Golden Tests）', () => {
       }
       if (testCase.expected.expression) {
         expect(current.expression).toBe(testCase.expected.expression);
+      }
+      if (typeof testCase.expected.postcardCount === 'number') {
+        expect(current.postcards ?? []).toHaveLength(testCase.expected.postcardCount);
+      }
+      if (testCase.expected.latestPostcardDestinationId) {
+        const cards = current.postcards ?? [];
+        expect(cards[cards.length - 1]?.destinationId).toBe(
+          testCase.expected.latestPostcardDestinationId,
+        );
       }
     });
   }

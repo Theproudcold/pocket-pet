@@ -18,6 +18,8 @@ pnpm-debug.log*
 !.env.example
 *.keystore
 *.jks
+*.p12
+*.pem
 local.properties
 
 # Android / Gradle / Kotlin
@@ -27,6 +29,12 @@ local.properties
 *.ap_
 captures/
 .cxx/
+apps/mobile/android/app/libs/*.aar
+
+# Xiaomi Vela Band Signing & Build Artifacts
+apps/band/sign/
+apps/band/vela/sign/
+*.rpk
 
 # Flutter / Dart
 .dart_tool/

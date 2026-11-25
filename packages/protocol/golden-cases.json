@@ -80,7 +80,7 @@
       "nowMs": 1700007200000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 4, "exp": 370, "coins": 50, "skinId": "default" },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 4, "exp": 260, "coins": 50, "skinId": "default" },
         "stats": { "hunger": 80, "hygiene": 85, "mood": 85, "health": 95, "isSick": false },
         "expression": "working",
         "activity": { "type": "working", "label": "桌面咖啡馆打工", "startedAt": 1700000000000, "endsAt": 1700007200000 },
@@ -93,18 +93,18 @@
       },
       "expected": {
         "stats": { "hunger": 70, "hygiene": 79, "mood": 81, "health": 95, "isSick": false },
-        "pet": { "level": 5, "exp": 410, "coins": 130, "stage": "teen" },
+        "pet": { "level": 5, "exp": 310, "coins": 185, "kilnShards": 4, "stage": "teen" },
         "activityType": "idle",
         "expression": "idle"
       }
     },
     {
       "name": "feed_clean_medicine_actions",
-      "description": "生病饥饿且有便便时，依次执行喂食、清理、用药恢复健康状态",
+      "description": "生病饥饿且有便便时，依次执行喂食（含当日首喂翻倍与生病半速倍率）、清理、用药恢复健康状态",
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 150, "coins": 100, "skinId": "default" },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 90, "coins": 100, "skinId": "default" },
         "stats": { "hunger": 20, "hygiene": 30, "mood": 40, "health": 35, "isSick": true },
         "expression": "sick",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -123,7 +123,7 @@
       ],
       "expected": {
         "stats": { "hunger": 50, "hygiene": 65, "mood": 53, "health": 75, "isSick": false },
-        "pet": { "level": 2, "exp": 168, "coins": 115, "stage": "baby" },
+        "pet": { "level": 2, "exp": 103, "coins": 115, "stage": "baby", "dailyFirstFeedClaimed": true },
         "inventory": { "food": 2, "snack": 2, "medicine": 0 },
         "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
         "expression": "idle"
@@ -131,11 +131,11 @@
     },
     {
       "name": "resolve_decision_rewards_pet",
-      "description": "完成待决策拍板后消除待办并发放陪伴奖励金币与经验",
+      "description": "完成高危待决策拍板后消除待办、发放首拍双倍经验（含元气加成）与青釉窑晶奖励",
       "nowMs": 1700000100000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "teen", "level": 6, "exp": 520, "coins": 200, "skinId": "default" },
+        "pet": { "name": "糯米", "species": "origin", "stage": "teen", "level": 6, "exp": 420, "coins": 200, "skinId": "default" },
         "stats": { "hunger": 90, "hygiene": 90, "mood": 80, "health": 98, "isSick": false },
         "expression": "waiting_decision",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -170,7 +170,7 @@
       ],
       "expected": {
         "stats": { "hunger": 90, "hygiene": 90, "mood": 86, "health": 98, "isSick": false },
-        "pet": { "level": 6, "exp": 535, "coins": 220, "stage": "teen" },
+        "pet": { "level": 6, "exp": 458, "coins": 220, "kilnShards": 1, "stage": "teen", "dailyFirstDecisionClaimed": true },
         "pendingDecisionCount": 0,
         "expression": "working"
       }
@@ -210,7 +210,7 @@
           "species": "origin",
           "stage": "egg",
           "level": 1,
-          "exp": 98,
+          "exp": 57,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -278,7 +278,9 @@
         "pet": {
           "stage": "baby",
           "level": 2,
-          "exp": 101,
+          "exp": 61,
+          "coins": 160,
+          "kilnShards": 3,
           "evolutionPath": 0,
           "ascensionTier": 0,
           "growthTraits": {
@@ -296,7 +298,7 @@
     },
     {
       "name": "stage_baby_to_teen_promotion",
-      "description": "跨过 LV.5 时由 baby 进入 teen，仍保持素釉默认路径且不提前解锁窑变图鉴",
+      "description": "跨过 LV.5 时由 baby 进入 teen，发放升级与里程碑回馈并保持素釉默认路径",
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
@@ -305,7 +307,7 @@
           "species": "origin",
           "stage": "baby",
           "level": 4,
-          "exp": 397,
+          "exp": 297,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -373,7 +375,9 @@
         "pet": {
           "stage": "teen",
           "level": 5,
-          "exp": 400,
+          "exp": 301,
+          "coins": 175,
+          "kilnShards": 4,
           "evolutionPath": 0,
           "ascensionTier": 0,
           "growthTraits": {
@@ -396,7 +400,7 @@
           "species": "origin",
           "stage": "teen",
           "level": 9,
-          "exp": 897,
+          "exp": 947,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -464,7 +468,9 @@
         "pet": {
           "stage": "adult",
           "level": 10,
-          "exp": 900,
+          "exp": 951,
+          "coins": 195,
+          "kilnShards": 5,
           "evolutionPath": 1,
           "ascensionTier": 0,
           "growthTraits": {
@@ -489,7 +495,7 @@
           "species": "origin",
           "stage": "teen",
           "level": 9,
-          "exp": 897,
+          "exp": 947,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -557,7 +563,9 @@
         "pet": {
           "stage": "adult",
           "level": 10,
-          "exp": 900,
+          "exp": 951,
+          "coins": 195,
+          "kilnShards": 5,
           "evolutionPath": 2,
           "ascensionTier": 0,
           "growthTraits": {
@@ -582,7 +590,7 @@
           "species": "origin",
           "stage": "teen",
           "level": 9,
-          "exp": 897,
+          "exp": 947,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -650,7 +658,9 @@
         "pet": {
           "stage": "adult",
           "level": 10,
-          "exp": 900,
+          "exp": 951,
+          "coins": 195,
+          "kilnShards": 5,
           "evolutionPath": 3,
           "ascensionTier": 0,
           "growthTraits": {
@@ -675,7 +685,7 @@
           "species": "origin",
           "stage": "teen",
           "level": 9,
-          "exp": 897,
+          "exp": 947,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -743,7 +753,9 @@
         "pet": {
           "stage": "adult",
           "level": 10,
-          "exp": 900,
+          "exp": 951,
+          "coins": 195,
+          "kilnShards": 5,
           "evolutionPath": 0,
           "ascensionTier": 0,
           "growthTraits": {
@@ -768,7 +780,7 @@
           "species": "origin",
           "stage": "adult",
           "level": 14,
-          "exp": 1397,
+          "exp": 1897,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -838,7 +850,9 @@
         "pet": {
           "stage": "adult",
           "level": 15,
-          "exp": 1400,
+          "exp": 1901,
+          "coins": 215,
+          "kilnShards": 6,
           "ascensionTier": 1,
           "evolutionPath": 0,
           "unlockedPaths": [
@@ -858,7 +872,7 @@
           "species": "origin",
           "stage": "adult",
           "level": 19,
-          "exp": 1897,
+          "exp": 3222,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -928,7 +942,9 @@
         "pet": {
           "stage": "adult",
           "level": 20,
-          "exp": 1900,
+          "exp": 3226,
+          "coins": 235,
+          "kilnShards": 7,
           "ascensionTier": 2,
           "evolutionPath": 0,
           "unlockedPaths": [
@@ -948,7 +964,7 @@
           "species": "origin",
           "stage": "adult",
           "level": 29,
-          "exp": 2897,
+          "exp": 7232,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -1018,7 +1034,9 @@
         "pet": {
           "stage": "adult",
           "level": 30,
-          "exp": 2900,
+          "exp": 7236,
+          "coins": 285,
+          "kilnShards": 11,
           "ascensionTier": 3,
           "evolutionPath": 0,
           "unlockedPaths": [
@@ -1105,17 +1123,115 @@
       "actions": [
         {
           "type": "equip_accessories",
-          "head": 5,
-          "face": 2,
+          "head": 9,
+          "face": 8,
           "neck": 9
         }
       ],
       "expected": {
         "pet": {
           "accessories": {
-            "head": 2,
-            "face": 1,
+            "head": 4,
+            "face": 3,
             "neck": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "equip_expanded_wardrobe_slots",
+      "description": "支持穿戴新增服饰与微配饰槽位（如织纹渔夫帽 head=3 + 羊绒小披肩 neck=4），同时遵守最多两件红线",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 3,
+          "exp": 220,
+          "coins": 160,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [],
+          "accessories": {
+            "head": 0,
+            "face": 0,
+            "neck": 0
+          }
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "equip_accessories",
+          "head": 3,
+          "neck": 4
+        },
+        {
+          "type": "equip_accessories",
+          "head": 0,
+          "face": 3,
+          "neck": 5
+        }
+      ],
+      "expected": {
+        "pet": {
+          "accessories": {
+            "head": 0,
+            "face": 3,
+            "neck": 5
           }
         }
       }
@@ -1311,7 +1427,7 @@
           "species": "origin",
           "stage": "adult",
           "level": 20,
-          "exp": 1900,
+          "exp": 3225,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -1586,7 +1702,7 @@
           "species": "origin",
           "stage": "baby",
           "level": 4,
-          "exp": 370,
+          "exp": 260,
           "coins": 120,
           "skinId": "default",
           "evolutionPath": 0,
@@ -1650,8 +1766,9 @@
         "pet": {
           "stage": "teen",
           "level": 5,
-          "exp": 410,
-          "coins": 200,
+          "exp": 310,
+          "coins": 255,
+          "kilnShards": 4,
           "growthTraits": {
             "careCount": 0,
             "workCount": 1,
@@ -1689,7 +1806,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default" },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default" },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1706,7 +1823,7 @@
         { "type": "pet_tap", "comboCount": 99 }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 99, "exp": 149, "coins": 155, "level": 2, "stage": "baby" }
+        "pet": { "maxTapCombo": 99, "exp": 92, "coins": 155, "level": 2, "stage": "baby", "dailyTapExpEarned": 12 }
       }
     },
     {
@@ -1715,7 +1832,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1730,7 +1847,7 @@
         { "type": "pet_tap", "comboCount": 128 }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 128, "exp": 143, "coins": 120 }
+        "pet": { "maxTapCombo": 128, "exp": 84, "coins": 120 }
       }
     },
     {
@@ -1739,7 +1856,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1754,7 +1871,7 @@
         { "type": "pet_tap", "comboCount": 40 }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 99, "exp": 143, "coins": 120 }
+        "pet": { "maxTapCombo": 99, "exp": 84, "coins": 120 }
       }
     },
     {
@@ -1763,7 +1880,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1778,7 +1895,7 @@
         { "type": "pet_tap" }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+        "pet": { "maxTapCombo": 50, "exp": 84, "coins": 120 }
       }
     },
     {
@@ -1787,7 +1904,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1802,7 +1919,7 @@
         { "type": "pet_tap", "comboCount": 50 }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+        "pet": { "maxTapCombo": 50, "exp": 84, "coins": 120 }
       }
     },
     {
@@ -1811,7 +1928,7 @@
       "nowMs": 1700000000000,
       "initialState": {
         "schemaVersion": 1,
-        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
         "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
         "expression": "happy",
         "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
@@ -1826,7 +1943,709 @@
         { "type": "pet_tap", "comboCount": -5 }
       ],
       "expected": {
-        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+        "pet": { "maxTapCombo": 50, "exp": 84, "coins": 120 }
+      }
+    },
+    {
+      "name": "traveling_completion_awards_first_postcard",
+      "description": "4 小时出游到期结算后发放三币经验、升级回馈并确定性签发首张旅途明信片（+2 邮戳 +1 窑晶）",
+      "nowMs": 1700014400000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 160, "skinId": "default" },
+        "stats": { "hunger": 86, "hygiene": 92, "mood": 88, "health": 96, "isSick": false },
+        "expression": "working",
+        "activity": { "type": "traveling", "label": "去景德镇采风", "startedAt": 1700000000000, "endsAt": 1700014400000 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 6, "snack": 4, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "expected": {
+        "pet": { "coins": 290, "kilnShards": 3, "travelStamps": 2, "exp": 230, "level": 4, "stage": "baby" },
+        "activityType": "idle",
+        "postcardCount": 1,
+        "latestPostcardDestinationId": "jingdezhen_kiln"
+      }
+    },
+    {
+      "name": "traveling_completion_prefers_uncollected_postcard",
+      "description": "已收集首张明信片后再次出游到期，优先签发尚未收集的下一目的地并累加邮戳、窑晶与 LV.5 里程碑回馈",
+      "nowMs": 1700028800000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 4, "exp": 230, "coins": 290, "kilnShards": 3, "travelStamps": 2, "skinId": "default" },
+        "stats": { "hunger": 86, "hygiene": 92, "mood": 88, "health": 96, "isSick": false },
+        "expression": "working",
+        "activity": { "type": "traveling", "label": "去岚山喝茶", "startedAt": 1700014400000, "endsAt": 1700028800000 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700014400000 },
+        "inventory": { "food": 6, "snack": 4, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700014400000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700014400000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true },
+        "postcards": [
+          {
+            "id": "pc_1700014400000_jingdezhen_kiln",
+            "destinationId": "jingdezhen_kiln",
+            "title": "景德镇 · 清晨柴窑",
+            "note": "天刚泛白时蹲在窑口听木柴轻响，带回一缕温润松烟气。",
+            "collectedAt": 1700014400000,
+            "durationHours": 4
+          }
+        ]
+      },
+      "expected": {
+        "pet": { "coins": 445, "kilnShards": 8, "travelStamps": 4, "exp": 380, "level": 5, "stage": "teen" },
+        "activityType": "idle",
+        "postcardCount": 2,
+        "latestPostcardDestinationId": "arashiyama_tea"
+      }
+    },
+    {
+      "name": "daily_checkin_first_and_idempotent",
+      "description": "每日暖灶首签发放 +30 金币 / +13 经验（元气 ×1.25） / +5 心情并计入照料倾向，同日重复签到幂等不重复发奖",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 100, "skinId": "default" },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 80, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "claim_daily_checkin" },
+        { "type": "claim_daily_checkin" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 130,
+          "kilnShards": 0,
+          "exp": 93,
+          "lastCheckInDay": 19676,
+          "checkInStreak": 1,
+          "growthTraits": { "careCount": 1, "workCount": 0, "idleHours": 0 }
+        },
+        "stats": { "mood": 85 },
+        "inventory": { "snack": 2 }
+      }
+    },
+    {
+      "name": "daily_checkin_day7_streak_bonus_snack",
+      "description": "连续签到第 7 天发放满签 +70 金币 / +3 青釉窑晶 / +31 经验（元气 ×1.25）并额外附赠 1 份小零食",
+      "nowMs": 1700086400000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 80,
+          "coins": 100,
+          "skinId": "default",
+          "lastCheckInDay": 19676,
+          "checkInStreak": 6
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 80, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700086400000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700086400000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700086400000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "claim_daily_checkin" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 170,
+          "kilnShards": 3,
+          "exp": 111,
+          "lastCheckInDay": 19677,
+          "checkInStreak": 7
+        },
+        "inventory": { "snack": 3 }
+      }
+    },
+    {
+      "name": "achievement_reward_claim_and_guard",
+      "description": "已达成成就领取一次性釉币+青釉窑晶赏金并防重复领取，未达成成就拒绝发币",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 80,
+          "coins": 80,
+          "skinId": "default",
+          "growthTraits": { "careCount": 2, "workCount": 0, "idleHours": 0 }
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "claim_achievement_reward", "achievementId": "first_care" },
+        { "type": "claim_achievement_reward", "achievementId": "first_care" },
+        { "type": "claim_achievement_reward", "achievementId": "adult_kiln" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 105,
+          "kilnShards": 2,
+          "claimedAchievements": ["first_care"]
+        }
+      }
+    },
+    {
+      "name": "buy_accessory_unlock_and_idempotent",
+      "description": "釉币提前购入未解锁配饰扣币入库，重复购买与余额不足均不重复扣币",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 3,
+          "exp": 160,
+          "coins": 150,
+          "skinId": "default",
+          "ascensionTier": 0
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "buy_accessory", "slot": "head", "value": 1 },
+        { "type": "buy_accessory", "slot": "head", "value": 1 },
+        { "type": "buy_accessory", "slot": "neck", "value": 3 }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 30,
+          "ownedAccessories": ["head:1"]
+        }
+      }
+    },
+    {
+      "name": "vitality_exp_and_daily_first_feed_double",
+      "description": "饥饿态喂食享受当日首喂翻倍（16 × 0.85 = 14），恢复正常态后第二次喂食按标准倍率（8 × 1.00 = 8）结算",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 70, "coins": 120, "skinId": "default" },
+        "stats": { "hunger": 30, "hygiene": 70, "mood": 70, "health": 90, "isSick": false },
+        "expression": "hungry",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 4, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "feed" },
+        { "type": "feed" }
+      ],
+      "expected": {
+        "pet": {
+          "exp": 92,
+          "level": 2,
+          "dailyExpDay": 19676,
+          "dailyFirstFeedClaimed": true
+        },
+        "stats": { "hunger": 90, "mood": 80 },
+        "inventory": { "food": 2 }
+      }
+    },
+    {
+      "name": "daily_tap_exp_cap_stops_farming",
+      "description": "每日轻拍经验触达 60 上限后封顶不再给经验，但照常提升心情、累计照料次数并结算连击里程碑金币",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 80,
+          "coins": 120,
+          "skinId": "default",
+          "dailyExpDay": 19676,
+          "dailyTapExpEarned": 58
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 84, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap" },
+        { "type": "pet_tap", "comboCount": 25 }
+      ],
+      "expected": {
+        "pet": {
+          "exp": 82,
+          "coins": 125,
+          "maxTapCombo": 25,
+          "dailyTapExpEarned": 60,
+          "growthTraits": { "careCount": 2, "workCount": 0, "idleHours": 0 }
+        },
+        "stats": { "mood": 96 }
+      }
+    },
+    {
+      "name": "buy_accessory_with_kiln_shards",
+      "description": "使用青釉窑晶提前解锁高阶配饰正确扣窑晶入库，重复购买与窑晶不足均受保护",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 3,
+          "exp": 160,
+          "coins": 50,
+          "kilnShards": 8,
+          "skinId": "default",
+          "ascensionTier": 0
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "buy_accessory", "slot": "head", "value": 1, "currency": "kiln_shards" },
+        { "type": "buy_accessory", "slot": "head", "value": 1, "currency": "kiln_shards" },
+        { "type": "buy_accessory", "slot": "neck", "value": 3, "currency": "kiln_shards" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 50,
+          "kilnShards": 2,
+          "ownedAccessories": ["head:1"]
+        }
+      }
+    },
+    {
+      "name": "redeem_stamp_shop_items_and_guard",
+      "description": "旅途邮戳驿站依次兑换三档礼盒（行囊粮包 / 采风茶歇 / 窑晶珍匣），邮戳不足时静默拦截",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 70,
+          "coins": 100,
+          "kilnShards": 1,
+          "travelStamps": 6,
+          "skinId": "default"
+        },
+        "stats": { "hunger": 70, "hygiene": 75, "mood": 75, "health": 95, "isSick": false },
+        "expression": "idle",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 2, "snack": 1, "medicine": 0 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "redeem_stamp_item", "itemId": "stamp_ration" },
+        { "type": "redeem_stamp_item", "itemId": "stamp_tea" },
+        { "type": "redeem_stamp_item", "itemId": "stamp_shard" },
+        { "type": "redeem_stamp_item", "itemId": "stamp_ration" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 180,
+          "kilnShards": 4,
+          "travelStamps": 0,
+          "exp": 115,
+          "level": 2
+        },
+        "inventory": { "food": 4, "snack": 3, "medicine": 1 }
+      }
+    },
+    {
+      "name": "use_kiln_tea_boosts_exp_and_mood",
+      "description": "消耗 3 青釉窑晶冲泡窑火灵感茶，享元气 ×1.25 获 +75 经验并触发跨级即时回馈，余额不足则拦截",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 80,
+          "coins": 100,
+          "kilnShards": 4,
+          "skinId": "default"
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 82, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "use_kiln_tea" },
+        { "type": "use_kiln_tea" }
+      ],
+      "expected": {
+        "pet": {
+          "exp": 155,
+          "level": 3,
+          "coins": 115,
+          "kilnShards": 2
+        },
+        "stats": { "mood": 100 }
+      }
+    },
+    {
+      "name": "early_evolution_switch_with_kiln_shards",
+      "description": "成年 LV.10~19 可支付 5 青釉窑晶提前窑变重塑并写入图鉴，余额不足时静默拒绝",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 12,
+          "exp": 1300,
+          "coins": 120,
+          "kilnShards": 6,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "unlockedPaths": [0]
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "switch_evolution_path", "path": 2, "payWithShards": true },
+        { "type": "switch_evolution_path", "path": 1, "payWithShards": true }
+      ],
+      "expected": {
+        "pet": {
+          "evolutionPath": 2,
+          "kilnShards": 1,
+          "unlockedPaths": [0, 2]
+        }
+      }
+    },
+    {
+      "name": "clean_exp_gate_blocks_farming_when_clean",
+      "description": "无便便且清洁度 > 85 时执行清洁不发放经验（堵住无限清洁刷级漏洞），仍保留照料次数与清洁度补满",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 120, "skinId": "default" },
+        "stats": { "hunger": 85, "hygiene": 92, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "clean" },
+        { "type": "clean" }
+      ],
+      "expected": {
+        "pet": {
+          "exp": 80,
+          "level": 2,
+          "growthTraits": { "careCount": 2, "workCount": 0, "idleHours": 0 }
+        },
+        "stats": { "hygiene": 100, "mood": 100 }
+      }
+    },
+    {
+      "name": "travel_short_2h_gives_stamp_without_postcard",
+      "description": "2 小时轻出游到期不签发新明信片，保底发放 +1 旅途邮戳并累计本周出游计数",
+      "nowMs": 1700007200000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 100, "skinId": "default" },
+        "stats": { "hunger": 70, "hygiene": 75, "mood": 75, "health": 95, "isSick": false },
+        "expression": "working",
+        "activity": { "type": "traveling", "label": "近郊散心", "startedAt": 1700000000000, "endsAt": 1700007200000 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "expected": {
+        "pet": {
+          "coins": 165,
+          "kilnShards": 1,
+          "travelStamps": 1,
+          "exp": 140,
+          "level": 3,
+          "weeklyTravelCount": 1
+        },
+        "postcardCount": 0,
+        "activityType": "idle"
+      }
+    },
+    {
+      "name": "travel_deep_6h_awards_rare_postcard_and_bonus",
+      "description": "6 小时深度出游优先签发稀有目的地（龙泉青瓷古窑），额外奖励 +3 邮戳 +2 窑晶并触发跨级贺礼",
+      "nowMs": 1700021600000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 80, "coins": 100, "skinId": "default" },
+        "stats": { "hunger": 86, "hygiene": 92, "mood": 88, "health": 96, "isSick": false },
+        "expression": "working",
+        "activity": { "type": "traveling", "label": "深度采风", "startedAt": 1700000000000, "endsAt": 1700021600000 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "expected": {
+        "pet": {
+          "coins": 335,
+          "kilnShards": 8,
+          "travelStamps": 3,
+          "exp": 305,
+          "level": 5,
+          "stage": "teen",
+          "weeklyTravelCount": 1
+        },
+        "postcardCount": 1,
+        "latestPostcardDestinationId": "longquan_celadon",
+        "activityType": "idle"
+      }
+    },
+    {
+      "name": "weekly_journal_progress_and_claim_idempotent",
+      "description": "本周窑口手札三项任务齐备后可领取窑晶匣（+120釉币/+5窑晶/+2邮戳/+50经验），重复领取幂等",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 60,
+          "coins": 100,
+          "skinId": "default",
+          "weeklyJournalWeek": 2811,
+          "weeklyFeedCount": 4,
+          "weeklyTravelCount": 2,
+          "weeklyWorkCount": 2,
+          "weeklyRewardClaimed": false
+        },
+        "stats": { "hunger": 70, "hygiene": 75, "mood": 75, "health": 95, "isSick": false },
+        "expression": "waiting_decision",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 3, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": true, "activeCount": 1, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [
+          {
+            "decisionId": "dec-wk-1",
+            "source": "Codex",
+            "kind": "approval",
+            "riskLevel": "low",
+            "title": "运行单测？",
+            "summary": "执行全量单元测试",
+            "createdAt": 1700000000000,
+            "expiresAt": 1700003600000
+          }
+        ],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "feed" },
+        {
+          "type": "resolve_decision",
+          "resolution": {
+            "decisionId": "dec-wk-1",
+            "outcome": "approved",
+            "resolvedFrom": "mobile_app",
+            "resolvedAt": 1700000000000
+          }
+        },
+        { "type": "claim_weekly_journal" },
+        { "type": "claim_weekly_journal" }
+      ],
+      "expected": {
+        "pet": {
+          "exp": 156,
+          "level": 3,
+          "coins": 255,
+          "kilnShards": 6,
+          "travelStamps": 2,
+          "weeklyJournalWeek": 2811,
+          "weeklyFeedCount": 5,
+          "weeklyTravelCount": 2,
+          "weeklyWorkCount": 3,
+          "weeklyRewardClaimed": true
+        }
+      }
+    },
+    {
+      "name": "new_achievements_streak_7_and_tier_master_claim",
+      "description": "新增进阶轻成就（七日暖灶 / 四相窑变 / 传世器韵）正确核验解锁并发放三币赏金，未达成项静默拦截",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 30,
+          "exp": 7250,
+          "coins": 100,
+          "kilnShards": 0,
+          "travelStamps": 0,
+          "skinId": "default",
+          "evolutionPath": 2,
+          "ascensionTier": 3,
+          "checkInStreak": 7,
+          "growthTraits": { "careCount": 12, "workCount": 25, "idleHours": 10 },
+          "unlockedPaths": [0, 1, 2, 3]
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "claim_achievement_reward", "achievementId": "streak_7" },
+        { "type": "claim_achievement_reward", "achievementId": "paths_all" },
+        { "type": "claim_achievement_reward", "achievementId": "tier_master" },
+        { "type": "claim_achievement_reward", "achievementId": "postcard_6" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 425,
+          "kilnShards": 20,
+          "travelStamps": 2,
+          "claimedAchievements": ["streak_7", "paths_all", "tier_master"]
+        }
+      }
+    },
+    {
+      "name": "coaster_buy_equip_multi_currency_and_guard",
+      "description": "客厅茶托底座支持釉币/窑晶/邮戳多币购入并自动陈列，未拥有拒绝切换且重复购买防重放",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 3,
+          "exp": 160,
+          "coins": 250,
+          "kilnShards": 10,
+          "travelStamps": 6,
+          "skinId": "default"
+        },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 2, "medicine": 1 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "buy_coaster", "coasterId": "celadon_mat", "currency": "coins" },
+        { "type": "buy_coaster", "coasterId": "kintsugi_disc", "currency": "travel_stamps" },
+        { "type": "equip_coaster", "coasterId": "walnut_tray" },
+        { "type": "equip_coaster", "coasterId": "celadon_mat" },
+        { "type": "buy_coaster", "coasterId": "celadon_mat", "currency": "kiln_shards" }
+      ],
+      "expected": {
+        "pet": {
+          "coins": 30,
+          "kilnShards": 10,
+          "travelStamps": 0,
+          "ownedCoasters": ["celadon_mat", "kintsugi_disc"],
+          "equippedCoaster": "celadon_mat"
+        }
       }
     }
   ]

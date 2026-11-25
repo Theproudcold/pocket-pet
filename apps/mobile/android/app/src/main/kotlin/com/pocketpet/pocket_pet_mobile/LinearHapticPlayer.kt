@@ -12,25 +12,100 @@ import android.os.VibratorManager
  */
 object LinearHapticPlayer {
 
-    private val presetTimelines: Map<String, LongArray> = mapOf(
-        "pet_tap" to longArrayOf(0, 12),
-        "pet_combo" to longArrayOf(0, 10, 55, 14),
-        "care_feed" to longArrayOf(0, 14, 80, 22),
-        "care_clean" to longArrayOf(0, 10, 45, 12),
-        "coin_drop" to longArrayOf(0, 8, 42, 8, 42, 12),
-        "hold_25" to longArrayOf(0, 8),
-        "hold_50" to longArrayOf(0, 14),
-        "hold_75" to longArrayOf(0, 20),
-        "hold_confirm" to longArrayOf(0, 28, 70, 20),
-        "decision_deny" to longArrayOf(0, 18, 95, 10),
-        "sick_shiver" to longArrayOf(0, 10, 75, 10),
-        "level_up" to longArrayOf(0, 10, 50, 14, 50, 20, 65, 28)
+    private data class HapticWaveform(
+        val timings: LongArray,
+        val amplitudes: IntArray,
     )
 
+    private val presetWaveforms: Map<String, HapticWaveform> = mapOf(
+        // 基础轻触：清脆有感，不再发虚
+        "pet_tap" to HapticWaveform(
+            longArrayOf(0, 16),
+            intArrayOf(0, 175),
+        ),
+        // 连击分档触感：T2 → T5 随连击数逐级增强振幅与节拍
+        "combo_tick_t2" to HapticWaveform(
+            longArrayOf(0, 20),
+            intArrayOf(0, 205),
+        ),
+        "combo_tick_t3" to HapticWaveform(
+            longArrayOf(0, 24),
+            intArrayOf(0, 230),
+        ),
+        "combo_tick_t4" to HapticWaveform(
+            longArrayOf(0, 16, 26, 24),
+            intArrayOf(0, 210, 0, 245),
+        ),
+        "combo_tick_t5" to HapticWaveform(
+            longArrayOf(0, 18, 22, 28),
+            intArrayOf(0, 230, 0, 255),
+        ),
+        // 里程碑与照料反馈：峰值振幅拉足，层次清晰
+        "pet_combo" to HapticWaveform(
+            longArrayOf(0, 18, 46, 26),
+            intArrayOf(0, 210, 0, 245),
+        ),
+        "care_feed" to HapticWaveform(
+            longArrayOf(0, 16, 75, 24),
+            intArrayOf(0, 170, 0, 215),
+        ),
+        "care_clean" to HapticWaveform(
+            longArrayOf(0, 14, 42, 18),
+            intArrayOf(0, 165, 0, 195),
+        ),
+        "coin_drop" to HapticWaveform(
+            longArrayOf(0, 14, 38, 18, 38, 26),
+            intArrayOf(0, 195, 0, 225, 0, 250),
+        ),
+        "hold_25" to HapticWaveform(
+            longArrayOf(0, 12),
+            intArrayOf(0, 150),
+        ),
+        "hold_50" to HapticWaveform(
+            longArrayOf(0, 18),
+            intArrayOf(0, 190),
+        ),
+        "hold_75" to HapticWaveform(
+            longArrayOf(0, 24),
+            intArrayOf(0, 225),
+        ),
+        "hold_confirm" to HapticWaveform(
+            longArrayOf(0, 30, 65, 24),
+            intArrayOf(0, 245, 0, 220),
+        ),
+        "decision_deny" to HapticWaveform(
+            longArrayOf(0, 20, 90, 14),
+            intArrayOf(0, 200, 0, 160),
+        ),
+        "sick_shiver" to HapticWaveform(
+            longArrayOf(0, 12, 75, 12),
+            intArrayOf(0, 140, 0, 140),
+        ),
+        "level_up" to HapticWaveform(
+            longArrayOf(0, 16, 44, 22, 44, 28, 56, 36),
+            intArrayOf(0, 190, 0, 215, 0, 240, 0, 255),
+        ),
+    )
+
+    /** 同时兼容 Dart 驼峰名（comboTickT2）与背屏下划线名（combo_tick_t2） */
+    private fun normalizePatternKey(key: String): String {
+        val sb = StringBuilder(key.length + 4)
+        for (i in key.indices) {
+            val ch = key[i]
+            if (ch.isUpperCase() && i > 0 && key[i - 1] != '_') {
+                sb.append('_')
+            }
+            sb.append(ch.lowercaseChar())
+        }
+        return sb.toString()
+    }
+
+    fun hasPreset(key: String): Boolean = presetWaveforms.containsKey(normalizePatternKey(key))
+
     fun playPreset(context: Context, key: String): Boolean {
-        val normalized = key.lowercase()
-        val timings = presetTimelines[normalized] ?: longArrayOf(0, 12)
-        return playTimings(context, timings)
+        val waveform = presetWaveforms[normalizePatternKey(key)]
+            ?: presetWaveforms.getValue("pet_tap")
+        return playWaveform(context, waveform.timings, waveform.amplitudes)
     }
 
     fun playTimelineMs(context: Context, timelineMs: List<Int>): Boolean {
@@ -41,23 +116,26 @@ object LinearHapticPlayer {
         for (i in timelineMs.indices) {
             timings[i + 1] = timelineMs[i].coerceAtLeast(1).toLong()
         }
-        return playTimings(context, timings)
+        val amplitudes = IntArray(timings.size) { index ->
+            if (index == 0 || index % 2 == 0) {
+                0
+            } else {
+                val ms = timings[index].toInt()
+                (115 + ms * 7).coerceIn(135, 255)
+            }
+        }
+        return playWaveform(context, timings, amplitudes)
     }
 
-    private fun playTimings(context: Context, timings: LongArray): Boolean {
+    private fun playWaveform(
+        context: Context,
+        timings: LongArray,
+        amplitudes: IntArray,
+    ): Boolean {
         val vibrator = resolveVibrator(context) ?: return false
         if (!vibrator.hasVibrator()) return false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val amplitudes = IntArray(timings.size) { index ->
-                if (index == 0 || index % 2 == 0) {
-                    0
-                } else {
-                    // 按单拍毫秒长度线性映射温和振幅（避免生硬刺手）
-                    val ms = timings[index].toInt()
-                    (70 + ms * 6).coerceIn(70, 235)
-                }
-            }
             val effect = if (vibrator.hasAmplitudeControl()) {
                 VibrationEffect.createWaveform(timings, amplitudes, -1)
             } else {

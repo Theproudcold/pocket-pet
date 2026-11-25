@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../protocol/models.dart';
 import '../services/haptic_director.dart';
+import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
 import '../theme/direction_a_theme.dart';
@@ -11,7 +12,7 @@ import '../widgets/frosted_surface.dart';
 import '../widgets/pet_stage_view.dart';
 
 // 设置与设备联动中心（支持嵌入「设置」一级 Tab 页或作为抽屉弹出）
-// 分组：硬件延伸 / Mac 协同与语音 AI / 体验与宠物档案 / 本地演练（默认折叠）
+// 分组：硬件延伸 / Mac 协同与语音 AI / 通知与提醒 / 体验与宠物档案 / 本地演练（默认折叠）
 class DeviceSyncSheet extends StatefulWidget {
   const DeviceSyncSheet({
     super.key,
@@ -28,10 +29,19 @@ class DeviceSyncSheet extends StatefulWidget {
     required this.onToggleHaptics,
     required this.onToggleMacBridge,
     required this.onExportRearScreen,
+    this.macBridgeConfig,
+    this.macBridgeConnectionState = MacBridgeConnectionState.disconnected,
+    this.macBridgeError,
+    this.onSaveMacBridgeConfig,
+    this.onProbeMacBridge,
+    this.onDisconnectMacBridge,
+    this.onSwitchSttProvider,
     this.onRequestNotificationPermission,
     this.onSendTestNotification,
     this.onToggleSilentSubtitle,
     this.onRenamePet,
+    this.onPetTap,
+    this.petFxTrigger,
     this.onFastForwardHours,
     this.onInjectDemoDecision,
     this.embedded = false,
@@ -53,10 +63,20 @@ class DeviceSyncSheet extends StatefulWidget {
     RearScreenCalibration calibration, {
     required bool preferShizuku,
   }) onExportRearScreen;
+  final MacBridgeConfig? macBridgeConfig;
+  final MacBridgeConnectionState macBridgeConnectionState;
+  final String? macBridgeError;
+  final Future<void> Function(MacBridgeConfig config)? onSaveMacBridgeConfig;
+  final Future<MacBridgeProbeResult> Function(MacBridgeConfig config)?
+      onProbeMacBridge;
+  final Future<void> Function()? onDisconnectMacBridge;
+  final ValueChanged<String>? onSwitchSttProvider;
   final Future<void> Function()? onRequestNotificationPermission;
   final Future<bool> Function()? onSendTestNotification;
   final ValueChanged<bool>? onToggleSilentSubtitle;
   final ValueChanged<String>? onRenamePet;
+  final VoidCallback? onPetTap;
+  final PetFxTrigger? petFxTrigger;
   final ValueChanged<int>? onFastForwardHours;
   final ValueChanged<String>? onInjectDemoDecision;
   final bool embedded;
@@ -176,6 +196,240 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
     }
   }
 
+  Future<void> _showMacPairingDialog() async {
+    final onSave = widget.onSaveMacBridgeConfig;
+    if (onSave == null) return;
+    final current = widget.macBridgeConfig;
+    final pairCtrl = TextEditingController();
+    final urlCtrl = TextEditingController(text: current?.baseUrl ?? '');
+    final tsCtrl = TextEditingController(text: current?.tailscaleUrl ?? '');
+    final tokenCtrl = TextEditingController(text: current?.bearerToken ?? '');
+    String? probeFeedback;
+    bool probing = false;
+
+    final saved = await showDialog<MacBridgeConfig>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            void applyPairingCode(String raw) {
+              final parsed = MacBridgeConfig.tryParsePairingInput(raw);
+              if (parsed == null) {
+                setDialogState(() {
+                  probeFeedback = '未识别配对码，请粘贴 pocketpet://pair?... 或 JSON';
+                });
+                return;
+              }
+              urlCtrl.text = parsed.baseUrl;
+              tsCtrl.text = parsed.tailscaleUrl ?? '';
+              tokenCtrl.text = parsed.bearerToken;
+              setDialogState(() {
+                probeFeedback = '已解析 Mac 配对信息，点击「保存并连线」即可建立连接';
+              });
+            }
+
+            MacBridgeConfig buildDraft() => MacBridgeConfig(
+                  baseUrl: urlCtrl.text.trim(),
+                  tailscaleUrl: tsCtrl.text.trim().isEmpty
+                      ? null
+                      : tsCtrl.text.trim(),
+                  bearerToken: tokenCtrl.text.trim(),
+                  bridgeId: current?.bridgeId,
+                  sttProvider: current?.sttProvider ?? 'cloud',
+                  enabled: true,
+                );
+
+            return AlertDialog(
+              backgroundColor: DirectionATokens.canvasPorcelain,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              title: const Text(
+                '配对 Mac 协同桥接',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: DirectionATokens.graphiteInk,
+                ),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '在 Mac 终端运行 pnpm dev:bridge 后，粘贴配对链接即可自动填充局域网与 Tailscale 私网凭据。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: DirectionATokens.mutedStone,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      key: const ValueKey('mac_pair_code_input'),
+                      controller: pairCtrl,
+                      decoration: InputDecoration(
+                        hintText: '粘贴 pocketpet://pair?... 或配对 JSON',
+                        hintStyle: const TextStyle(fontSize: 12),
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        suffixIcon: TextButton(
+                          onPressed: () => applyPairingCode(pairCtrl.text),
+                          child: const Text(
+                            '解析',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: DirectionATokens.warmAmber,
+                            ),
+                          ),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: DirectionATokens.subtleLine,
+                          ),
+                        ),
+                      ),
+                      onSubmitted: applyPairingCode,
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      key: const ValueKey('mac_base_url_input'),
+                      controller: urlCtrl,
+                      decoration: InputDecoration(
+                        labelText: '局域网地址 (LAN URL)',
+                        hintText: 'http://192.168.1.x:18765',
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: tsCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Tailscale 备用地址（可选）',
+                        hintText: 'http://100.x.x.x:18765',
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      key: const ValueKey('mac_token_input'),
+                      controller: tokenCtrl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: 'Bearer Token',
+                        hintText: 'pp_...',
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    if (probeFeedback != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: DirectionATokens.warmAmberSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          probeFeedback!,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.graphiteInk,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                if (current != null &&
+                    current.isConfigured &&
+                    widget.onDisconnectMacBridge != null)
+                  TextButton(
+                    onPressed: () async {
+                      Navigator.of(dialogContext).pop();
+                      await widget.onDisconnectMacBridge?.call();
+                    },
+                    child: const Text(
+                      '解除配对',
+                      style: TextStyle(color: DirectionATokens.dangerCrimson),
+                    ),
+                  ),
+                if (widget.onProbeMacBridge != null)
+                  TextButton(
+                    onPressed: probing
+                        ? null
+                        : () async {
+                            setDialogState(() {
+                              probing = true;
+                              probeFeedback = '正在检测 Mac 桥接连通性…';
+                            });
+                            final res = await widget.onProbeMacBridge!(
+                              buildDraft(),
+                            );
+                            setDialogState(() {
+                              probing = false;
+                              probeFeedback = res.message;
+                            });
+                          },
+                    child: const Text(
+                      '测试连通',
+                      style: TextStyle(color: DirectionATokens.charcoalSub),
+                    ),
+                  ),
+                FilledButton(
+                  key: const ValueKey('mac_pair_save_button'),
+                  onPressed: () {
+                    final draft = buildDraft();
+                    if (!draft.isConfigured) {
+                      setDialogState(() {
+                        probeFeedback = '请先填写局域网地址与 Bearer Token';
+                      });
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop(draft);
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: DirectionATokens.graphiteInk,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: const Text('保存并连线'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    pairCtrl.dispose();
+    urlCtrl.dispose();
+    tsCtrl.dispose();
+    tokenCtrl.dispose();
+    if (saved != null) {
+      await onSave(saved);
+    }
+  }
+
   Future<void> _triggerExport({required bool preferShizuku}) async {
     if (_exporting) return;
     setState(() => _exporting = true);
@@ -240,54 +494,67 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
     final statusColor =
         granted ? DirectionATokens.warmAmber : DirectionATokens.mutedStone;
 
+    final needsPermission = !granted && !unsupported;
+    final actionLabel =
+        permission == NotificationPermissionStatus.denied ? '去系统设置' : '申请权限';
+
     return FrostedSurface(
       borderRadius: 22,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       opacity: 0.92,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 2),
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: statusColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '系统通知 · $statusLabel',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: statusColor,
+          if (needsPermission)
+            Container(
+              key: const ValueKey('notification_permission_banner'),
+              margin: const EdgeInsets.only(top: 6, bottom: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: DirectionATokens.warmAmberSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '尚未开启系统通知权限',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          '开启后才能在锁屏与通知栏收到提醒',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: DirectionATokens.charcoalSub,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                if (!granted && !unsupported) ...[
                   const SizedBox(width: 10),
                   GestureDetector(
+                    key: const ValueKey('button_request_notification_permission'),
                     onTap: () =>
                         widget.onRequestNotificationPermission?.call(),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
+                        horizontal: 14,
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
                         color: DirectionATokens.graphiteInk,
                         borderRadius: BorderRadius.circular(99),
                       ),
-                      child: const Text(
-                        '去开启',
-                        style: TextStyle(
+                      child: Text(
+                        actionLabel,
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: DirectionATokens.canvasTop,
@@ -296,9 +563,37 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                     ),
                   ),
                 ],
-              ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 2),
+              child: Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: statusColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '系统通知 · $statusLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: statusColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
           SwitchListTile.adaptive(
             key: const ValueKey('switch_notifications_enabled'),
             contentPadding: EdgeInsets.zero,
@@ -394,9 +689,9 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                     minimumSize: const Size(0, 42),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text(
-                    '发送测试通知',
-                    style: TextStyle(fontSize: 12.5),
+                  child: Text(
+                    needsPermission ? '授权并发送测试通知' : '发送测试通知',
+                    style: const TextStyle(fontSize: 12.5),
                   ),
                 ),
               ),
@@ -500,9 +795,16 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                                         PetStageView(
                                           expression: widget.snapshot.expression,
                                           stage: widget.snapshot.pet.stage,
+                                          evolutionPath:
+                                              widget.snapshot.pet.evolutionPath,
+                                          ascensionTier:
+                                              widget.snapshot.pet.ascensionTier,
+                                          accessories:
+                                              widget.snapshot.pet.accessories,
+                                          fxTrigger: widget.petFxTrigger,
                                           isDarkCanvas: true,
                                           size: petSize,
-                                          onTap: () {},
+                                          onTap: () => widget.onPetTap?.call(),
                                         ),
                                         const SizedBox(width: 4),
                                         Expanded(
@@ -570,6 +872,14 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
                             color: DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '机型、偏移微调与 AOD 开关调整后自动实时同步至背屏',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.mutedStone,
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -876,16 +1186,85 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                     opacity: 0.92,
                     child: Column(
                       children: [
+                        InkWell(
+                          key: const ValueKey('mac_bridge_pairing_tile'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _showMacPairingDialog,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Mac 桥接配对（局域网 / Tailscale）',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: DirectionATokens.graphiteInk,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        widget.macBridgeConfig?.isConfigured == true
+                                            ? '${widget.macBridgeConnectionState.label} · ${widget.macBridgeConfig!.normalizedBaseUrl}'
+                                            : '未配对 · 点击粘贴配对码接入真实 Agent',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: widget.macBridgeConnectionState ==
+                                                  MacBridgeConnectionState.connected
+                                              ? DirectionATokens.warmAmber
+                                              : DirectionATokens.mutedStone,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: DirectionATokens.mutedStone,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (widget.macBridgeError != null &&
+                            widget.macBridgeConnectionState ==
+                                MacBridgeConnectionState.reconnecting)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                widget.macBridgeError!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: DirectionATokens.warmAmber,
+                                ),
+                              ),
+                            ),
+                          ),
+                        const Divider(color: DirectionATokens.subtleLine, height: 8),
                         SwitchListTile.adaptive(
                           contentPadding: EdgeInsets.zero,
                           activeTrackColor: DirectionATokens.warmAmber,
                           title: const Text(
-                            'Mac 协同桥接（模拟伴工连线）',
+                            'Mac 协同桥接（伴工连线状态）',
                             style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
                           ),
                           subtitle: Text(
                             _macConnected
-                                ? '已连线 · Codex 伴工中（桌边优先 Mac 麦）'
+                                ? '已连线 · 桌边优先 Mac 麦与实时决策同步'
                                 : '未连接 · 当前离线独立养宠模式',
                             style: const TextStyle(fontSize: 11.5),
                           ),
@@ -916,29 +1295,43 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                         const Divider(color: DirectionATokens.subtleLine, height: 8),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Expanded(
-                                child: Text(
-                                  '模型与语音转写引擎',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: DirectionATokens.graphiteInk,
-                                  ),
+                              const Text(
+                                '语音转写引擎（可插拔 STT）',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: DirectionATokens.graphiteInk,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Text(
-                                _macConnected
-                                    ? 'Mac 优先 · M3 接入'
-                                    : '本机前台 · M3 接入',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: DirectionATokens.mutedStone,
-                                ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _PresetChip(
+                                      label: '云端 Whisper API',
+                                      selected:
+                                          (widget.macBridgeConfig?.sttProvider ??
+                                                  'cloud') ==
+                                              'cloud',
+                                      onTap: () =>
+                                          widget.onSwitchSttProvider?.call('cloud'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: _PresetChip(
+                                      label: 'Mac 本地 mlx-whisper',
+                                      selected:
+                                          widget.macBridgeConfig?.sttProvider ==
+                                              'mlx_whisper',
+                                      onTap: () => widget.onSwitchSttProvider
+                                          ?.call('mlx_whisper'),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),

@@ -1,29 +1,34 @@
 import 'package:flutter/material.dart';
 
+import '../protocol/growth_catalog.dart';
 import '../protocol/models.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/frosted_surface.dart';
 
 // 商店可购道具定义
 enum ShopItemKind {
-  food('温热主食', '饱食 +30 · 心情 +5', 25),
-  snack('琥珀小零食', '心情 +15 · 饱食 +12', 20),
-  medicine('恢复药剂', '健康 +40 · 解除虚弱', 45);
+  food('温热主食', '饱食 +30 · 心情 +5', 25, Icons.rice_bowl_outlined),
+  snack('琥珀小零食', '心情 +15 · 饱食 +12', 20, Icons.cookie_outlined),
+  medicine('恢复药剂', '健康 +40 · 解除虚弱', 45, Icons.medication_outlined);
 
-  const ShopItemKind(this.title, this.subtitle, this.price);
+  const ShopItemKind(this.title, this.subtitle, this.price, this.icon);
+
   final String title;
   final String subtitle;
   final int price;
+  final IconData icon;
 }
 
-// 照料、挂机日程与极简小店页面（支持嵌入一级 Tab 页或作为抽屉弹出）
-class CareDrawerSheet extends StatelessWidget {
-  const CareDrawerSheet({
+// 商场页：补给采买 → 外观配饰馆 → 外出赚金币经验 → 极简状态参考
+// 与宠物的即时互动（喂食 / 零食 / 清洁 / 用药）已迁回客厅，此处不再提供执行按钮
+class ShopSheet extends StatelessWidget {
+  const ShopSheet({
     super.key,
     required this.snapshot,
     required this.onAction,
     required this.onBuyItem,
     required this.onFastForwardHours,
+    required this.onOpenGrowthArchive,
     this.embedded = false,
   });
 
@@ -31,6 +36,7 @@ class CareDrawerSheet extends StatelessWidget {
   final ValueChanged<PetAction> onAction;
   final ValueChanged<ShopItemKind> onBuyItem;
   final ValueChanged<int> onFastForwardHours;
+  final VoidCallback onOpenGrowthArchive;
   final bool embedded;
 
   void _maybeClose(BuildContext context) {
@@ -48,7 +54,7 @@ class CareDrawerSheet extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              '照料与日程',
+              '商场',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
@@ -58,17 +64,18 @@ class CareDrawerSheet extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Container(
+            key: const ValueKey('shop_coins_capsule'),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: DirectionATokens.warmMist,
+              color: DirectionATokens.warmAmberSoft,
               borderRadius: BorderRadius.circular(99),
             ),
             child: Text(
-              'LV.${snapshot.pet.level} · ${snapshot.pet.coins} 金币',
+              '${snapshot.pet.coins} 金币',
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: DirectionATokens.graphiteInk,
+                color: DirectionATokens.warmAmber,
               ),
             ),
           ),
@@ -86,176 +93,28 @@ class CareDrawerSheet extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 四维轻量化状态条（按需展开）
-          FrostedSurface(
-            borderRadius: 22,
-            padding: const EdgeInsets.all(16),
-            opacity: 0.9,
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StatMeter(
-                        label: '饱食',
-                        value: snapshot.stats.hunger,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: _StatMeter(
-                        label: '清洁',
-                        value: snapshot.stats.hygiene,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StatMeter(
-                        label: '心情',
-                        value: snapshot.stats.mood,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: _StatMeter(
-                        label: snapshot.stats.isSick ? '健康 (虚弱)' : '健康',
-                        value: snapshot.stats.health,
-                        forceWarn: snapshot.stats.isSick,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 18),
-          const _SectionTitle('日常照料'),
+          // 1. 补给商城：金币 → 库存的核心消费闭环
+          const _SectionTitle('补给商城'),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _CareTile(
-                  title: '正餐',
-                  meta: '余 ${snapshot.inventory.food}',
-                  enabled: snapshot.inventory.food > 0,
-                  onTap: () {
-                    onAction(const FeedAction());
-                    _maybeClose(context);
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CareTile(
-                  title: '零食',
-                  meta: '余 ${snapshot.inventory.snack}',
-                  enabled: snapshot.inventory.snack > 0,
-                  onTap: () {
-                    onAction(const SnackAction());
-                    _maybeClose(context);
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CareTile(
-                  title: '清洁',
-                  meta: snapshot.events.poopCount > 0
-                      ? '待清 ${snapshot.events.poopCount}'
-                      : '整洁',
-                  enabled: true,
-                  onTap: () {
-                    onAction(const CleanAction());
-                    _maybeClose(context);
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CareTile(
-                  title: '用药',
-                  meta: '余 ${snapshot.inventory.medicine}',
-                  enabled: snapshot.inventory.medicine > 0,
-                  highlight: snapshot.stats.isSick,
-                  onTap: () {
-                    onAction(const MedicineAction());
-                    _maybeClose(context);
-                  },
-                ),
-              ),
-            ],
-          ),
+          _buildSupplyCard(),
 
           const SizedBox(height: 20),
-          const _SectionTitle('离线挂机日程（按时间戳结算）'),
+          // 2. 外观与配饰馆：轻量入口卡，点开成长档案换装与查看窑变图鉴
+          const _SectionTitle('外观与配饰馆'),
+          const SizedBox(height: 8),
+          _buildGrowthEntryCard(),
+
+          const SizedBox(height: 20),
+          // 3. 外出日程：赚金币与经验，形成「外出 → 采买 → 回客厅喂养」闭环
+          const _SectionTitle('外出日程 · 赚取金币与经验'),
           const SizedBox(height: 8),
           _buildActivityCard(context),
 
           const SizedBox(height: 20),
-          const _SectionTitle('极简小店'),
+          // 4. 紧凑状态参考条：买补给前扫一眼四维数值，不抢商城主视觉
+          const _SectionTitle('当前状态参考'),
           const SizedBox(height: 8),
-          FrostedSurface(
-            borderRadius: 22,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            opacity: 0.9,
-            child: Column(
-              children: ShopItemKind.values.map((item) {
-                final canAfford = snapshot.pet.coins >= item.price;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.title,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: DirectionATokens.graphiteInk,
-                              ),
-                            ),
-                            Text(
-                              item.subtitle,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: DirectionATokens.mutedStone,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton(
-                        onPressed: canAfford ? () => onBuyItem(item) : null,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: DirectionATokens.graphiteInk,
-                          disabledBackgroundColor: DirectionATokens.warmMist,
-                          shape: const StadiumBorder(),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          minimumSize: Size.zero,
-                        ),
-                        child: Text(
-                          '${item.price} 金币',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
+          _buildStatsStrip(),
 
           if (!embedded) ...[
             const SizedBox(height: 20),
@@ -338,6 +197,211 @@ class CareDrawerSheet extends StatelessWidget {
           ),
           header,
           Flexible(child: scrollBody),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSupplyCard() {
+    final inventory = snapshot.inventory;
+    final stockOf = <ShopItemKind, int>{
+      ShopItemKind.food: inventory.food,
+      ShopItemKind.snack: inventory.snack,
+      ShopItemKind.medicine: inventory.medicine,
+    };
+
+    return FrostedSurface(
+      borderRadius: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      opacity: 0.9,
+      child: Column(
+        children: [
+          for (final item in ShopItemKind.values)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: DirectionATokens.warmMist,
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      item.icon,
+                      size: 19,
+                      color: DirectionATokens.charcoalSub,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '库存 ${stockOf[item]}',
+                    key: ValueKey('shop_stock_${item.name}'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: DirectionATokens.mutedStone,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _BuyButton(
+                    key: ValueKey('shop_buy_${item.name}'),
+                    price: item.price,
+                    enabled: snapshot.pet.coins >= item.price,
+                    onTap: () => onBuyItem(item),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGrowthEntryCard() {
+    final pet = snapshot.pet;
+    final pathLabel = GrowthCatalog.evolutionPathLabel(
+      pet.stage,
+      pet.evolutionPath,
+    );
+    final equippedParts = <String>[
+      if (pet.accessories.head > 0)
+        GrowthCatalog.accessoryName(0, pet.accessories.head),
+      if (pet.accessories.face > 0)
+        GrowthCatalog.accessoryName(1, pet.accessories.face),
+      if (pet.accessories.neck > 0)
+        GrowthCatalog.accessoryName(2, pet.accessories.neck),
+    ];
+    final accessorySummary = equippedParts.isEmpty
+        ? '素身无饰 · 3 个槽位待装扮'
+        : '已佩戴 ${equippedParts.join(' · ')}';
+
+    return GestureDetector(
+      key: const ValueKey('shop_growth_entry'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpenGrowthArchive,
+      child: FrostedSurface(
+        borderRadius: 22,
+        padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+        opacity: 0.9,
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: DirectionATokens.warmAmberSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.auto_awesome_outlined,
+                size: 19,
+                color: DirectionATokens.warmAmber,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$pathLabel · ${GrowthCatalog.tierName(pet.ascensionTier)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '图鉴 ${pet.unlockedPaths.length}/4',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: DirectionATokens.mutedStone,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    accessorySummary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: DirectionATokens.mutedStone,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: DirectionATokens.mutedStone,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatsStrip() {
+    final stats = snapshot.stats;
+    return FrostedSurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      opacity: 0.86,
+      child: Row(
+        children: [
+          Expanded(child: _MiniStat(label: '饱食', value: stats.hunger)),
+          Expanded(child: _MiniStat(label: '清洁', value: stats.hygiene)),
+          Expanded(child: _MiniStat(label: '心情', value: stats.mood)),
+          Expanded(
+            child: _MiniStat(
+              label: stats.isSick ? '健康 · 虚弱' : '健康',
+              value: stats.health,
+              forceWarn: stats.isSick,
+            ),
+          ),
         ],
       ),
     );
@@ -470,8 +534,44 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-class _StatMeter extends StatelessWidget {
-  const _StatMeter({
+// 深石墨价格按钮：金币不足时退为暖雾灰禁用态
+class _BuyButton extends StatelessWidget {
+  const _BuyButton({
+    super.key,
+    required this.price,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final int price;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: enabled ? onTap : null,
+      style: FilledButton.styleFrom(
+        backgroundColor: DirectionATokens.graphiteInk,
+        disabledBackgroundColor: DirectionATokens.warmMist,
+        foregroundColor: DirectionATokens.canvasTop,
+        disabledForegroundColor: DirectionATokens.mutedStone,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Text(
+        '$price 金币',
+        maxLines: 1,
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({
     required this.label,
     required this.value,
     this.forceWarn = false,
@@ -485,115 +585,30 @@ class _StatMeter extends StatelessWidget {
   Widget build(BuildContext context) {
     final warn = forceWarn || value <= 35;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: DirectionATokens.mutedStone,
-                ),
-              ),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: DirectionATokens.mutedStone,
             ),
-            const SizedBox(width: 6),
-            Text(
-              '$value',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: warn
-                    ? DirectionATokens.warmAmber
-                    : DirectionATokens.graphiteInk,
-              ),
-            ),
-          ],
+          ),
         ),
-        const SizedBox(height: 6),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(99),
-          child: LinearProgressIndicator(
-            value: value / 100,
-            minHeight: 5,
-            backgroundColor: DirectionATokens.warmMist,
-            valueColor: AlwaysStoppedAnimation(
-              warn ? DirectionATokens.warmAmber : DirectionATokens.graphiteInk,
-            ),
+        const SizedBox(height: 3),
+        Text(
+          '$value',
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: warn ? DirectionATokens.warmAmber : DirectionATokens.graphiteInk,
           ),
         ),
       ],
-    );
-  }
-}
-
-class _CareTile extends StatelessWidget {
-  const _CareTile({
-    required this.title,
-    required this.meta,
-    required this.enabled,
-    required this.onTap,
-    this.highlight = false,
-  });
-
-  final String title;
-  final String meta;
-  final bool enabled;
-  final VoidCallback onTap;
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: enabled ? onTap : null,
-      child: Opacity(
-        opacity: enabled ? 1.0 : 0.45,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          decoration: BoxDecoration(
-            color: highlight ? DirectionATokens.warmAmberSoft : Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: highlight
-                  ? DirectionATokens.warmAmber.withValues(alpha: 0.45)
-                  : DirectionATokens.subtleLine.withValues(alpha: 0.7),
-            ),
-          ),
-          child: Column(
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: DirectionATokens.graphiteInk,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 3),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  meta,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: DirectionATokens.mutedStone,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

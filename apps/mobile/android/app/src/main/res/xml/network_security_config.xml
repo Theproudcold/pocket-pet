@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 允许连接同一局域网或 Tailscale 私网内的 Mac 协同桥接守护进程（HTTP/WS） -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

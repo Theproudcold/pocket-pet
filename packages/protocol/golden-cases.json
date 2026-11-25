@@ -198,6 +198,1636 @@
         "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
         "expression": "idle"
       }
+    },
+    {
+      "name": "stage_egg_to_baby_promotion",
+      "description": "雏蛋累计经验跨过 LV.2 时破壳进入 baby，并累计一次照料倾向",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "egg",
+          "level": 1,
+          "exp": 98,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "baby",
+          "level": 2,
+          "exp": 101,
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 1,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "mood": 94
+        },
+        "expression": "happy"
+      }
+    },
+    {
+      "name": "stage_baby_to_teen_promotion",
+      "description": "跨过 LV.5 时由 baby 进入 teen，仍保持素釉默认路径且不提前解锁窑变图鉴",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 4,
+          "exp": 397,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "teen",
+          "level": 5,
+          "exp": 400,
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 1,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        }
+      }
+    },
+    {
+      "name": "evolution_path_ink_owl_on_adult",
+      "description": "伴工权重 ≥ 6 且不低于照料权重，成年窑变为墨窑守夜枭雀（路径 1）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 9,
+          "exp": 897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 2,
+            "workCount": 6,
+            "idleHours": 5
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 10,
+          "exp": 900,
+          "evolutionPath": 1,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 3,
+            "workCount": 6,
+            "idleHours": 5
+          },
+          "unlockedPaths": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "evolution_path_gilt_crown_on_adult",
+      "description": "照料权重 ≥ 8 且高于伴工权重，成年窑变为金缮晴冠雀（路径 2）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 9,
+          "exp": 897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 8,
+            "workCount": 1,
+            "idleHours": 2
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 10,
+          "exp": 900,
+          "evolutionPath": 2,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 9,
+            "workCount": 1,
+            "idleHours": 2
+          },
+          "unlockedPaths": [
+            2
+          ]
+        }
+      }
+    },
+    {
+      "name": "evolution_path_cloud_sleep_on_adult",
+      "description": "离线挂机满 24 小时且照料/伴工均未达标，成年窑变为云团静眠雀（路径 3）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 9,
+          "exp": 897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 24
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 10,
+          "exp": 900,
+          "evolutionPath": 3,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 1,
+            "workCount": 0,
+            "idleHours": 24
+          },
+          "unlockedPaths": [
+            3
+          ]
+        }
+      }
+    },
+    {
+      "name": "evolution_path_plain_warbler_on_adult",
+      "description": "三项行为权重均未达标时保持素釉晨雀（路径 0）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 9,
+          "exp": 897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 10,
+          "exp": 900,
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 1,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "ascension_tier_lv15",
+      "description": "LV.15 晋升釉华阶位（ascensionTier 1）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 14,
+          "exp": 1397,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 15,
+          "exp": 1400,
+          "ascensionTier": 1,
+          "evolutionPath": 0,
+          "unlockedPaths": [
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "ascension_tier_lv20",
+      "description": "LV.20 晋升器灵阶位（ascensionTier 2）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 19,
+          "exp": 1897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 1,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 20,
+          "exp": 1900,
+          "ascensionTier": 2,
+          "evolutionPath": 0,
+          "unlockedPaths": [
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "ascension_tier_lv30",
+      "description": "LV.30 晋升传世阶位（ascensionTier 3）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 29,
+          "exp": 2897,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 2,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "pet_tap"
+        }
+      ],
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "level": 30,
+          "exp": 2900,
+          "ascensionTier": 3,
+          "evolutionPath": 0,
+          "unlockedPaths": [
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "equip_accessories_capped_to_two",
+      "description": "配饰越界值先按槽位上钳位，再按 head→face→neck 顺序保留前两件，第三件归零",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 6,
+          "exp": 520,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [],
+          "accessories": {
+            "head": 0,
+            "face": 0,
+            "neck": 0
+          }
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "equip_accessories",
+          "head": 5,
+          "face": 2,
+          "neck": 9
+        }
+      ],
+      "expected": {
+        "pet": {
+          "accessories": {
+            "head": 2,
+            "face": 1,
+            "neck": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "equip_accessories_respects_existing_slot_order",
+      "description": "在已佩戴第三槽围巾时再戴头饰与眼镜，按槽位顺序保留 head / face 两件并卸下 neck",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "teen",
+          "level": 6,
+          "exp": 520,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [],
+          "accessories": {
+            "head": 0,
+            "face": 0,
+            "neck": 2
+          }
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "equip_accessories",
+          "head": 1,
+          "face": 1
+        }
+      ],
+      "expected": {
+        "pet": {
+          "accessories": {
+            "head": 1,
+            "face": 1,
+            "neck": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "switch_evolution_path_rejected_below_lv20",
+      "description": "LV.20 以下（初成/釉华）尚未解锁窑变重塑，切换请求被静默拒绝",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 12,
+          "exp": 1100,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 3,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "switch_evolution_path",
+          "path": 2
+        }
+      ],
+      "expected": {
+        "pet": {
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "unlockedPaths": [
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "switch_evolution_path_at_lv20",
+      "description": "LV.20 器灵后可窑变重塑到金缮晴冠雀，并幂等去重写入图鉴",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 20,
+          "exp": 1900,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 2,
+          "growthTraits": {
+            "careCount": 4,
+            "workCount": 2,
+            "idleHours": 0
+          },
+          "unlockedPaths": [
+            0
+          ]
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "actions": [
+        {
+          "type": "switch_evolution_path",
+          "path": 2
+        },
+        {
+          "type": "switch_evolution_path",
+          "path": 2
+        }
+      ],
+      "expected": {
+        "pet": {
+          "evolutionPath": 2,
+          "ascensionTier": 2,
+          "unlockedPaths": [
+            0,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "name": "legacy_adult_snapshot_backfills_evolution_path",
+      "description": "旧存档成年快照缺省 evolutionPath / unlockedPaths 时，首次结算按行为权重补齐墨窑分支且不改变时间游标",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "adult",
+          "level": 12,
+          "exp": 1100,
+          "coins": 120,
+          "skinId": "default",
+          "growthTraits": {
+            "careCount": 2,
+            "workCount": 7,
+            "idleHours": 3
+          }
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "expected": {
+        "pet": {
+          "stage": "adult",
+          "evolutionPath": 1,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 2,
+            "workCount": 7,
+            "idleHours": 3
+          },
+          "unlockedPaths": [
+            1
+          ]
+        },
+        "events": {
+          "lastTickAt": 1700000000000
+        }
+      }
+    },
+    {
+      "name": "offline_idle_hours_accumulate",
+      "description": "离线 6 小时按整小时累计 idleHours（18 → 24），并照常执行衰减与离线微事件",
+      "nowMs": 1700021600000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 3,
+          "exp": 250,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 18
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "expected": {
+        "pet": {
+          "stage": "baby",
+          "level": 3,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 24
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 55,
+          "hygiene": 72,
+          "mood": 76,
+          "health": 95,
+          "isSick": false
+        },
+        "events": {
+          "poopCount": 1,
+          "coinDrop": 10,
+          "lastTickAt": 1700021600000
+        },
+        "expression": "idle"
+      }
+    },
+    {
+      "name": "work_activity_completion_counts_work_trait",
+      "description": "打工日程到期结算时累计 1 次伴工倾向，同时离线 2 小时累计 2 个挂机小时",
+      "nowMs": 1700007200000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 4,
+          "exp": 370,
+          "coins": 120,
+          "skinId": "default",
+          "evolutionPath": 0,
+          "ascensionTier": 0,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 0
+          },
+          "unlockedPaths": []
+        },
+        "stats": {
+          "hunger": 85,
+          "hygiene": 90,
+          "mood": 88,
+          "health": 95,
+          "isSick": false
+        },
+        "expression": "idle",
+        "activity": {
+          "type": "working",
+          "label": "桌面咖啡馆打工",
+          "startedAt": 1700000000000,
+          "endsAt": 1700007200000
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 5,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "expected": {
+        "pet": {
+          "stage": "teen",
+          "level": 5,
+          "exp": 410,
+          "coins": 200,
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 1,
+            "idleHours": 2
+          },
+          "unlockedPaths": []
+        },
+        "activityType": "idle"
+      }
+    },
+    {
+      "name": "legacy_max_tap_combo_defaults_zero",
+      "description": "旧存档缺少 maxTapCombo 字段时，首次结算按 0 归一化补齐，旧快照 100% 兼容",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default" },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "expected": {
+        "pet": { "maxTapCombo": 0, "exp": 140, "coins": 120 }
+      }
+    },
+    {
+      "name": "combo_milestones_25_50_99_award_coins",
+      "description": "连击 25/50/99 依次刷新历史最高连击，并按里程碑常量表发放 5/10/20 金币",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default" },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap", "comboCount": 25 },
+        { "type": "pet_tap", "comboCount": 50 },
+        { "type": "pet_tap", "comboCount": 99 }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 99, "exp": 149, "coins": 155, "level": 2, "stage": "baby" }
+      }
+    },
+    {
+      "name": "combo_above_99_records_without_coins",
+      "description": "刷新历史最高连击到 128，但超过 99 的连击不再额外发放金币（防刷）",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap", "comboCount": 128 }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 128, "exp": 143, "coins": 120 }
+      }
+    },
+    {
+      "name": "combo_lower_count_keeps_record",
+      "description": "低于历史最高连击的击数不回退纪录，也不重复发奖",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 99 },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap", "comboCount": 40 }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 99, "exp": 143, "coins": 120 }
+      }
+    },
+    {
+      "name": "combo_missing_count_keeps_record",
+      "description": "未携带 comboCount 的 pet_tap 保持旧语义，只结算单次收益且不动纪录",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap" }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+      }
+    },
+    {
+      "name": "combo_duplicate_milestone_idempotent",
+      "description": "重复上报同一里程碑（当前纪录已达 50）不重复发金币，保证幂等防重放",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap", "comboCount": 50 }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+      }
+    },
+    {
+      "name": "combo_negative_count_ignored",
+      "description": "负数 comboCount 视为未携带，按旧语义结算且不影响纪录",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": { "name": "糯米", "species": "origin", "stage": "baby", "level": 2, "exp": 140, "coins": 120, "skinId": "default", "maxTapCombo": 50 },
+        "stats": { "hunger": 85, "hygiene": 90, "mood": 88, "health": 95, "isSick": false },
+        "expression": "happy",
+        "activity": { "type": "idle", "startedAt": 0, "endsAt": 0 },
+        "events": { "poopCount": 0, "coinDrop": 0, "lastTickAt": 1700000000000 },
+        "inventory": { "food": 5, "snack": 3, "medicine": 2 },
+        "agentBridge": { "connected": false, "activeCount": 0, "earnedCoinsThisSession": 0, "updatedAt": 1700000000000 },
+        "pendingDecisions": [],
+        "voice": { "status": "idle", "route": "phone_mic", "silentSubtitleOnly": true, "updatedAt": 1700000000000 },
+        "calibration": { "preset": "mi17pro", "canvasWidth": 904, "canvasHeight": 572, "cutoutWidth": 282, "cornerRadius": 92, "offsetX": 0, "offsetY": 0, "aodEnabled": true }
+      },
+      "actions": [
+        { "type": "pet_tap", "comboCount": -5 }
+      ],
+      "expected": {
+        "pet": { "maxTapCombo": 50, "exp": 143, "coins": 120 }
+      }
     }
   ]
 }

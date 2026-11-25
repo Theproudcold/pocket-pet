@@ -16,12 +16,14 @@ class _CancelledCall {
 class _FakeNotificationGateway implements NotificationBridgeGateway {
   NotificationPermissionStatus status =
       NotificationPermissionStatus.granted;
+  NotificationPermissionStatus? statusAfterRequest;
   bool showResult = true;
 
   final List<Map<String, dynamic>> shown = [];
   final List<List<Map<String, dynamic>>> scheduleSyncs = [];
   final List<_CancelledCall> cancelled = [];
   int permissionRequests = 0;
+  int openSettingsCount = 0;
   int cancelAllCount = 0;
 
   @override
@@ -30,7 +32,16 @@ class _FakeNotificationGateway implements NotificationBridgeGateway {
   @override
   Future<NotificationPermissionStatus> requestPermission() async {
     permissionRequests++;
+    if (statusAfterRequest != null) {
+      status = statusAfterRequest!;
+    }
     return status;
+  }
+
+  @override
+  Future<bool> openNotificationSettings() async {
+    openSettingsCount++;
+    return true;
   }
 
   @override
@@ -303,6 +314,36 @@ void main() {
       expect(payload['channel'], NotificationChannelKind.care.channelId);
       expect(payload['route'], 'pocketpet://living_room');
       expect(payload['isHighRisk'], isFalse);
+    });
+
+    test('未授权时发送测试通知会先申请权限；拒绝时不假报送达', () async {
+      final gateway = _FakeNotificationGateway()
+        ..status = NotificationPermissionStatus.notDetermined
+        ..statusAfterRequest = NotificationPermissionStatus.denied;
+      final coordinator = NotificationCoordinator(gateway: gateway);
+
+      final outcome =
+          await coordinator.sendTestNotificationWithPermissionCheck('糯米');
+
+      expect(gateway.permissionRequests, 1);
+      expect(outcome.delivered, isFalse);
+      expect(outcome.permission, NotificationPermissionStatus.denied);
+      expect(gateway.shown, isEmpty);
+    });
+
+    test('未授权时申请权限并通过后立即发出测试通知', () async {
+      final gateway = _FakeNotificationGateway()
+        ..status = NotificationPermissionStatus.notDetermined
+        ..statusAfterRequest = NotificationPermissionStatus.granted;
+      final coordinator = NotificationCoordinator(gateway: gateway);
+
+      final outcome =
+          await coordinator.sendTestNotificationWithPermissionCheck('糯米');
+
+      expect(gateway.permissionRequests, 1);
+      expect(outcome.delivered, isTrue);
+      expect(outcome.permission, NotificationPermissionStatus.granted);
+      expect(gateway.shown, hasLength(1));
     });
   });
 }

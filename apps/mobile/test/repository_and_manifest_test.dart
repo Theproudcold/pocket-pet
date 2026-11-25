@@ -67,6 +67,11 @@ void main() {
       expect(xml, contains('screenWidth="904"'));
       expect(xml, contains('screenHeight="572"'));
       expect(xml, contains('content://com.pocketpet.provider/state'));
+      expect(xml, contains('action="enterEdit"'));
+      expect(xml, contains('action="exitEdit"'));
+      expect(xml, contains('__setEditMode'));
+      expect(xml, contains('paramsExp='));
+      expect(xml, contains('__POCKET_PET_PULL_MAML__'));
       expect(xml, isNot(contains('{{CANVAS_WIDTH}}')));
     });
   });

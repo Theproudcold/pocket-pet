@@ -109,28 +109,50 @@ import WidgetKit
       }
 
     case "requestNotificationPermission":
-      UNUserNotificationCenter.current().requestAuthorization(
-        options: [.alert, .badge, .sound]
-      ) { granted, _ in
-        DispatchQueue.main.async { result(granted ? "granted" : "denied") }
+      let center = UNUserNotificationCenter.current()
+      center.getNotificationSettings { [weak self] settings in
+        if settings.authorizationStatus == .denied {
+          DispatchQueue.main.async {
+            self?.openAppNotificationSettings()
+            result("denied")
+          }
+          return
+        }
+        center.requestAuthorization(
+          options: [.alert, .badge, .sound]
+        ) { granted, _ in
+          DispatchQueue.main.async { result(granted ? "granted" : "denied") }
+        }
       }
 
+    case "openNotificationSettings":
+      openAppNotificationSettings()
+      result(true)
+
     case "showLocalNotification":
-      let identifier = (args["id"] as? String) ?? "pocketpet.local"
-      let content = UNMutableNotificationContent()
-      content.title = (args["title"] as? String) ?? "Pocket Pet"
-      content.body = (args["body"] as? String) ?? ""
-      content.sound = .default
-      content.userInfo = ["route": (args["route"] as? String) ?? "pocketpet://care"]
-      // 即时通知使用 1 秒最短触发，保证设置页测试通知可立刻验证
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-      let request = UNNotificationRequest(
-        identifier: identifier,
-        content: content,
-        trigger: trigger
-      )
-      UNUserNotificationCenter.current().add(request) { error in
-        DispatchQueue.main.async { result(error == nil) }
+      let center = UNUserNotificationCenter.current()
+      center.getNotificationSettings { [weak self] settings in
+        let status = self?.notificationPermissionString(settings.authorizationStatus) ?? "denied"
+        guard status == "granted" else {
+          DispatchQueue.main.async { result(false) }
+          return
+        }
+        let identifier = (args["id"] as? String) ?? "pocketpet.local"
+        let content = UNMutableNotificationContent()
+        content.title = (args["title"] as? String) ?? "Pocket Pet"
+        content.body = (args["body"] as? String) ?? ""
+        content.sound = .default
+        content.userInfo = ["route": (args["route"] as? String) ?? "pocketpet://care"]
+        // 即时通知使用 1 秒最短触发，保证设置页测试通知可立刻验证
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        let request = UNNotificationRequest(
+          identifier: identifier,
+          content: content,
+          trigger: trigger
+        )
+        center.add(request) { error in
+          DispatchQueue.main.async { result(error == nil) }
+        }
       }
 
     case "syncScheduledNotifications":
@@ -203,6 +225,13 @@ import WidgetKit
         center.add(request, withCompletionHandler: nil)
       }
       DispatchQueue.main.async { result(nil) }
+    }
+  }
+
+  private func openAppNotificationSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString),
+       UIApplication.shared.canOpenURL(url) {
+      UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
   }
 

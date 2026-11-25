@@ -133,7 +133,7 @@ class NativeBridge {
     }
   }
 
-  /// 申请系统通知权限（Android 13+ 运行时权限 / iOS 授权弹窗）
+  /// 申请系统通知权限（Android 13+ 运行时权限 / iOS 授权弹窗；永久拒绝时跳转系统设置）
   Future<NotificationPermissionStatus> requestNotificationPermission() async {
     if (!_supportsNative) return NotificationPermissionStatus.unsupported;
     try {
@@ -145,6 +145,21 @@ class NativeBridge {
       return NotificationPermissionStatus.unsupported;
     } on PlatformException {
       return NotificationPermissionStatus.unsupported;
+    }
+  }
+
+  /// 打开当前应用的系统通知设置页
+  Future<bool> openNotificationSettings() async {
+    if (!_supportsNative) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>(
+        'openNotificationSettings',
+      );
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

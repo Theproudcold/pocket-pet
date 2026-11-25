@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import '../engine/pet_engine.dart';
 import '../protocol/models.dart';
 import '../screens/decision_inbox_sheet.dart';
+import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
 
@@ -17,11 +18,13 @@ class HydratedPetState {
     required this.snapshot,
     required this.history,
     required this.mergedRearActionCount,
+    this.resolvedRearDecisions = const [],
   });
 
   final PocketPetSnapshot snapshot;
   final List<DecisionHistoryEntry> history;
   final int mergedRearActionCount;
+  final List<DecisionResolution> resolvedRearDecisions;
 }
 
 // 统一本地持久化仓储
@@ -32,12 +35,14 @@ class PetRepository {
 
   static const String dbFileName = 'pocket_pet.db';
   static const String notificationPreferencesKey = 'notification_preferences';
+  static const String macBridgeConfigKey = 'mac_bridge_config';
   final bool useMemoryOnly;
 
   Database? _db;
   PocketPetSnapshot? _memorySnapshot;
   final List<DecisionHistoryEntry> _memoryHistory = [];
   NotificationPreferences? _memoryNotificationPrefs;
+  MacBridgeConfig? _memoryMacBridgeConfig;
   bool _appPreferencesEnsured = false;
 
   bool get _shouldUseSqflite =>
@@ -162,6 +167,51 @@ class PetRepository {
     );
   }
 
+  /// 读取本机保存的 Mac 协同桥接配对与语音引擎配置
+  Future<MacBridgeConfig?> loadMacBridgeConfig() async {
+    final db = await _openDb();
+    if (db == null) return _memoryMacBridgeConfig;
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [macBridgeConfigKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final raw = rows.first['pref_value'] as String?;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return MacBridgeConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 保存或清除 Mac 协同桥接配对配置
+  Future<void> saveMacBridgeConfig(MacBridgeConfig? config) async {
+    _memoryMacBridgeConfig = config;
+    final db = await _openDb();
+    if (db == null) return;
+    if (config == null) {
+      await db.delete(
+        'app_preferences',
+        where: 'pref_key = ?',
+        whereArgs: [macBridgeConfigKey],
+      );
+      return;
+    }
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': macBridgeConfigKey,
+        'pref_value': jsonEncode(config.toJson()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   /// 读取最新快照、合并小米背屏离线动作队列并按 nowMs 执行纯函数结算
   Future<HydratedPetState> hydrate(
     int nowMs, {
@@ -210,9 +260,28 @@ class PetRepository {
     final queuedRearActions =
         await NativeBridge.instance.drainPendingRearActions();
     var mergedCount = 0;
+    final resolvedRearDecisions = <DecisionResolution>[];
     for (final item in queuedRearActions) {
       final action = item.tryParseAction();
       if (action != null) {
+        if (action is ResolveDecisionAction) {
+          final res = action.resolution;
+          PendingDecision? target;
+          for (final d in snapshot.pendingDecisions) {
+            if (d.decisionId == res.decisionId) {
+              target = d;
+              break;
+            }
+          }
+          // 安全红线双保险：极高危决策严禁接受来自背屏的 approved 回执
+          if (target != null &&
+              target.riskLevel == DecisionRiskLevel.critical &&
+              res.resolvedFrom == 'rearscreen' &&
+              res.outcome == 'approved') {
+            continue;
+          }
+          resolvedRearDecisions.add(res);
+        }
         snapshot = applyAction(snapshot, action, item.createdAt);
         mergedCount++;
       }
@@ -226,6 +295,7 @@ class PetRepository {
       snapshot: snapshot,
       history: history,
       mergedRearActionCount: mergedCount,
+      resolvedRearDecisions: resolvedRearDecisions,
     );
   }
 

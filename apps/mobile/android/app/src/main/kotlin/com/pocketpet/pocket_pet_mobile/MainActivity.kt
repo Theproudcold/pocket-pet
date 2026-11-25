@@ -26,9 +26,10 @@ class MainActivity : FlutterActivity() {
     private var rearActionReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        // 冷启动时 Dart 侧尚未就绪：先暂存通知路由，交给 consumeInitialNotificationRoute 消费
+        // 必须在 super.onCreate 启动 FlutterEngine 之前捕获冷启动 Deep Link，
+        // 避免 Dart initState 先调用 consumeInitialNotificationRoute 读到 null
         captureNotificationIntent(intent, allowImmediateDelivery = false)
+        super.onCreate(savedInstanceState)
         registerRearActionReceiver()
     }
 
@@ -114,7 +115,10 @@ class MainActivity : FlutterActivity() {
                 "playLinearHaptic" -> {
                     val timeline = call.argument<List<Int>>("timelineMs")
                     val patternKey = call.argument<String>("patternKey") ?: "pet_tap"
-                    val handled = if (!timeline.isNullOrEmpty()) {
+                    // 优先使用精准振幅预设波形，未命中时回退到透传 timelineMs
+                    val handled = if (LinearHapticPlayer.hasPreset(patternKey)) {
+                        LinearHapticPlayer.playPreset(this, patternKey)
+                    } else if (!timeline.isNullOrEmpty()) {
                         LinearHapticPlayer.playTimelineMs(this, timeline)
                     } else {
                         LinearHapticPlayer.playPreset(this, patternKey)
@@ -164,14 +168,26 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "requestNotificationPermission" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    val currentStatus = LocalNotificationScheduler.getPermissionStatus(this)
+                    if (currentStatus == "granted") {
+                        result.success("granted")
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                         PackageManager.PERMISSION_GRANTED
                     ) {
-                        // 防止重复点击导致前一个 Dart Future 被覆盖挂起
-                        if (pendingPermissionResult != null) {
-                            result.success(LocalNotificationScheduler.getPermissionStatus(this))
+                        val requestedBefore =
+                            LocalNotificationScheduler.hasRequestedPermission(this)
+                        val canShowRationale =
+                            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                        if (requestedBefore && !canShowRationale) {
+                            // 已被永久拒绝（系统不再弹出授权框），直接拉起系统通知设置页
+                            LocalNotificationScheduler.openNotificationSettings(this)
+                            result.success("denied")
+                        } else if (pendingPermissionResult != null) {
+                            // 防止重复点击导致前一个 Dart Future 被覆盖挂起
+                            result.success(currentStatus)
                         } else {
+                            LocalNotificationScheduler.markPermissionRequested(this)
                             pendingPermissionResult = result
                             requestPermissions(
                                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -179,14 +195,20 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     } else {
-                        result.success(LocalNotificationScheduler.getPermissionStatus(this))
+                        // Android 12 及以下或系统通知总开关被手动关闭，直接跳转系统通知设置页
+                        LocalNotificationScheduler.openNotificationSettings(this)
+                        result.success("denied")
                     }
+                }
+
+                "openNotificationSettings" -> {
+                    result.success(LocalNotificationScheduler.openNotificationSettings(this))
                 }
 
                 "showLocalNotification" -> {
                     val numericId = call.argument<Number>("numericId")?.toInt() ?: -1
                     if (numericId > 0) {
-                        LocalNotificationScheduler.showNotification(
+                        val delivered = LocalNotificationScheduler.showNotification(
                             context = this,
                             id = call.argument<String>("id") ?: "notification_$numericId",
                             numericId = numericId,
@@ -197,7 +219,7 @@ class MainActivity : FlutterActivity() {
                             route = call.argument<String>("route") ?: "pocketpet://care",
                             isHighRisk = call.argument<Boolean>("isHighRisk") ?: false
                         )
-                        result.success(true)
+                        result.success(delivered)
                     } else {
                         result.success(false)
                     }

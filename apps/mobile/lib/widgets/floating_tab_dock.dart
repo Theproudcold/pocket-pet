@@ -5,9 +5,10 @@ import '../theme/direction_a_theme.dart';
 import 'frosted_surface.dart';
 
 // 主屏底部一级导航分页（与中央语音胶囊组成 2 + 1 + 2 对称布局）
+// 客厅负责即时陪伴与照料，商场负责补给采买、挂机日程与外观配饰
 enum PocketPetTab {
   livingRoom('客厅'),
-  care('照料'),
+  shop('商场'),
   inbox('信箱'),
   settings('设置');
 
@@ -16,7 +17,7 @@ enum PocketPetTab {
 }
 
 // 方向 A · 温润极简底部悬浮 Tab 栏
-// 结构：左侧「客厅 / 照料」+ 中央深石墨全局语音胶囊 + 右侧「信箱 / 设置」
+// 结构：左侧「客厅 / 商场」+ 中央深石墨全局语音胶囊 + 右侧「信箱 / 设置」
 class FloatingTabDock extends StatelessWidget {
   const FloatingTabDock({
     super.key,
@@ -25,7 +26,7 @@ class FloatingTabDock extends StatelessWidget {
     required this.onVoiceTap,
     this.pendingDecisionCount = 0,
     this.hasHighRiskDecision = false,
-    this.careNeedsAttention = false,
+    this.shopNeedsRestock = false,
     this.deviceConnected = false,
   });
 
@@ -34,7 +35,9 @@ class FloatingTabDock extends StatelessWidget {
   final VoidCallback onVoiceTap;
   final int pendingDecisionCount;
   final bool hasHighRiskDecision;
-  final bool careNeedsAttention;
+
+  /// 仅当金币足以补上紧缺补给（主食 / 药剂）时，在商场上浮极小暖琥珀微点
+  final bool shopNeedsRestock;
   final bool deviceConnected;
 
   void _handleSelect(PocketPetTab tab) {
@@ -65,13 +68,13 @@ class FloatingTabDock extends StatelessWidget {
           ),
           Expanded(
             child: _TabDockItem(
-              key: const ValueKey('tab_care'),
-              label: PocketPetTab.care.label,
-              icon: Icons.spa_outlined,
-              activeIcon: Icons.spa_rounded,
-              selected: currentTab == PocketPetTab.care,
-              showDot: careNeedsAttention,
-              onTap: () => _handleSelect(PocketPetTab.care),
+              key: const ValueKey('tab_shop'),
+              label: PocketPetTab.shop.label,
+              icon: Icons.storefront_outlined,
+              activeIcon: Icons.storefront_rounded,
+              selected: currentTab == PocketPetTab.shop,
+              showDot: shopNeedsRestock,
+              onTap: () => _handleSelect(PocketPetTab.shop),
             ),
           ),
           Padding(

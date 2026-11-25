@@ -55,6 +55,16 @@ export const ACTION_EFFECTS = {
   resolveDecision: { coins: 20, exp: 15, mood: 6 },
 } as const;
 
+/**
+ * 连击里程碑额外金币（确定性常量表，与 Dart 端严格一致）。
+ * 仅在精确命中且刷新历史最高连击时发放，避免高频连点或超 99 的常规连击无限刷钱。
+ */
+export const TAP_COMBO_MILESTONE_COINS: Record<number, number> = {
+  25: 5,
+  50: 10,
+  99: 20,
+};
+
 /** 挂机日程每小时奖励与默认时长 */
 export const ACTIVITY_REWARDS = {
   working: { defaultHours: 2, coinsPerHour: 40, expPerHour: 20 },
@@ -70,4 +80,14 @@ export const STAGE_LEVEL_THRESHOLDS = {
   baby: 2,
   teen: 5,
   adult: 10,
+} as const;
+
+/** 窑变分化阈值（行为倾向权重，纯函数确定性结算） */
+export const EVOLUTION_RULES = {
+  /** 伴工/深夜拍板高频，且伴工权重不低于照料权重 → 墨窑守夜枭雀 */
+  inkWorkCount: 6,
+  /** 高频照料喂养，且照料权重高于伴工权重 → 金缮晴冠雀 */
+  giltCareCount: 8,
+  /** 长期低打扰挂机（离线满 24 小时）→ 云团静眠雀 */
+  cloudIdleHours: 24,
 } as const;

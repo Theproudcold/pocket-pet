@@ -8,8 +8,9 @@
 4. 推送完成后自动拉起手机端妙享背屏设置页，免去手动翻 4 层设置。
 """
 
+from __future__ import annotations
+
 import argparse
-import os
 import subprocess
 import sys
 import tempfile

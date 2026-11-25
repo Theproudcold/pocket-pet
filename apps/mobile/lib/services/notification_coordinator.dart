@@ -12,6 +12,8 @@ abstract class NotificationBridgeGateway {
 
   Future<NotificationPermissionStatus> requestPermission();
 
+  Future<bool> openNotificationSettings();
+
   Future<bool> showLocalNotification(Map<String, dynamic> payload);
 
   Future<void> syncScheduledNotifications(List<Map<String, dynamic>> items);
@@ -35,6 +37,10 @@ class NativeBridgeNotificationGateway implements NotificationBridgeGateway {
   @override
   Future<NotificationPermissionStatus> requestPermission() =>
       NativeBridge.instance.requestNotificationPermission();
+
+  @override
+  Future<bool> openNotificationSettings() =>
+      NativeBridge.instance.openNotificationSettings();
 
   @override
   Future<bool> showLocalNotification(Map<String, dynamic> payload) =>
@@ -92,6 +98,9 @@ class NotificationCoordinator {
     _permission = await _gateway.requestPermission();
     return _permission;
   }
+
+  Future<bool> openNotificationSettings() =>
+      _gateway.openNotificationSettings();
 
   /// 按最新快照与偏好同步即时通知与定时预约。
   ///
@@ -162,6 +171,21 @@ class NotificationCoordinator {
       scheduled.map((item) => item.toJson()).toList(growable: false),
     );
     _lastScheduled = scheduled;
+  }
+
+  /// 发送测试提醒前先校验并按需申请系统通知权限，避免未授权时假报发送成功
+  Future<({bool delivered, NotificationPermissionStatus permission})>
+      sendTestNotificationWithPermissionCheck(String petName) async {
+    var current = await refreshPermissionStatus();
+    if (current == NotificationPermissionStatus.notDetermined ||
+        current == NotificationPermissionStatus.denied) {
+      current = await requestPermission();
+    }
+    if (current != NotificationPermissionStatus.granted) {
+      return (delivered: false, permission: current);
+    }
+    final delivered = await sendTestNotification(petName);
+    return (delivered: delivered, permission: current);
   }
 
   /// 发送一条温和的测试提醒，用于验证系统通知是否已放行

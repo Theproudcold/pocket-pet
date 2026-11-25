@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 
 /**
  * 极薄本地通知调度器：仅使用 Android 标准 SDK（NotificationManager + AlarmManager + BroadcastReceiver）。
@@ -39,6 +40,7 @@ object LocalNotificationScheduler {
 
     private const val PREFS_NAME = "pocket_pet_notifications_prefs"
     private const val KEY_SCHEDULED_IDS = "scheduled_numeric_ids"
+    private const val KEY_PERMISSION_REQUESTED = "post_notifications_requested"
     private const val ACTION_SHOW_SCHEDULED =
         "com.pocketpet.pocket_pet_mobile.SHOW_SCHEDULED_NOTIFICATION"
 
@@ -79,21 +81,61 @@ object LocalNotificationScheduler {
         )
     }
 
-    /** 返回 granted / denied；API 33+ 同时校验运行时 POST_NOTIFICATIONS 权限 */
+    /** 返回 granted / notDetermined / denied；API 33+ 同时校验运行时 POST_NOTIFICATIONS 权限 */
     fun getPermissionStatus(context: Context): String {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return "granted"
-        if (!manager.areNotificationsEnabled()) return "denied"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return "denied"
+            return if (hasRequestedPermission(context)) "denied" else "notDetermined"
         }
+        if (!manager.areNotificationsEnabled()) return "denied"
         return "granted"
     }
 
-    /** 展示一条本地通知；点击通过 PendingIntent 携 Deep Link 回到 MainActivity */
+    fun hasRequestedPermission(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_PERMISSION_REQUESTED, false)
+    }
+
+    fun markPermissionRequested(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
+    }
+
+    /** 打开当前应用的系统通知设置页（用于用户拒绝权限或系统关闭通知开关时的兜底引导） */
+    fun openNotificationSettings(context: Context): Boolean {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    /** 展示一条本地通知；未获通知权限时直接返回 false，绝不假报送达 */
     fun showNotification(
         context: Context,
         id: String,
@@ -103,11 +145,12 @@ object LocalNotificationScheduler {
         body: String,
         route: String,
         isHighRisk: Boolean
-    ) {
-        if (numericId <= 0) return
+    ): Boolean {
+        if (numericId <= 0) return false
+        if (getPermissionStatus(context) != "granted") return false
         ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
-            as? NotificationManager ?: return
+            as? NotificationManager ?: return false
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -125,7 +168,8 @@ object LocalNotificationScheduler {
             Notification.Builder(context)
         }
         builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocket_pet)
+            .setColor(0xFFD97736.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
@@ -143,6 +187,7 @@ object LocalNotificationScheduler {
         // 刻意不添加任何快捷批准 Action：高危与极高危决策必须回主屏审阅后长按确认
         val tag = id.ifEmpty { numericId.toString() }
         manager.notify(tag, numericId, builder.build())
+        return true
     }
 
     /**

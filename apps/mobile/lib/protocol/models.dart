@@ -80,6 +80,12 @@ class PetProfile {
     required this.exp,
     required this.coins,
     required this.skinId,
+    this.evolutionPath = 0,
+    this.ascensionTier = 0,
+    this.growthTraits = const PetGrowthTraits(),
+    this.unlockedPaths = const [],
+    this.accessories = const PetAccessories(),
+    this.maxTapCombo = 0,
   });
 
   final String name;
@@ -90,6 +96,24 @@ class PetProfile {
   final int coins;
   final String skinId;
 
+  /// 成年窑变路径 0~3；旧存档缺省按 0 处理
+  final int evolutionPath;
+
+  /// 阶位 0 初成 / 1 LV.15 釉华 / 2 LV.20 器灵 / 3 LV.30 传世
+  final int ascensionTier;
+
+  /// 行为倾向累计，决定成年后自然窑变到哪一条分支
+  final PetGrowthTraits growthTraits;
+
+  /// 已解锁的窑变图鉴分支（按解锁先后去重）
+  final List<int> unlockedPaths;
+
+  /// 模块化微配饰佩戴槽位
+  final PetAccessories accessories;
+
+  /// 历史最高单轮连击（非负整数；旧存档缺省按 0 处理）
+  final int maxTapCombo;
+
   PetProfile copyWith({
     String? name,
     String? species,
@@ -98,6 +122,12 @@ class PetProfile {
     int? exp,
     int? coins,
     String? skinId,
+    int? evolutionPath,
+    int? ascensionTier,
+    PetGrowthTraits? growthTraits,
+    List<int>? unlockedPaths,
+    PetAccessories? accessories,
+    int? maxTapCombo,
   }) =>
       PetProfile(
         name: name ?? this.name,
@@ -107,6 +137,12 @@ class PetProfile {
         exp: exp ?? this.exp,
         coins: coins ?? this.coins,
         skinId: skinId ?? this.skinId,
+        evolutionPath: evolutionPath ?? this.evolutionPath,
+        ascensionTier: ascensionTier ?? this.ascensionTier,
+        growthTraits: growthTraits ?? this.growthTraits,
+        unlockedPaths: unlockedPaths ?? this.unlockedPaths,
+        accessories: accessories ?? this.accessories,
+        maxTapCombo: maxTapCombo ?? this.maxTapCombo,
       );
 
   factory PetProfile.fromJson(Map<String, dynamic> json) => PetProfile(
@@ -117,6 +153,16 @@ class PetProfile {
         exp: (json['exp'] as num).toInt(),
         coins: (json['coins'] as num).toInt(),
         skinId: json['skinId'] as String,
+        // 旧存档缺省字段全部回落到 M1 基线默认值，不破坏既有快照
+        evolutionPath: _clampJsonInt(json['evolutionPath'], 0, 3),
+        ascensionTier: _clampJsonInt(json['ascensionTier'], 0, 3),
+        growthTraits:
+            PetGrowthTraits.fromJson(json['growthTraits'] as Map<String, dynamic>?),
+        unlockedPaths: _parseUnlockedPaths(json['unlockedPaths']),
+        accessories:
+            PetAccessories.fromJson(json['accessories'] as Map<String, dynamic>?),
+        // 旧存档无该字段时回落 0；负数或非法值同样按 0 归一化
+        maxTapCombo: _clampJsonInt(json['maxTapCombo'], 0, 9007199254740991),
       );
 
   Map<String, dynamic> toJson() => {
@@ -127,7 +173,109 @@ class PetProfile {
         'exp': exp,
         'coins': coins,
         'skinId': skinId,
+        'evolutionPath': evolutionPath,
+        'ascensionTier': ascensionTier,
+        'growthTraits': growthTraits.toJson(),
+        'unlockedPaths': unlockedPaths,
+        'accessories': accessories.toJson(),
+        'maxTapCombo': maxTapCombo,
       };
+}
+
+int _clampJsonInt(Object? raw, int minValue, int maxValue) {
+  if (raw is! num) return minValue;
+  final rounded = raw.round();
+  if (rounded < minValue) return minValue;
+  if (rounded > maxValue) return maxValue;
+  return rounded;
+}
+
+List<int> _parseUnlockedPaths(Object? raw) {
+  if (raw is! List) return const [];
+  final seen = <int>{};
+  final paths = <int>[];
+  for (final entry in raw) {
+    if (entry is! num) continue;
+    final value = entry.round();
+    if (value < 0 || value > 3 || seen.contains(value)) continue;
+    seen.add(value);
+    paths.add(value);
+  }
+  return List<int>.unmodifiable(paths);
+}
+
+/// 行为倾向累计（照料 / 伴工 / 离线挂机小时）
+class PetGrowthTraits {
+  const PetGrowthTraits({
+    this.careCount = 0,
+    this.workCount = 0,
+    this.idleHours = 0,
+  });
+
+  final int careCount;
+  final int workCount;
+  final int idleHours;
+
+  PetGrowthTraits copyWith({
+    int? careCount,
+    int? workCount,
+    int? idleHours,
+  }) =>
+      PetGrowthTraits(
+        careCount: careCount ?? this.careCount,
+        workCount: workCount ?? this.workCount,
+        idleHours: idleHours ?? this.idleHours,
+      );
+
+  factory PetGrowthTraits.fromJson(Map<String, dynamic>? json) =>
+      PetGrowthTraits(
+        careCount: _nonNegativeInt(json?['careCount']),
+        workCount: _nonNegativeInt(json?['workCount']),
+        idleHours: _nonNegativeInt(json?['idleHours']),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'careCount': careCount,
+        'workCount': workCount,
+        'idleHours': idleHours,
+      };
+}
+
+int _nonNegativeInt(Object? raw) {
+  if (raw is! num) return 0;
+  final value = raw.round();
+  return value < 0 ? 0 : value;
+}
+
+/// 模块化微配饰佩戴槽位（head 0~2 / face 0~1 / neck 0~3）
+class PetAccessories {
+  const PetAccessories({this.head = 0, this.face = 0, this.neck = 0});
+
+  final int head;
+  final int face;
+  final int neck;
+
+  PetAccessories copyWith({int? head, int? face, int? neck}) => PetAccessories(
+        head: head ?? this.head,
+        face: face ?? this.face,
+        neck: neck ?? this.neck,
+      );
+
+  factory PetAccessories.fromJson(Map<String, dynamic>? json) => PetAccessories(
+        head: _clampJsonInt(json?['head'], 0, 2),
+        face: _clampJsonInt(json?['face'], 0, 1),
+        neck: _clampJsonInt(json?['neck'], 0, 3),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'head': head,
+        'face': face,
+        'neck': neck,
+      };
+
+  /// 当前佩戴的非零配饰件数
+  int get equippedCount =>
+      (head > 0 ? 1 : 0) + (face > 0 ? 1 : 0) + (neck > 0 ? 1 : 0);
 }
 
 class PetStats {
@@ -378,6 +526,15 @@ class DecisionResolution {
         resolvedFrom: json['resolvedFrom'] as String,
         resolvedAt: (json['resolvedAt'] as num).toInt(),
       );
+
+  Map<String, dynamic> toJson() => {
+        'decisionId': decisionId,
+        'outcome': outcome,
+        if (selectedOptionId != null) 'selectedOptionId': selectedOptionId,
+        if (voiceNote != null) 'voiceNote': voiceNote,
+        'resolvedFrom': resolvedFrom,
+        'resolvedAt': resolvedAt,
+      };
 }
 
 class VoiceState {
@@ -607,7 +764,9 @@ sealed class PetAction {
       'snack' => const SnackAction(),
       'clean' => const CleanAction(),
       'medicine' => const MedicineAction(),
-      'pet_tap' => const PetTapAction(),
+      'pet_tap' => PetTapAction(
+          comboCount: (json['comboCount'] as num?)?.round(),
+        ),
       'collect_coins' => const CollectCoinsAction(),
       'start_activity' => StartActivityAction(
           activityType: PetActivityType.fromWire(json['activityType'] as String),
@@ -619,6 +778,14 @@ sealed class PetAction {
           DecisionResolution.fromJson(
             json['resolution'] as Map<String, dynamic>,
           ),
+        ),
+      'equip_accessories' => EquipAccessoriesAction(
+          head: (json['head'] as num?)?.round(),
+          face: (json['face'] as num?)?.round(),
+          neck: (json['neck'] as num?)?.round(),
+        ),
+      'switch_evolution_path' => SwitchEvolutionPathAction(
+          (json['path'] as num?)?.round() ?? 0,
         ),
       _ => throw ArgumentError('未知动作类型: $type'),
     };
@@ -642,7 +809,10 @@ class MedicineAction extends PetAction {
 }
 
 class PetTapAction extends PetAction {
-  const PetTapAction();
+  const PetTapAction({this.comboCount});
+
+  /// 本轮连击当前击数；缺省（旧背屏包 / 旧快照）时保持原有单次收益语义
+  final int? comboCount;
 }
 
 class CollectCoinsAction extends PetAction {
@@ -669,4 +839,20 @@ class ResolveDecisionAction extends PetAction {
   const ResolveDecisionAction(this.resolution);
 
   final DecisionResolution resolution;
+}
+
+/// 佩戴 / 卸下模块化微配饰（未提供的槽位保持原样，0 表示卸下）
+class EquipAccessoriesAction extends PetAction {
+  const EquipAccessoriesAction({this.head, this.face, this.neck});
+
+  final int? head;
+  final int? face;
+  final int? neck;
+}
+
+/// 窑变重塑：仅 LV.20 器灵及以上生效
+class SwitchEvolutionPathAction extends PetAction {
+  const SwitchEvolutionPathAction(this.path);
+
+  final int path;
 }

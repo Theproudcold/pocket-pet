@@ -1,11 +1,15 @@
 # apps/mobile（主屏 App）
 
-全机型通用的手机端主体应用，负责：
-- 养宠核心客厅、商店、背包、相册与离线时间戳状态机；
-- 决策与审批中心（完整命令与 Diff 预览、多方案详情对比）；
-- 本机前台语音录音与 TTS 播报；
-- 本地 Drift/SQLite 存档与预序列化快照表；
-- Android 极薄原生层（Kotlin）：自有 `ContentProvider`（供小米 17 Pro 妙享背屏零引擎唤醒直读）、离桌前台语音保活与背屏 MAML 双通道导出（Download 引导 + Shizuku 可选一键直写）；
-- iOS 极薄原生层（Swift）：WidgetKit 桌面小组件与 Live Activities / 灵动岛伴工态及待决策提醒。
+全机型通用的手机端主体应用（Flutter 3.38+，Android + iOS），负责：
+- 养宠核心客厅、商场、成长档案、出游明信片、轻成就与离线时间戳状态机（`lib/engine/pet_engine.dart`，与 `packages/engine` 通过 Golden Tests 保持 100% 数值一致）；
+- 决策与审批中心（多 Agent 活跃透视、完整命令与 Diff 预览、高危长按 1s 确认、附注拍板与历史归档）；
+- 双路语音交互（桌边直连 Mac 麦 + 离桌本机原生语音识别与 TTS 播报 + 历史语音时间轴）；
+- 本地共享 SQLite（`sqflite` WAL 模式 `pocket_pet.db`）与 JSON 备份主权导出/导入（自动剥离 Token）；
+- **Android 极薄原生层（Kotlin）**：自有 `PocketPetContentProvider` + 共享 `HardwareActionDispatcher`（零 Flutter Engine 唤醒供数与息屏直回）、线性马达波形、本地通知排程与背屏 MAML 包导出（MediaStore 下载导出 + Shizuku 安装探测与指引）；
+- **iOS 极薄原生层（Swift）**：Keychain 安全存 Token、App Group 快照预写、Deep Link（`pocketpet://`）、`SFSpeechRecognizer` / `AVSpeechSynthesizer` 与 Taptic Engine（WidgetKit / Live Activities Extension Target 待后续真机阶段补建）。
 
-**技术栈已锁定**：Flutter（Dart + Riverpod + Drift + GoRouter + Rive）+ 极薄 Android（Kotlin）/ iOS（Swift）原生硬件适配层，详见 [`docs/TECH_STACK.md`](../../docs/TECH_STACK.md)。
+## 当前实际依赖与架构说明
+
+- **核心 Flutter 依赖**：仅依赖 `sqflite`、`path`、`cupertino_icons`（当前未引入 Riverpod / Drift / GoRouter / Rive，网络与原生能力基于 `dart:io` 和 `MethodChannel` 自研零重型依赖）。
+- **宠物渲染**：当前使用 7 态 3D 棚拍透明陶瓷主体 PNG（`Pet3dBodyLayer`）+ 动态五官 `MatteCeramicPetPainter` + 3D 配饰贴合层，并在 PNG 缺失时自动回退无脸矢量主体；同时预留 `PetRiveInputs` / `PetRivAssetManifest` 契约待终稿 `pet.riv` 导入。
+- **跨端同步边界**：改动 `lib/protocol/models.dart`、`lib/engine/pet_engine.dart`、`lib/engine/band_projection.dart` 时必须同步更新 `packages/protocol`、`packages/engine` 并通过 `pnpm verify`。

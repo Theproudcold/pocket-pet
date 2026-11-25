@@ -32,7 +32,12 @@
 
 ## 验证不足
 
-暂无。
+**面向小米手环的穿戴通知测试必须走 `IMPORTANCE_HIGH` 有震动渠道（`pocket_pet_decisions`）并先撤旧重发，不能复用 `IMPORTANCE_LOW` 静默照料渠道（`pocket_pet_care`）。**
+
+- 出事：2026-11-25 小米 17 Pro + 小米手环 9 真机实测，`sendTestNotification` 发往 `pocket_pet_care`（`importance=2, isNoisy=false`）在单测与手机状态栏均正常，但被小米运动健康穿戴转发过滤，手环无震动
+- 修复：在 `NotificationCoordinator` 新增 `sendBandTestNotification`（走 `pocket_pet_decisions` + 先撤旧重发），在 `LocalNotificationScheduler.kt` 显式设置 `setLocalOnly(false)`、`setOnlyAlertOnce(false)` 与 `CATEGORY_MESSAGE`，重装后手环 9 实机震动提醒通过
+- Done right：`notification_coordinator_test.dart` 与 `band_settings_test.dart` 补齐高优渠道与撤旧重发断言
+- Seen 1×（2026-11-25）
 
 ## Done right
 

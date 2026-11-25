@@ -1,19 +1,19 @@
 # 技术选型与工程基线（Tech Stack）
 
-> 本文档为 Pocket Pet 全链路技术栈定案，作为 M1~M3 工程落地、资产交付与跨端接口实现的唯一基准。
+> 本文档记录 Pocket Pet 全链路技术栈架构基线与当前落地状态。
 
 ## 1. 全链路技术栈总览
 
-| 模块 | 选定技术栈 | 核心定位与选型依据 |
+| 模块 | 当前已落地实现 | 规划/可选扩展 |
 | :--- | :--- | :--- |
-| **主屏 App（`apps/mobile`）** | **Flutter 3.38+（Dart）** + Riverpod + Drift（SQLite）+ GoRouter | 同步交付 Android + iOS；Impeller 自绘引擎确保方向 A 温润极简的微立体光影、毛玻璃与物理弹簧手感在双端像素一致 |
-| **Android 极薄原生层** | Kotlin（~300 行）+ `ContentProvider` + `ForegroundService` + **Shizuku API** | 专职背屏直读快照、动作入队与轻 HTTP 回调（不冷启 Flutter Engine）、离桌前台录音保活与背屏免 Root 一键写入 |
-| **iOS 极薄原生层** | Swift（~200 行）+ **WidgetKit** + **Live Activities（灵动岛）** + `AVAudioSession` | 与小米 17 Pro 背屏对应的 iOS 原生硬件延伸入口，展示宠物伴工态与待决策提醒，轻点直达主屏 App 拍板 |
-| **宠物渲染与动画管线** | **Rive 状态机（`.riv`）**（Flutter `rive` + 背屏 `@rive-app/canvas`） | 体积小、内置交互状态机与平滑混合，主屏与背屏共用同一份 `.riv` 资产；M2 真机验证背屏 WASM，并保留导出 WebP/APNG 序列帧降级兜底 |
-| **小米背屏模块（`apps/rearscreen`）** | **TypeScript + Vite + `vite-plugin-singlefile`** + 原生 DOM/Canvas | 零重型前端框架（不上 React/Vue），打成单文件内联包，最大化降低背屏受限 WebView 的冷启耗时与内存占用 |
-| **Mac 协同桥接（`apps/mac-bridge`）** | **Node.js 22+ + TypeScript + Fastify + `ws`** | 直接复用 `packages/protocol` 契约，零类型转换；集成本地 Webhook、Claude Code Hooks 与轻量 MCP Server |
-| **双路语音与对话大脑** | **OpenAI 兼容 LLM** + 可切换 STT（默认先配云端 API，预留本地 `mlx-whisper`）+ `flutter_tts` / 系统 `say` | 不绑定单一模型厂商，Structured Outputs 统一完成意图分流；默认遵守「办公静音仅字幕」 |
-| **Monorepo 与契约同步** | **pnpm workspace**（TS 模块）+ 标准 Flutter 工程（`apps/mobile`）+ **JSON Golden Tests** | 用统一 JSON 测试集校验 TS（模拟器）与 Dart（真机主引擎）的离线时间戳结算 100% 一致，拒绝过度引入 KMP/WASM 跨语言编译链 |
+| **主屏 App（`apps/mobile`）** | **Flutter 3.38+（Dart）** + `sqflite`（WAL 模式 SQLite）+ `dart:io` HTTP/WS + 原生 `MethodChannel`（零多余重型三方依赖） | 后续按需评估引入 Riverpod / Drift / GoRouter |
+| **Android 极薄原生层** | Kotlin：`PocketPetContentProvider` + `HardwareActionDispatcher` + `LinearHapticPlayer` + `LocalNotificationScheduler` + `RearScreenPackageExporter`（MediaStore 导出标准 ZIP + Shizuku 检测） | 接入 Shizuku Binder 自动覆写通道 |
+| **iOS 极薄原生层** | Swift：App Group 快照同步 + Keychain 安全存 Token + Deep Link（`pocketpet://`）+ `SFSpeechRecognizer` / `AVSpeechSynthesizer` + Taptic Engine | 新增 WidgetKit / Live Activities Extension Target |
+| **宠物渲染与动画管线** | 主屏：7 态 3D 棚拍透明陶瓷主体 PNG + 动态五官 `CustomPainter` + 3D 配饰贴合；背屏：834 行轻量 SVG 矢量渲染器（`CeramicSvgPetRenderer`） | 已预留 `PetStateMachine` Inputs 契约与 `pnpm import:riv` 校验脚本，终稿 `pet.riv` 就绪后引入 `rive` / `@rive-app/canvas` |
+| **小米背屏模块（`apps/rearscreen`）** | **TypeScript + Vite + `vite-plugin-singlefile`** + 原生 DOM/SVG；构建期自动切换 `entry-prod.ts`（零模拟器代码进入真机单文件包），开发期使用 `entry-sim.ts` 1:1 模拟器 | 真机 MAML WebView WASM 帧率与内存实测 |
+| **小米手环模块（`apps/band`）** | TypeScript + Vite 桌面三机型 1:1 模拟器 + Xiaomi Vela `manifest.json` + ≤1.2 KB 精简投影 `projectBandSnapshot` | 接入 `xms-wearable-lib` Interconnect AAR 与 `.rpk` 侧载实测 |
+| **Mac 协同桥接（`apps/mac-bridge`）** | **Node.js 22+ + TypeScript + Fastify + `ws`**；支持通用 Webhook、Claude Code Hooks、内置 stdio MCP Server、T3 Code 双向同步适配器（`T3_ACP_MCP_NODE`）与双路语音管线 | 真机跨局域网 / Tailscale 联调收口 |
+| **Monorepo 与契约同步** | **pnpm workspace** + 标准 Flutter 工程 + **双端 JSON Golden Tests**（`golden-cases.json`、`band-golden-cases.json`） | 保持零跨语言编译链，TS 与 Dart 100% 数值一致 |
 
 ---
 

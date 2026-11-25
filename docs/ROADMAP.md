@@ -26,7 +26,46 @@
 - [ ] 真机跨局域网 / Tailscale 联调与本机实采音频（Mac 麦 / 手机前台录音 + `flutter_tts` 外放）端到端实测
 
 ## M4 · 养宠深化、实采语音闭环、Mac 协同增强与 Rive 渲染管线
-- [ ] **M4-1 养宠内容深化**：出游明信片相册（TS/Dart 双端离线确定性签发 + 跨语言 Golden Tests + 成长档案相册展示）、商场微配饰采买与解锁闭环、日常轻成就徽章
-- [ ] **M4-2 端到端语音与配对闭环**：Mac 端实时录音采音（`sox` / `ffmpeg` / `avfoundation` 适配器 + HTTP/WS 触发）、移动端原生麦克风录音与系统 TTS 桥接（Android `MediaRecorder`/`TextToSpeech` + iOS `AVAudioRecorder`/`AVSpeechSynthesizer`）、配对 URI / 扫码直连与 Tailscale 一键探测
-- [ ] **M4-3 Mac 协同体验增强**：Claude Code Hooks & MCP Server 一键安装/校验 CLI（`pocket-pet-bridge setup`）、多 Agent 会话聚合面板与决策历史持久化归档
-- [ ] **M4-4 Rive 渲染管线与背屏降级适配**：抽象双端可插拔渲染器（`Rive` 运行时适配器 + 陶瓷矢量降级渲染器）、`.riv` 资产检测/加载与背屏 WASM 能力探测自动降级（含桌面模拟器切换验证）
+- [x] **M4-1 养宠内容深化**：出游明信片相册（TS/Dart 双端离线确定性签发 + 跨语言 Golden Tests + 成长档案相册展示）、商场明信片进度联动、日常轻成就徽章
+- [x] **M4-2 端到端语音与配对闭环**：Mac 端实时录音采音（`MacMicRecorder` 自动探测 `sox`/`ffmpeg` + `POST /v1/voice/capture-mac` + `GET /v1/voice/capabilities`）、移动端原生 TTS 播报桥接（Android `TextToSpeech` + iOS `AVSpeechSynthesizer`）与语音抽屉 Mac 麦一键实采
+- [x] **M4-3 Mac 协同体验增强**：Claude Code Hooks & MCP Server 一键安装/安全合并与环境自检 CLI（`pocket-pet-bridge setup [--write-claude] [--doctor]`）、多 Agent 活跃列表与决策历史本地落盘持久化（`GET /v1/decisions/history`）
+- [x] **M4-4 Rive 渲染管线与背屏降级适配**：双端 Rive `PetStateMachine` 标准 Inputs 契约抽象（`PetRiveInputs` + `RearPetRenderer`）、背屏 WASM 探测与 `.riv` 异常自动降级陶瓷矢量渲染器
+- [ ] **M4 真机与资产收尾**：导入终稿 `pet.riv` 资产并完成小米 17 Pro / iPhone 真机实采音频、Rive WASM 帧率与 Tailscale 跨网端到端实测
+
+## M5 · 离桌语音直采、多 Agent 协同透视、背屏实战联调与存档主权
+- [x] **M5-1 离桌本机语音直采与历史时间轴**：Android 原生 `RecognizerIntent` 与 iOS `SFSpeechRecognizer` 零插件本机语音直采通道（`NativeBridge.capturePhoneVoice`）、主屏语音抽屉双路采音（Mac 麦 / 本机麦）与持久化「历史语音时间轴」
+- [x] **M5-2 多 Agent 实时透视与跨端决策闭环**：`mac-bridge` `GET /v1/agents` 与 WS `bridge.state` / `agent.status` 广播多 Agent 活跃清单，主屏信箱展示多 Agent 伴工卡片、自动合并 Mac 端历史归档（含来源设备标识）并支持附注一句给 Agent（`voiceNote`）拍板
+- [x] **M5-3 背屏单击语音闭环与桌面真实桥接联调**：小米背屏照料栏接入单击「语音」触发（`ContentProvider` 轻 HTTP 直调 `POST /v1/voice/capture-mac`，严禁背屏调浏览器麦克风与原地长按）、桌面 1:1 背屏模拟器支持粘贴配对码直连本机 `mac-bridge` 实时演练审批与语音字幕、监视面板展示渲染后端与 WASM 探测状态
+- [x] **M5-4 宠物存档主权与陪伴总览**：纯函数 `PetBackupCodec`（JSON 备份导出自动剥离 Token/密钥、导入严格结构校验与数值钳位并经 `settleState` 归一化）、设置页存档复制/恢复入口与成长档案「陪伴与伴工总览」统计卡
+- [ ] **M5 真机专项实测**：在小米 17 Pro / iPhone 真机实测背屏单击触发 Mac 麦收音、本机离桌语音识别与跨设备存档导入迁移
+
+## M6 · 安全存储加固、可观测诊断与运维工具链
+- [x] **M6-1 Mac 桥接热持久化、Token 安全轮换与可观测诊断**：`PATCH /v1/voice/config` 自动热落盘 `0600` 配置文件；新增 `POST /v1/pairing/rotate` 与 `rotate-token` CLI 一键轮换凭据并强制踢出旧 WS 会话；新增 `GET /v1/diagnostics`（零凭据泄露运行态体检）与 `smoke` CLI 端到端安全冒烟命令
+- [x] **M6-2 iOS Keychain、Deep Link 扫码配对与灵动岛摘要预提取**：iOS `AppDelegate.swift` 将 `Bearer Token` 迁入系统 Keychain（移除明文 `UserDefaults`），补齐 `application(_:open:options:)` 与冷启动 `pocketpet://` Deep Link 扫码直达，并为 WidgetKit / Live Activities 预写精简 `widget_summary_json`
+- [x] **M6-3 移动端离线语音规则对齐、剪贴板快捷配对与诊断看板**：修复 Dart 侧 `routeVoiceLocally()` 与 Mac 端规则差异（补齐学习/出游口令及多选按序号/名称精确选型），配对弹窗新增一键剪贴板粘贴解析，设置页接入「桥接运行诊断」一键自检面板
+- [x] **M6-4 Android 原生告警清零与导出路径一致化**：清零 `PocketPetContentProvider.kt` KT-71420 intersection type 编译警告，`RearScreenPackageExporter.kt` 同步输出 `DEPLOY_STEPS.txt` 上屏指引并统一 `rearscreen.zip` 路径反馈
+- [x] **M6-5 终稿 `pet.riv` 一键导入与双端自动加载/降级管线**：新增 `scripts/import-riv-asset.mjs`（`pnpm import:riv` 校验 RIVE 魔数、体积红线与 `PetStage`/`PetStateMachine` 契约符号并同步双端）、背屏接入 `createRearPetRenderer` 异步升级 + 强制矢量降级对比开关、MAML 打包器（`deploy-rearscreen.py` 与 `RearScreenPackageExporter.kt`）自动打入可选 `web/pet.riv`、主屏设置页展示 Rive 资产就绪态
+- [x] **M6-6 釉丸 3D 棚拍陶瓷主体分层实体化（7 态全覆盖）**：依据 `youwan-rive-spec.md` 完成 7 组无脸 3D 磨砂陶瓷雕塑分件（雏蛋 / 雏雀 / 少年 / 素釉晨雀 / 墨窑守夜枭雀 / 金缮晴冠雀 / 云团静眠雀）512px 透明底裁切（`scripts/build-pet-3d-sprites.py` → `apps/mobile/assets/pet/body_*.png`），主屏 `PetStageView` 与 `PromotionCeremonyOverlay` 升级为「3D 陶瓷主体 + 眼窝 AO 活体动态五官（9 表情/眨眼/视线视差）+ 3D 配饰精准贴合」，瓷白与纯黑双画布零白边且缺失时自动降级矢量
+- [x] **M6-7 主屏全链路体验深化**：成长档案接入 4 条窑变路径 3D 实体缩略图与零存档污染「3D 试妆工坊」（`PetStudioPreviewSheet`，7 态 × 6 表情 × 瓷白/纯黑双画布 × 6 件 3D 配饰自由试穿）；商场入口升级 3D 当前形态缩略图并补齐外出日程纯时间戳倒计时与进度条；设置页新增 iOS 灵动岛实时可视化预览胶囊；决策信箱补齐高频快捷附注芯片与归档筛选胶囊
+- [ ] **M6 终稿 `.riv` 落盘与真机收口**：导入由 Rive Editor 导出的终稿 `pet.riv`（执行 `pnpm import:riv <pet.riv>`），并在小米 17 Pro / iPhone 真机完成 Rive WASM 帧率、Keychain、WidgetKit/灵动岛与 `smoke`/Token 轮换端到端验收
+
+## M7 · 小米手环腕上适配（L0 全系提醒 + Vela 快应用双向交互）
+> 完整设计方案见 [`docs/XIAOMI_BAND_DESIGN.md`](./XIAOMI_BAND_DESIGN.md)（按阶段推进，不阻塞 M6 真机收口）。
+
+- [x] **M7-1 L0 全系手环腕上提醒增强**：优化 `NotificationPlanner` 窄屏首屏紧凑文案，确认穿戴通知镜像不被 `setLocalOnly` 拦截，在主屏设备联动页增加小米运动健康检测与 2 步转发引导（Android + iOS 全代际手环立即可用）
+- [x] **M7-2 跨端协议扩展与原生动作分发器复用**：`packages/protocol` / Dart / `mac-bridge` 同步扩展 `resolvedFrom: 'band'` 及 `critical` 三重拦截；实现 `projectBandSnapshot` 纯函数与跨语言 JSON Golden Tests，落盘预序列化 `band_snapshot_lite_json`；从 `PocketPetContentProvider.kt` 抽取共享 `HardwareActionDispatcher.kt`
+- [x] **M7-3 `apps/band` Vela 快应用与三机型桌面 1:1 模拟器**：搭建 `apps/band`（`BandBridge` 抽象、默认小米手环 9 `192×490` 与 10 / 9 Pro 断点 UI、完整 VelaJS 4 页快应用源码 `apps/band/vela/src/{app.ux,common/bandStore.js,pages/*}`、10 张 `144×144` 轻量化 3D 陶瓷表情静帧导出脚本 `scripts/export-band-sprites.py`、高危两段错位 4s 复位确认与桌面模拟器直连本机 `mac-bridge` 实时联调）
+- [x] **M7-4 Android `XiaomiBandBridge`（Interconnect）与同源签名工具链**：以可选 AAR 隔离方式接入 `xms-wearable-lib`（`BandTransport` / `XmsInterconnectTransport` / `StubBandTransport` + `BandPacketProcessor` 报文幂等与极高危拦截 + `XiaomiBandBridge` 零引擎唤醒协调，无 AAR 自动降级不阻塞常规构建），补齐本地同源签名导出脚本（`scripts/sync-band-signing.sh` 严格 `.gitignore` 校验）、打包契约自检工具（`scripts/check-band-package.mjs`）与主屏 `.rpk`/AstroBox 侧载指引导出及互联状态面板
+- [ ] **M7-5 小米手环 9 真机实测收口**：已完成小米 17 Pro + 小米手环 9 的 L0 高优腕上震动提醒、共享 SQLite `band_snapshot_lite_json`（`362 / 1200 B`）实时落盘与 `Download/PocketPet/band/` 侧载指引导出实测；待放入官方 `xms-wearable-lib*.aar` 并编译 `.rpk` 后完成侧载、同源签名 Interconnect 握手、息屏拍板直回 Mac 与 Vela LMK 真机验收
+
+## M8 · iOS 灵动岛完整扩展与多 Agent 生态一键接入
+- [x] **M8-1 iOS WidgetKit 与灵动岛完整 SwiftUI 扩展**：在 `apps/mobile/ios/Shared/` 补齐 `PocketPetWidgetSummary.swift`（App Group `widget_summary_json` 读取与 Deep Link 路由）与 `PocketPetLiveActivityWidget.swift`（方向 A 极简桌面小组件 `systemSmall`/`systemMedium` + iOS 16.2+ 灵动岛 `ActivityConfiguration` + 3 步 Xcode 挂载文档），通过 `swiftc -parse` 语法校验
+- [x] **M8-2 多 Agent 生态一键配置器扩展**：`apps/mac-bridge` `setup` 子命令扩展支持 Codex CLI（`--write-codex`，幂等合并 `~/.codex/config.toml`）、Cursor（`--write-cursor`，安全合并 `~/.cursor/mcp.json`）与全量写入（`--write-all`），`--doctor` 自动检测三端接入态，零明文 Token 泄露且全量覆盖单元测试
+- [x] **M8-3 MCP 决策查询/静默消单与手机端自检联动**：`apps/mac-bridge` 补齐 `DELETE /v1/decisions/:id`、MCP `get_decision_status` / `dismiss_decision` 双后端工具并在 `GET /v1/diagnostics` 输出只读 `agentIntegrations`；移动端 `MacBridgeDiagnostics` 与「Mac 协同」一键自检卡片同步展示已接入 Agent 生态
+
+## M9 · 决策全生命周期管理、远程密钥轮换与 Mac 开机自启守护
+- [x] **M9-1 Mac 桥接 `launchd` 开机常驻守护服务**：新增 `apps/mac-bridge/src/launchd.ts` 与 CLI `service install|uninstall|status` 子命令，安全生成零明文密钥的 `com.pocketpet.mac-bridge.plist` 并接管日志与 `launchctl` 生命周期
+- [x] **M9-2 移动端待办静默撤单与过期倒计时**：`MacBridgeClient.dismissDecision` 接通 `DELETE /v1/decisions/:id`，决策信箱卡片展示纯时间戳剩余有效期标签并支持一键安全忽略（同步清除背屏与手环待办，不误批且不刷金币）
+- [x] **M9-3 移动端一键远程轮换 Mac 密钥**：`MacBridgeClient.rotateBearerToken` 接通 `POST /v1/pairing/rotate`，「Mac 协同 -> 连接管理」支持二次确认轮换密钥并自动写入 Keychain/安全存储无缝重连
+- [x] **M9-4 客厅按需状态与窑变倾向微抽屉**：轻触客厅状态轻语呼出 `PetStatusDetailSheet`（展示四维进度条、当前外出日程倒计时与召回、以及当前行为权重指向的成年窑变倾向），常态客厅保持零视觉负担
+- [x] **M9-5 方向 A 温润窑瓷音效系统（跨端零重型依赖）**：编写 [`docs/SOUND_DESIGN.md`](./SOUND_DESIGN.md) 与交互试听展板 [`design/sound-lab.html`](../design/sound-lab.html)；通过 `scripts/build-sound-assets.py`（`pnpm build:sounds`）确定性合成 19 组五声白瓷/暖琥珀陶铃 WAV（共 420.7 KB，峰值 -6 dBFS）；主屏落地 `SoundDirector` + Android `CeramicSoundPlayer`（`SoundPool`）+ iOS `AVAudioPlayer`（`.ambient` 遵循静音开关与混音）及设置二级页「音效反馈」试听台；背屏模拟器新增纯 Web Audio API 物理模态合成器（零资产内联、MAML 真机默认静音）

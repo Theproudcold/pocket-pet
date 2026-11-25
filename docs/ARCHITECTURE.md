@@ -6,14 +6,17 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 硬件延伸入口（双生态）                                                 │
+│ 硬件延伸入口（多生态）                                                 │
 │  [Android] 小米 17 Pro 妙享背屏（MAML manifest.xml + WebView + Rive）  │
+│  [Android] 小米手环 9 / 9 Pro / 10（VelaJS .rpk + Interconnect · M7）  │
 │  [iOS]     WidgetKit 桌面小组件 + Live Activities / 灵动岛             │
-│   - 纯展示与轻触控，不保存核心存档，不直接调浏览器麦克风                │
+│  [全系]    小米手环 L0 腕上提醒（复用本地通知渠道镜像）                  │
+│   - 纯展示与轻触控，不保存核心存档，不直接调浏览器/手环麦克风            │
 └──────────────────────────┬───────────────────────────────────────────┘
-                           │ Android: window.maml / ContentProviderBinder
-                           │          content://com.pocketpet.provider/state
-                           │ iOS:     App Group 共享快照 + Deep Link
+                           │ Android 背屏: window.maml / ContentProviderBinder
+                           │               content://com.pocketpet.provider/state
+                           │ Android 手环: Xiaomi Interconnect (同包名同签名)
+                           │ iOS:          App Group 共享快照 + Deep Link
                            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │ 主屏 App（Flutter 跨端主体 + 极薄 Kotlin/Swift 原生适配层）            │
@@ -60,5 +63,5 @@ HyperOS 深度息屏会挂起背屏 JS/MAML 刷新，因此严禁使用前端 `s
 
 1. **私网隔离与鉴权**：`mac-bridge` 默认仅绑定局域网或 Tailscale 私网接口，强制校验共享 `Bearer Token`（首次扫码配对生成，不硬编码）。
 2. **幂等与防重放**：每条决策任务生成唯一 `decisionId` 与过期时间 `expiresAt`，消费一次即失效。
-3. **高危分级**：`riskLevel === "high"` 在背屏强制长按 1000ms 才允许发出回调；`riskLevel === "critical"` 仅展示提示并禁止背屏直接批准。
-4. **共享契约位置**：全部跨端数据模型统一维护于 [`packages/protocol/types.ts`](../packages/protocol/types.ts)。
+3. **高危分级**：`riskLevel === "high"` 在主屏强制长按 1000ms，在背屏与小米手环端强制两段错位二次确认（4 秒自动复位，严禁原地长按）；`riskLevel === "critical"` 仅展示提示并禁止背屏及手环直接批准。
+4. **共享契约位置**：全部跨端数据模型统一维护于 [`packages/protocol/types.ts`](../packages/protocol/types.ts)；小米手环腕上精简投影、Vela Interconnect 协议与同源签名部署细节详见 [`docs/XIAOMI_BAND_DESIGN.md`](./XIAOMI_BAND_DESIGN.md)。

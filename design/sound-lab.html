@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pocket Pet · 方向 A 窑瓷微声设计展板</title>
+  <style>
+    :root {
+      --bg: #F7F6F2;
+      --surface: #FFFFFF;
+      --mist: #EAE5DC;
+      --ink: #1C1B1A;
+      --muted: #75716B;
+      --line: rgba(28, 27, 26, 0.08);
+      --amber: #D97736;
+      --amber-soft: rgba(217, 119, 54, 0.12);
+      --crimson: #D64545;
+      --crimson-soft: rgba(214, 69, 69, 0.11);
+      --radius: 22px;
+      --font-sans: "PingFang SC", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+
+    body.dark {
+      --bg: #000000;
+      --surface: #121110;
+      --mist: #1D1B19;
+      --ink: #F5F2EC;
+      --muted: #9C968D;
+      --line: rgba(245, 242, 236, 0.12);
+      --amber-soft: rgba(217, 119, 54, 0.20);
+      --crimson-soft: rgba(214, 69, 69, 0.20);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 40px 24px 64px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      transition: background 220ms ease, color 220ms ease;
+    }
+
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 32px;
+    }
+
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--amber);
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 8px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.6;
+      max-width: 580px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+    }
+    .pill:hover { border-color: var(--amber); }
+    .pill:active { transform: scale(0.97); }
+    .pill.active {
+      background: var(--ink);
+      color: var(--bg);
+      border-color: var(--ink);
+    }
+
+    .vol-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .vol-box input {
+      accent-color: var(--amber);
+      width: 96px;
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .spec-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 16px 18px;
+    }
+    .spec-label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .spec-value {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      margin: 26px 0 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+      gap: 12px;
+    }
+
+    .cue-card {
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: transform 120ms ease, border-color 160ms ease, box-shadow 160ms ease;
+    }
+    .cue-card:hover {
+      border-color: var(--amber);
+      box-shadow: 0 8px 24px rgba(28, 27, 26, 0.05);
+    }
+    .cue-card:active, .cue-card.playing {
+      transform: scale(0.985);
+      border-color: var(--amber);
+    }
+    .cue-card.danger:hover, .cue-card.danger.playing {
+      border-color: var(--crimson);
+    }
+
+    .cue-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cue-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .cue-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+    .cue-card.danger .cue-badge {
+      background: var(--crimson-soft);
+      color: var(--crimson);
+    }
+    .cue-desc {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .cue-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      opacity: 0.85;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="eyebrow">DIRECTION A · WARM CERAMIC ACOUSTIC SYSTEM</div>
+        <h1>釉丸 · 温润窑瓷微声试听台</h1>
+        <p class="subtitle">
+          19 组物理模态合成音色（哑光白瓷 / 暖琥珀陶铃 / 温润木石），严格落在 C 五声音阶，峰值锁定 -6 dBFS。点击任意卡片即可实时试听并与触觉节拍对照。
+        </p>
+      </div>
+      <div class="controls">
+        <div class="vol-box">
+          <span>音量</span>
+          <input id="volSlider" type="range" min="0.2" max="1" step="0.02" value="0.68" />
+          <span id="volLabel">68%</span>
+        </div>
+        <button class="pill" id="btnComboDemo">试听五阶连击</button>
+        <button class="pill" id="btnTheme">切换纯黑背屏</button>
+      </div>
+    </header>
+
+    <div class="spec-strip">
+      <div class="spec-card">
+        <div class="spec-label">核心音阶</div>
+        <div class="spec-value">C 大调五声音阶 · 零不协和</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-label">瓷釉共振模态</div>
+        <div class="spec-value">1 : 2.756 : 5.404</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-label">响度与频响红线</div>
+        <div class="spec-value">峰值 -6 dBFS · 120Hz 高通</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-label">办公静默契约</div>
+        <div class="spec-value">跟随静音键 + 夜间免打扰</div>
+      </div>
+    </div>
+
+    <div id="sections"></div>
+  </div>
+
+  <script>
+    const CUES = [
+      // 互动与照料
+      { key: 'pet_tap', group: '互动与日常照料', name: '轻触瓷音', ms: 130, desc: '指腹轻叩哑光白瓷，C5 单拍微鸣', meta: '523Hz · ceramic' },
+      { key: 'combo_tick_t2', group: '互动与日常照料', name: '连击升温 T2', ms: 130, desc: '10+ 连击顺阶攀升至 D5', meta: '587Hz · ceramic' },
+      { key: 'combo_tick_t3', group: '互动与日常照料', name: '琥珀连击 T3', ms: 140, desc: '25+ 连击 E5 温润渐明', meta: '659Hz · ceramic' },
+      { key: 'combo_tick_t4', group: '互动与日常照料', name: '窑火连击 T4', ms: 160, desc: '50+ 连击 G5 双叩叠陶铃', meta: '784Hz · double' },
+      { key: 'combo_tick_t5', group: '互动与日常照料', name: '满格清响 T5', ms: 190, desc: '99+ 连击 A5 双叩 + 五度星芒', meta: '880Hz · sparkle' },
+      { key: 'pet_combo', group: '互动与日常照料', name: '连戳撒娇', ms: 250, desc: 'E5 → A5 双音雀鸣瓷铃', meta: '659→880Hz · bell' },
+      { key: 'care_feed', group: '互动与日常照料', name: '喂食满足', ms: 290, desc: '瓷碗轻碰 + 温润咀嚼两拍', meta: 'A4→D5→E5 · wood+ceramic' },
+      { key: 'care_clean', group: '互动与日常照料', name: '水釉清洁', ms: 320, desc: '清透水釉上滑泛音', meta: 'G5→C6→E6 · water glaze' },
+      { key: 'sick_shiver', group: '互动与日常照料', name: '虚弱轻颤', ms: 270, desc: 'A3 空灵低频柔颤提醒', meta: '220→208Hz · soft' },
+
+      // AI 决策与协同
+      { key: 'decision_arrive', group: 'AI 协作与高危决策', name: '待拍板轻唤', ms: 380, desc: '常规待拍板到达，C5 → G5 暖琥珀铃', meta: '523→784Hz · bell' },
+      { key: 'decision_high_risk', group: 'AI 协作与高危决策', name: '高危双叩警示', ms: 360, desc: '高危 / 极高危到达，E4 → B3 庄重双叩', meta: '330→247Hz · wood', danger: true },
+      { key: 'hold_tick_light', group: 'AI 协作与高危决策', name: '蓄力刻度 · 25%', ms: 95, desc: '高危长按起按 / 轻木石刻度', meta: '349Hz · detent', danger: true },
+      { key: 'hold_tick_medium', group: 'AI 协作与高危决策', name: '蓄力刻度 · 50%', ms: 95, desc: '高危长按中段 / 背屏预备确认', meta: '440Hz · detent', danger: true },
+      { key: 'hold_tick_strong', group: 'AI 协作与高危决策', name: '蓄力刻度 · 75%', ms: 95, desc: '高危长按临界刻度', meta: '523Hz · detent', danger: true },
+      { key: 'hold_confirm', group: 'AI 协作与高危决策', name: '高危确认锁定', ms: 340, desc: '低沉木石锚点 + C5/G5 笃定合鸣', meta: 'C4 + C5/G5 · lock', danger: true },
+      { key: 'decision_deny', group: 'AI 协作与高危决策', name: '拒绝与取消', ms: 220, desc: 'D4 → A3 下沉木石轻顿', meta: '294→220Hz · wood' },
+      { key: 'sync_pulse', group: 'AI 协作与高危决策', name: '跨端连线握手', ms: 250, desc: 'Mac 桥接连线成功双音晶体', meta: '784→1047Hz · sync' },
+
+      // 奖励与晋级
+      { key: 'coin_drop', group: '奖励与成长庆贺', name: '金币落袋', ms: 340, desc: 'G5 → B5 → D6 三连釉币清脆落袋', meta: '784→988→1175Hz · bell' },
+      { key: 'level_up', group: '奖励与成长庆贺', name: '成长晋级清响', ms: 820, desc: 'C5-E5-G5-A5-C6 五声窑瓷清雅琶音', meta: 'pentatonic arpeggio' },
+    ];
+
+    let ctx = null;
+    let masterVolume = 0.68;
+
+    function getCtx() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        ctx = new AC();
+      }
+      if (ctx.state === 'suspended') ctx.resume();
+      return ctx;
+    }
+
+    function strike(c, offset, baseHz, amp, decay, modes, glide = 0) {
+      const t0 = c.currentTime + offset;
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(amp * masterVolume * 0.42, t0 + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay * 4.5);
+      gain.connect(c.destination);
+
+      for (const [ratio, relAmp, decayMul] of modes) {
+        const osc = c.createOscillator();
+        const partGain = c.createGain();
+        osc.type = 'sine';
+        const f = baseHz * ratio;
+        osc.frequency.setValueAtTime(f * (1 - glide), t0);
+        if (glide !== 0) {
+          osc.frequency.exponentialRampToValueAtTime(f, t0 + 0.028);
+        }
+        partGain.gain.setValueAtTime(relAmp, t0);
+        partGain.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(0.02, decay * decayMul * 4));
+        osc.connect(partGain);
+        partGain.connect(gain);
+        osc.start(t0);
+        osc.stop(t0 + Math.max(0.04, decay * decayMul * 4.2));
+      }
+    }
+
+    const CERAMIC = [[1, 1, 1], [2.756, 0.28, 0.48], [5.404, 0.08, 0.22]];
+    const BELL = [[1, 1, 1], [2, 0.36, 0.68], [3.012, 0.14, 0.42]];
+    const WOOD = [[1, 1, 1], [1.585, 0.32, 0.42], [2.91, 0.09, 0.2]];
+    const GLAZE = [[1, 1, 1], [2.004, 0.24, 0.6], [3.48, 0.09, 0.32]];
+
+    function playCue(key) {
+      const c = getCtx();
+      switch (key) {
+        case 'pet_tap': strike(c, 0, 523.25, 0.9, 0.032, CERAMIC, 0.025); break;
+        case 'combo_tick_t2': strike(c, 0, 587.33, 0.9, 0.034, CERAMIC, 0.03); break;
+        case 'combo_tick_t3': strike(c, 0, 659.25, 0.92, 0.036, CERAMIC, 0.03); break;
+        case 'combo_tick_t4':
+          strike(c, 0, 783.99, 0.88, 0.034, CERAMIC, 0.03);
+          strike(c, 0.044, 880, 0.72, 0.038, BELL, 0.02);
+          break;
+        case 'combo_tick_t5':
+          strike(c, 0, 880, 0.9, 0.036, CERAMIC, 0.03);
+          strike(c, 0.042, 987.77, 0.75, 0.042, BELL, 0.02);
+          strike(c, 0.056, 1318.51, 0.52, 0.058, BELL, 0.01);
+          break;
+        case 'pet_combo':
+          strike(c, 0, 659.25, 0.78, 0.044, CERAMIC, 0.045);
+          strike(c, 0.068, 880, 0.92, 0.062, BELL, 0.035);
+          break;
+        case 'care_feed':
+          strike(c, 0, 440, 0.76, 0.032, WOOD, 0.02);
+          strike(c, 0.095, 587.33, 0.84, 0.038, CERAMIC, 0.04);
+          strike(c, 0.165, 659.25, 0.62, 0.048, BELL, 0.02);
+          break;
+        case 'care_clean':
+          strike(c, 0, 783.99, 0.66, 0.036, GLAZE, 0.09);
+          strike(c, 0.058, 1046.5, 0.76, 0.05, GLAZE, 0.07);
+          strike(c, 0.125, 1318.51, 0.56, 0.066, BELL, 0.03);
+          break;
+        case 'coin_drop':
+          strike(c, 0, 783.99, 0.74, 0.038, BELL, 0.015);
+          strike(c, 0.054, 987.77, 0.8, 0.046, BELL, 0.015);
+          strike(c, 0.108, 1174.66, 0.92, 0.074, BELL, 0.01);
+          break;
+        case 'hold_tick_light': strike(c, 0, 349.23, 0.85, 0.02, WOOD, 0.015); break;
+        case 'hold_tick_medium': strike(c, 0, 440, 0.85, 0.022, WOOD, 0.015); break;
+        case 'hold_tick_strong': strike(c, 0, 523.25, 0.88, 0.024, WOOD, 0.015); break;
+        case 'hold_confirm':
+          strike(c, 0, 261.63, 0.82, 0.045, WOOD);
+          strike(c, 0.078, 523.25, 0.86, 0.08, BELL);
+          strike(c, 0.084, 783.99, 0.56, 0.09, BELL);
+          break;
+        case 'decision_arrive':
+          strike(c, 0, 523.25, 0.74, 0.068, BELL);
+          strike(c, 0.115, 783.99, 0.88, 0.095, BELL);
+          break;
+        case 'decision_high_risk':
+          strike(c, 0, 329.63, 0.86, 0.056, WOOD);
+          strike(c, 0.115, 246.94, 0.92, 0.082, WOOD);
+          strike(c, 0.115, 493.88, 0.28, 0.056, CERAMIC);
+          break;
+        case 'decision_deny':
+          strike(c, 0, 293.66, 0.78, 0.034, WOOD, -0.03);
+          strike(c, 0.088, 220, 0.72, 0.044, WOOD, -0.02);
+          break;
+        case 'sick_shiver':
+          strike(c, 0, 220, 0.62, 0.038, CERAMIC, -0.025);
+          strike(c, 0.105, 207.65, 0.56, 0.05, CERAMIC, -0.02);
+          break;
+        case 'level_up':
+          [[0, 523.25, 0.66, 0.085], [0.088, 659.25, 0.72, 0.095], [0.172, 783.99, 0.78, 0.11], [0.258, 880, 0.8, 0.12], [0.352, 1046.5, 0.94, 0.175]]
+            .forEach(([t, f, a, d]) => strike(c, t, f, a, d, BELL, 0.01));
+          strike(c, 0.36, 1567.98, 0.28, 0.165, BELL);
+          break;
+        case 'sync_pulse':
+          strike(c, 0, 783.99, 0.64, 0.044, BELL);
+          strike(c, 0.072, 1046.5, 0.76, 0.066, BELL);
+          break;
+      }
+    }
+
+    const groups = [...new Set(CUES.map(c => c.group))];
+    const root = document.getElementById('sections');
+    for (const g of groups) {
+      const h = document.createElement('div');
+      h.className = 'section-title';
+      h.textContent = g;
+      root.appendChild(h);
+
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      for (const cue of CUES.filter(c => c.group === g)) {
+        const btn = document.createElement('button');
+        btn.className = 'cue-card' + (cue.danger ? ' danger' : '');
+        btn.dataset.key = cue.key;
+        btn.innerHTML = `
+          <div class="cue-top">
+            <span class="cue-name">${cue.name}</span>
+            <span class="cue-badge">${cue.ms}ms</span>
+          </div>
+          <div class="cue-desc">${cue.desc}</div>
+          <div class="cue-meta">${cue.key} · ${cue.meta}</div>
+        `;
+        btn.addEventListener('click', () => {
+          playCue(cue.key);
+          btn.classList.add('playing');
+          setTimeout(() => btn.classList.remove('playing'), Math.max(160, cue.ms));
+        });
+        grid.appendChild(btn);
+      }
+      root.appendChild(grid);
+    }
+
+    const volSlider = document.getElementById('volSlider');
+    const volLabel = document.getElementById('volLabel');
+    volSlider.addEventListener('input', () => {
+      masterVolume = parseFloat(volSlider.value);
+      volLabel.textContent = `${Math.round(masterVolume * 100)}%`;
+    });
+
+    document.getElementById('btnTheme').addEventListener('click', (e) => {
+      const dark = document.body.classList.toggle('dark');
+      e.target.textContent = dark ? '切换瓷白主屏' : '切换纯黑背屏';
+    });
+
+    document.getElementById('btnComboDemo').addEventListener('click', () => {
+      const seq = ['pet_tap', 'combo_tick_t2', 'combo_tick_t3', 'combo_tick_t4', 'combo_tick_t5', 'pet_combo'];
+      seq.forEach((k, idx) => {
+        setTimeout(() => {
+          playCue(k);
+          const card = document.querySelector(`.cue-card[data-key="${k}"]`);
+          if (card) {
+            card.classList.add('playing');
+            setTimeout(() => card.classList.remove('playing'), 180);
+          }
+        }, idx * 140);
+      });
+    });
+  </script>
+</body>
+</html>

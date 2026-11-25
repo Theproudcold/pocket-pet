@@ -1,36 +1,70 @@
-import './styles.css';
 import {
+  ASCENSION_TIER_LABELS,
   EVOLUTION_PATH_LABELS,
   RIVE_STAGE_INDEX,
-  type EvolutionPath,
   type PendingDecision,
   type PetStage,
   type PocketPetSnapshot,
 } from '@pocket-pet/protocol';
-import { createRearScreenBridge, SimulatorBridge } from './bridge.js';
 import {
   COMBO_BADGE_MIN_COUNT,
   comboCelebrationFor,
   comboTierFor,
   comboWindowMsFor,
+  computeRearComboAnchor,
   shouldSettlePetTap,
   type ComboCelebration,
+  type RearComboAnchor,
 } from './combo.js';
 import {
   rearComboHapticFor,
-  triggerRearHaptic,
   type RearHapticKind,
   type RearHapticTelemetry,
 } from './haptics.js';
+import type { RearScreenBridge } from './mamlBridge.js';
 import {
   buildRiveInputs,
-  PlaceholderPetRenderer,
   type PetFaceOverride,
   type PetReactionKind,
 } from './petCanvas.js';
+import {
+  CeramicVectorRendererAdapter,
+  createRearPetRenderer,
+  detectWebAssemblySupport,
+  type RearPetRenderer,
+  type RiveRuntimeLoader,
+} from './petRenderer.js';
+import { REAR_RIV_ASSET_MANIFEST } from './rivAssetManifest.js';
+import type {
+  SimulatorSidebarController,
+  SimulatorUiHooks,
+} from './simulator/panel.js';
+import { renderDecisionOverlayMarkup } from './stage/decisionOverlay.js';
+import { emitRearFxToLayer, type RearFxOptions } from './stage/fxLayer.js';
+
+declare global {
+  interface Window {
+    /** 可选外部注入的 Rive Canvas Runtime Loader（便于真机或宿主按需接入 @rive-app/canvas） */
+    __POCKET_PET_RIVE_LOADER__?: RiveRuntimeLoader;
+  }
+}
+
+export interface MountRearScreenOptions {
+  bridge: RearScreenBridge;
+  /** 仅开发模拟器入口传入；生产单文件构建不传入，从而 100% tree-shake 模拟器侧栏与 WS 客户端 */
+  createSimulator?: (hooks: SimulatorUiHooks) => SimulatorSidebarController;
+  onDismissVoice?: () => void;
+}
 
 /** 高危决策背屏两段错位二次确认有效窗口（秒，完全避开小米背屏长按切壁纸冲突） */
 const HIGH_RISK_ARM_WINDOW_SEC = 4;
+
+const STAGE_LABELS: Record<PetStage, string> = {
+  egg: '暖釉瓷蛋',
+  baby: '初生雏雀',
+  teen: '少年团雀',
+  adult: '成年窑变',
+};
 
 interface UiState {
   dockOpen: boolean;
@@ -48,351 +82,47 @@ interface UiState {
   aodShiftY: number;
   lookX: number;
   lookY: number;
+  forceVectorFallback: boolean;
 }
 
-const ui: UiState = {
-  dockOpen: false,
-  decisionOpen: false,
-  editMode: false,
-  statsPeek: false,
-  armedDecisionId: null,
-  armedSecondsLeft: 0,
-  faceOverride: null,
-  showCutout: true,
-  showSafeZone: false,
-  promotionText: null,
-  aodMode: false,
-  aodShiftX: 0,
-  aodShiftY: 0,
-  lookX: 0,
-  lookY: 0,
-};
-
-const bridge = createRearScreenBridge();
-let renderer: PlaceholderPetRenderer | null = null;
-let dockAutoHideTimer: number | null = null;
-let highRiskArmTimer: number | null = null;
-let faceOverrideTimer: number | null = null;
-let lookResetTimer: number | null = null;
-let statsPeekTimer: number | null = null;
-let lastHaptic: RearHapticTelemetry | null = null;
-let rearComboCount = 0;
-let rearComboTimer: number | null = null;
-let rearComboDeadlineMs = 0;
-let lastPetGestureAt = 0;
-let promotionCueTimer: number | null = null;
-
-const STAGE_LABELS: Record<PetStage, string> = {
-  egg: '暖釉瓷蛋',
-  baby: '初生雏雀',
-  teen: '少年团雀',
-  adult: '成年窑变',
-};
-
-const TIER_LABELS = ['初成', '釉华', '器灵', '传世'] as const;
-
-interface RearFxOptions {
-  originPctX?: number;
-  originPctY?: number;
-  sparkCount?: number;
-  comboTier?: number;
+/** 持久化背屏 DOM 骨架引用（首次挂载后全生命周期复用，杜绝整树 innerHTML 重建闪烁） */
+interface RearAppShell {
+  stageMeta: HTMLElement | null;
+  rearBezel: HTMLElement | null;
+  rearCanvas: HTMLElement;
+  cameraCutoutSlot: HTMLElement | null;
+  safeZoneGuide: HTMLElement | null;
+  stageContent: HTMLElement;
+  microDropSlot: HTMLElement;
+  petSlot: HTMLElement;
+  ambientGlow: HTMLElement;
+  petArtMount: HTMLElement;
+  rearFxLayer: HTMLElement;
+  rearComboHud: HTMLElement;
+  rearComboCount: HTMLElement | null;
+  rearComboBarFill: HTMLElement | null;
+  clockBlock: HTMLElement;
+  clockTime: HTMLElement;
+  clockDate: HTMLElement;
+  clockStatus: HTMLElement;
+  statsStripSlot: HTMLElement;
+  promotionSlot: HTMLElement;
+  teaserSlot: HTMLElement;
+  dockSlot: HTMLElement;
+  voiceSlot: HTMLElement;
+  decisionSlot: HTMLElement;
+  sidebarMount: HTMLElement | null;
 }
 
-// 屏蔽 WebView 原生长按菜单，避免干扰背屏短按与系统壁纸编辑态
-window.addEventListener('contextmenu', (e) => {
-  e.preventDefault();
-});
-
-function clearHighRiskArmState(playCancelHaptic = false): void {
-  const wasArmed = ui.armedDecisionId !== null;
-  if (highRiskArmTimer !== null) {
-    window.clearInterval(highRiskArmTimer);
-    highRiskArmTimer = null;
-  }
-  ui.armedDecisionId = null;
-  ui.armedSecondsLeft = 0;
-  if (playCancelHaptic && wasArmed) {
-    emitRearFx('decision_deny');
-  }
-}
-
-function armHighRiskDecision(decisionId: string): void {
-  clearHighRiskArmState(false);
-  ui.armedDecisionId = decisionId;
-  ui.armedSecondsLeft = HIGH_RISK_ARM_WINDOW_SEC;
-  emitRearFx('hold_50');
-  render(bridge.getSnapshot(), bridge.getNowMs());
-
-  highRiskArmTimer = window.setInterval(() => {
-    ui.armedSecondsLeft -= 1;
-    if (ui.armedSecondsLeft <= 0) {
-      clearHighRiskArmState(false);
-    }
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }, 1000);
-}
-
-function emitRearFx(
-  hapticKind: RearHapticKind,
-  floatText?: string,
-  options: RearFxOptions = {},
-): void {
-  lastHaptic = triggerRearHaptic(hapticKind, bridge.isMamlRuntime);
-  const telemetryEl = document.getElementById('hapticTelemetry');
-  if (telemetryEl && lastHaptic) {
-    telemetryEl.textContent = `${lastHaptic.label} [${lastHaptic.timelineMs.join(', ')}ms]`;
-  }
-  const fxLayer = document.getElementById('rearFxLayer');
-  if (!fxLayer) return;
-
-  const originX = options.originPctX ?? 50;
-  const originY = options.originPctY ?? 50;
-
-  const ripple = document.createElement('div');
-  ripple.className = 'rear-ripple';
-  ripple.style.left = `${originX.toFixed(1)}%`;
-  ripple.style.top = `${originY.toFixed(1)}%`;
-  fxLayer.appendChild(ripple);
-  window.setTimeout(() => ripple.remove(), 660);
-
-  const comboTier = options.comboTier ?? 1;
-  // T3 起追加外圈暖金扩散波纹，增强高连击冲击张力
-  if (comboTier >= 3) {
-    const outerRipple = document.createElement('div');
-    outerRipple.className = 'rear-ripple secondary';
-    outerRipple.style.left = `${originX.toFixed(1)}%`;
-    outerRipple.style.top = `${originY.toFixed(1)}%`;
-    fxLayer.appendChild(outerRipple);
-    window.setTimeout(() => outerRipple.remove(), 780);
-  }
-
-  const sparkCount = options.sparkCount ?? 0;
-  for (let i = 0; i < sparkCount; i += 1) {
-    const spark = document.createElement('div');
-    spark.className = comboTier >= 2 && i % 3 === 0 ? 'rear-spark star' : 'rear-spark';
-    const angle = (Math.PI * 2 * i) / sparkCount - Math.PI / 2 + (Math.random() - 0.5) * 0.4;
-    const distance = 46 + comboTier * 8 + Math.random() * 32;
-    spark.style.left = `${originX.toFixed(1)}%`;
-    spark.style.top = `${originY.toFixed(1)}%`;
-    spark.style.setProperty('--dx', `${(Math.cos(angle) * distance).toFixed(1)}px`);
-    spark.style.setProperty('--dy', `${(Math.sin(angle) * distance - 14).toFixed(1)}px`);
-    fxLayer.appendChild(spark);
-    window.setTimeout(() => spark.remove(), 760);
-  }
-
-  if (floatText) {
-    const note = document.createElement('div');
-    note.className = 'rear-float-note';
-    note.textContent = floatText;
-    fxLayer.appendChild(note);
-    window.setTimeout(() => note.remove(), 900);
-  }
-}
-
-/** 连击角标是否允许显示：仅常态舞台，AOD / 壁纸编辑 / 决策浮层下彻底隐藏 */
-function isRearComboHudAllowed(): boolean {
-  return !ui.aodMode && !ui.editMode && !ui.decisionOpen;
-}
-
-function clearRearComboTimeout(): void {
-  if (rearComboTimer !== null) {
-    window.clearTimeout(rearComboTimer);
-    rearComboTimer = null;
-  }
-}
-
-/** 干净复位连击：断连超时、进入 AOD / 编辑态 / 决策浮层时统一调用 */
-function resetRearCombo(): void {
-  clearRearComboTimeout();
-  const endedCount = rearComboCount;
-  rearComboCount = 0;
-  rearComboDeadlineMs = 0;
-  updateRearComboHud();
-  if (endedCount > 0) {
-    // 延迟到当前渲染栈之外，避免 dispatch → 快照回调 → 重入 render
-    window.setTimeout(() => flushRearComboRecord(endedCount), 0);
-  }
-}
-
-/** 派发一次携带当前击数的 pet_tap，返回本次获得的里程碑金币（0 表示普通击数） */
-function dispatchRearTap(comboCount: number): number {
-  const coinsBefore = bridge.getSnapshot().pet.coins;
-  // 单次轻点不算「连击」，仅在 ×2 起携带 comboCount，避免把历史最高连击记成 1
-  bridge.dispatch(
-    comboCount >= COMBO_BADGE_MIN_COUNT
-      ? { type: 'pet_tap', comboCount }
-      : { type: 'pet_tap' },
-  );
-  return bridge.getSnapshot().pet.coins - coinsBefore;
-}
-
-/** 一轮连击结束：仅在刷新历史最高纪录且尚未结算时补一次 pet_tap，落盘历史最高连击 */
-function flushRearComboRecord(count: number): void {
-  if (count < COMBO_BADGE_MIN_COUNT) return;
-  const recorded = bridge.getSnapshot().pet.maxTapCombo ?? 0;
-  if (count <= recorded) return;
-  bridge.dispatch({ type: 'pet_tap', comboCount: count });
-  render(bridge.getSnapshot(), bridge.getNowMs());
-}
-
-/** 按当前击数刷新动态窗口与绝对截止时刻（供倒计时条按剩余时间续画） */
-function scheduleRearComboTimeout(count: number): void {
-  clearRearComboTimeout();
-  const windowMs = comboWindowMsFor(count);
-  rearComboDeadlineMs = performance.now() + windowMs;
-  rearComboTimer = window.setTimeout(() => {
-    rearComboTimer = null;
-    const endedCount = rearComboCount;
-    rearComboCount = 0;
-    rearComboDeadlineMs = 0;
-    flushRearComboRecord(endedCount);
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }, windowMs);
-}
-
-/** 生成连击角标初始 DOM（只在全量 render 时拼进页面，连点过程绝不重建） */
-function renderComboHudMarkup(): string {
-  const visible =
-    isRearComboHudAllowed() && rearComboCount >= COMBO_BADGE_MIN_COUNT;
-  const tier = comboTierFor(rearComboCount);
-  return `
-    <div class="rear-combo-hud tier-${tier}${visible ? ' visible' : ''}" id="rearComboHud">
-      <span class="rear-combo-count" data-count="${rearComboCount}">${visible ? `×${rearComboCount}` : ''}</span>
-      <span class="rear-combo-bar"><span class="rear-combo-bar-fill"></span></span>
-    </div>
-  `;
-}
-
-/**
- * 局部刷新连击角标：只改独立 `#rearComboHud` 节点的文案、档位与倒计时条，
- * 绝不执行 root.innerHTML 全量重建，避免冲掉连击动画与真机闪烁。
- *
- * @param forcePop 结算 / 庆祝击数触发过全量重建时，强制在新节点上重放一次过冲弹跳
- */
-function updateRearComboHud(forcePop = false): void {
-  const hud = document.getElementById('rearComboHud');
-  if (!hud) return;
-
-  const visible =
-    isRearComboHudAllowed() && rearComboCount >= COMBO_BADGE_MIN_COUNT;
-  const tier = comboTierFor(rearComboCount);
-  hud.className = `rear-combo-hud tier-${tier}${visible ? ' visible' : ''}`;
-  // 舞台柔光晕随连击档位克制增亮（T5 交由 CSS 做暖金呼吸）
-  hud.parentElement?.setAttribute(
-    'data-combo-tier',
-    visible ? String(tier) : '0',
-  );
-
-  const countEl = hud.querySelector<HTMLElement>('.rear-combo-count');
-  if (countEl) {
-    const countChanged = countEl.dataset.count !== String(rearComboCount);
-    countEl.dataset.count = String(rearComboCount);
-    countEl.textContent = visible ? `×${rearComboCount}` : '';
-    if (visible && (countChanged || forcePop)) {
-      // 奇偶击交替 ±4° 微摆，方向通过 CSS 变量交给关键帧
-      countEl.style.setProperty(
-        '--combo-wobble',
-        rearComboCount % 2 === 0 ? '4deg' : '-4deg',
-      );
-      // 只有真正点击（或结算后重建）才重放过冲弹跳，表情恢复等无关重建不误触发
-      countEl.classList.remove('pop');
-      void countEl.offsetWidth;
-      countEl.classList.add('pop');
-    }
-  }
-
-  const fill = hud.querySelector<HTMLElement>('.rear-combo-bar-fill');
-  if (fill) {
-    // 以绝对截止时刻计算剩余窗口，全量重建后也不会凭空延长连击时间
-    if (visible && fill.dataset.deadline !== String(rearComboDeadlineMs)) {
-      fill.dataset.deadline = String(rearComboDeadlineMs);
-      const remainingMs = Math.max(0, rearComboDeadlineMs - performance.now());
-      fill.style.animation = 'none';
-      void fill.offsetWidth;
-      fill.style.animation = `comboBarDrain ${remainingMs.toFixed(0)}ms linear forwards`;
-    } else if (!visible) {
-      delete fill.dataset.deadline;
-      fill.style.animation = 'none';
-    }
-  }
-}
-
-function setTemporaryFace(face: PetFaceOverride, durationMs: number): void {  ui.faceOverride = face;
-  if (faceOverrideTimer !== null) {
-    window.clearTimeout(faceOverrideTimer);
-  }
-  faceOverrideTimer = window.setTimeout(() => {
-    ui.faceOverride = null;
-    faceOverrideTimer = null;
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }, durationMs);
-}
-
-function scheduleLookReset(): void {
-  if (lookResetTimer !== null) {
-    window.clearTimeout(lookResetTimer);
-  }
-  lookResetTimer = window.setTimeout(() => {
-    ui.lookX = 0;
-    ui.lookY = 0;
-    renderer?.setLook(0, 0);
-    lookResetTimer = null;
-  }, 1800);
-}
-
-function toggleStatsPeek(): void {
-  ui.statsPeek = !ui.statsPeek;
-  if (statsPeekTimer !== null) {
-    window.clearTimeout(statsPeekTimer);
-    statsPeekTimer = null;
-  }
-  if (ui.statsPeek) {
-    statsPeekTimer = window.setTimeout(() => {
-      ui.statsPeek = false;
-      statsPeekTimer = null;
-      render(bridge.getSnapshot(), bridge.getNowMs());
-    }, 3500);
-  }
-  render(bridge.getSnapshot(), bridge.getNowMs());
-  emitRearFx('hold_25');
-}
-
-function formatStatsPeekLine(snapshot: PocketPetSnapshot): string {
-  return `LV.${snapshot.pet.level} · 饱 ${snapshot.stats.hunger} · 洁 ${snapshot.stats.hygiene} · 乐 ${snapshot.stats.mood}`;
-}
-
-if (bridge.isMamlRuntime) {
-  document.body.classList.add('maml-mode');
-  // 真机物理双摄已位于背屏左侧，关闭模拟遮罩避免重复绘制
-  ui.showCutout = false;
-  window.__setAod = (flag: number | boolean) => {
-    const entering = Boolean(flag) && bridge.getSnapshot().calibration.aodEnabled;
-    ui.aodMode = entering;
-    ui.dockOpen = false;
-    ui.decisionOpen = false;
-    clearHighRiskArmState(false);
-    if (entering) {
-      ui.editMode = false;
-      // 每次进入 AOD 随机 ±6px 平移防 OLED 烧屏
-      ui.aodShiftX = Math.floor(Math.random() * 13) - 6;
-      ui.aodShiftY = Math.floor(Math.random() * 13) - 6;
-    } else {
-      ui.aodShiftX = 0;
-      ui.aodShiftY = 0;
-    }
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  };
-  window.__setEditMode = (flag: number | boolean) => {
-    const entering = Boolean(flag);
-    ui.editMode = entering;
-    if (entering) {
-      // 小米系统长按切入壁纸编辑/切换态时，自动收起一切交互浮层并清空高危预备态
-      ui.dockOpen = false;
-      ui.decisionOpen = false;
-      clearHighRiskArmState(false);
-    }
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  };
+interface RearPetTapParams {
+  reaction: PetReactionKind;
+  face: PetFaceOverride;
+  faceDurationMs: number;
+  haptic: RearHapticKind;
+  note?: string;
+  originPctX: number;
+  originPctY: number;
+  sparkCount: number;
 }
 
 function formatClock(nowMs: number): { time: string; date: string } {
@@ -423,498 +153,941 @@ function describeStatusLine(snapshot: PocketPetSnapshot): string {
   return `${snapshot.pet.name} 状态正好`;
 }
 
-function scheduleDockAutoHide(): void {
-  if (dockAutoHideTimer !== null) {
-    window.clearTimeout(dockAutoHideTimer);
-  }
-  dockAutoHideTimer = window.setTimeout(() => {
-    ui.dockOpen = false;
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }, 6000);
+function formatStatsPeekLine(snapshot: PocketPetSnapshot): string {
+  return `LV.${snapshot.pet.level} · ${snapshot.pet.name}`;
 }
 
-function renderDecisionOverlay(decision: PendingDecision): string {
-  const isHighRiskArmed =
-    decision.riskLevel === 'high' &&
-    ui.armedDecisionId === decision.decisionId &&
-    ui.armedSecondsLeft > 0;
+/**
+ * 渲染背屏极简图标化四维状态条（饱食 / 清洁 / 心情 / 健康）
+ * 与主屏 PetStatusStrip 共用同一套图标语义与警戒阈值（<=45 / <=35 / isSick）。
+ */
+function renderRearStatsStrip(
+  snapshot: PocketPetSnapshot,
+  peekActive: boolean,
+): string {
+  const { hunger, hygiene, mood, health, isSick } = snapshot.stats;
+  const items = [
+    {
+      key: 'hunger',
+      label: '饱食',
+      value: hunger,
+      warn: hunger <= 45,
+      svg: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h12c0 3.3-2.5 5.6-6 5.6S3 12.3 3 9Z"/><path d="M6.2 6.2c0-1 .7-1.6.7-2.4M9 5.8c0-1 .7-1.6.7-2.4M11.8 6.2c0-1 .7-1.6.7-2.4"/></svg>',
+    },
+    {
+      key: 'hygiene',
+      label: '清洁',
+      value: hygiene,
+      warn: hygiene <= 45,
+      svg: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.6C6.4 6 4.6 8.3 4.6 10.7a4.4 4.4 0 1 0 8.8 0C13.4 8.3 11.6 6 9 2.6Z"/></svg>',
+    },
+    {
+      key: 'mood',
+      label: '心情',
+      value: mood,
+      warn: mood <= 35,
+      svg: '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.3"/><path d="M6.7 10.6c.6 1.1 1.4 1.6 2.3 1.6s1.7-.5 2.3-1.6"/><circle cx="7" cy="7.6" r="0.7" fill="currentColor" stroke="none"/><circle cx="11" cy="7.6" r="0.7" fill="currentColor" stroke="none"/></svg>',
+    },
+    {
+      key: 'health',
+      label: isSick ? '虚弱' : '健康',
+      value: health,
+      warn: isSick || health <= 45,
+      svg: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 14.8s-5.3-3.4-5.3-7.2a3.1 3.1 0 0 1 5.3-2.1 3.1 3.1 0 0 1 5.3 2.1c0 3.8-5.3 7.2-5.3 7.2Z"/></svg>',
+    },
+  ];
 
-  const riskLabelMap: Record<PendingDecision['riskLevel'], string> = {
-    low: '常规确认',
-    medium: '中风险',
-    high: isHighRiskArmed ? `二次确认 · ${ui.armedSecondsLeft}s` : '高危 · 需二次确认',
-    critical: '极高危 · 强制主屏',
+  const cells = items
+    .map((item) => {
+      const pct = Math.max(0, Math.min(100, item.value));
+      return `
+        <span class="rear-stat-pill${item.warn ? ' warn' : ''}" data-stat="${item.key}" title="${item.label} ${item.value}">
+          <span class="rear-stat-top">
+            <span class="rear-stat-icon">${item.svg}</span>
+            <span class="rear-stat-val">${item.value}</span>
+          </span>
+          <span class="rear-stat-track"><span class="rear-stat-fill" style="width:${pct}%"></span></span>
+        </span>
+      `;
+    })
+    .join('');
+
+  return `<div class="rear-stats-strip${peekActive ? ' peek' : ''}">${cells}</div>`;
+}
+
+/** 挂载小米 17 Pro 妙享背屏舞台（真机生产与桌面 1:1 模拟器共用同一套交互与渲染核心） */
+export function mountRearScreen(options: MountRearScreenOptions): void {
+  const { bridge } = options;
+  const wasmSupported = detectWebAssemblySupport();
+
+  const ui: UiState = {
+    dockOpen: false,
+    decisionOpen: false,
+    editMode: false,
+    statsPeek: false,
+    armedDecisionId: null,
+    armedSecondsLeft: 0,
+    faceOverride: null,
+    showCutout: !bridge.isMamlRuntime,
+    showSafeZone: false,
+    promotionText: null,
+    aodMode: false,
+    aodShiftX: 0,
+    aodShiftY: 0,
+    lookX: 0,
+    lookY: 0,
+    forceVectorFallback: false,
   };
 
-  let controlsHtml = '';
-  let armedTipHtml = '';
-  if (decision.riskLevel === 'critical') {
-    controlsHtml = `
-      <div class="decision-actions">
-        <button class="decision-btn" data-act="defer-decision"><span class="btn-label">稍后在主屏审阅完整 Diff</span></button>
-      </div>
-    `;
-  } else if (decision.kind === 'choice' && decision.options && decision.options.length > 0) {
-    const items = decision.options.slice(0, 3).map(
-      (opt) => `
-        <button class="choice-btn ${opt.recommended ? 'recommended' : ''}" data-act="select-option" data-option-id="${opt.id}">
-          <span>${opt.label}</span>
-          ${opt.recommended ? '<small style="color:#f3ae78">推荐</small>' : ''}
-        </button>
-      `,
-    );
-    controlsHtml = `<div class="choice-list">${items.join('')}</div>`;
-  } else if (decision.riskLevel === 'high') {
-    if (isHighRiskArmed) {
-      // 错位交换确认热区：原右侧热区变为「取消」，左侧变为朱红「确认执行」，杜绝原地连点误批准且完全不触发系统长按
-      armedTipHtml = `<div class="decision-armed-tip">按钮已错位防误触：请点击左侧朱红按钮最终批准（${ui.armedSecondsLeft}s 后自动取消）</div>`;
-      controlsHtml = `
-        <div class="decision-actions">
-          <button class="decision-btn danger-armed" data-act="confirm-high-risk"><span class="btn-label">确认执行 (${ui.armedSecondsLeft}s)</span></button>
-          <button class="decision-btn" data-act="disarm-high-risk"><span class="btn-label">取消</span></button>
-        </div>
-      `;
-    } else {
-      controlsHtml = `
-        <div class="decision-actions">
-          <button class="decision-btn" data-act="deny-decision"><span class="btn-label">拒绝</span></button>
-          <button class="decision-btn danger-outline" data-act="arm-high-risk"><span class="btn-label">准备批准</span></button>
-        </div>
-      `;
-    }
-  } else {
-    controlsHtml = `
-      <div class="decision-actions">
-        <button class="decision-btn" data-act="deny-decision"><span class="btn-label">拒绝</span></button>
-        <button class="decision-btn primary" data-act="approve-decision"><span class="btn-label">确认执行</span></button>
-      </div>
-    `;
+  let renderer: RearPetRenderer | null = null;
+  let renderMountSeq = 0;
+  let dockAutoHideTimer: number | null = null;
+  let highRiskArmTimer: number | null = null;
+  let faceOverrideTimer: number | null = null;
+  let lookResetTimer: number | null = null;
+  let statsPeekTimer: number | null = null;
+  let lastHaptic: RearHapticTelemetry | null = null;
+  let rearComboCount = 0;
+  let rearComboTimer: number | null = null;
+  let rearComboDeadlineMs = 0;
+  let rearComboAnchor: RearComboAnchor = computeRearComboAnchor(0.75, 0.35);
+  let lastPetGestureAt = 0;
+  let promotionCueTimer: number | null = null;
+
+  let appShell: RearAppShell | null = null;
+  const slotHtmlCache = new WeakMap<HTMLElement, string>();
+  let latestRenderedSnapshot: PocketPetSnapshot = bridge.getSnapshot();
+  let latestActiveDecision: PendingDecision | undefined;
+  let prevRenderedSnapshot: PocketPetSnapshot | null = null;
+  let cachedCanvasRect: DOMRect | null = null;
+  let lookRafId: number | null = null;
+  let pendingLookX = 0;
+  let pendingLookY = 0;
+
+  // 屏蔽 WebView 原生长按菜单，避免干扰背屏短按与系统壁纸编辑态
+  window.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  function emitRearFx(
+    hapticKind: RearHapticKind,
+    floatText?: string,
+    fxOptions?: RearFxOptions,
+  ): void {
+    lastHaptic = emitRearFxToLayer({
+      fxLayer: appShell?.rearFxLayer ?? document.getElementById('rearFxLayer'),
+      hapticKind,
+      isMamlRuntime: bridge.isMamlRuntime,
+      floatText,
+      options: fxOptions,
+    });
   }
 
-  return `
-    <div class="decision-overlay" data-stop-prop="true">
-      <div>
-        <div class="decision-head">
-          <span>${decision.source}</span>
-          <span class="risk-pill ${decision.riskLevel}">${riskLabelMap[decision.riskLevel]}</span>
-        </div>
-        <h2 class="decision-title">${decision.title}</h2>
-        <p class="decision-summary">${decision.summary}</p>
-        ${armedTipHtml}
-      </div>
-      ${controlsHtml}
-    </div>
-  `;
-}
+  function clearHighRiskArmState(playCancelHaptic = false): void {
+    const wasArmed = ui.armedDecisionId !== null;
+    if (highRiskArmTimer !== null) {
+      window.clearInterval(highRiskArmTimer);
+      highRiskArmTimer = null;
+    }
+    ui.armedDecisionId = null;
+    ui.armedSecondsLeft = 0;
+    if (playCancelHaptic && wasArmed) {
+      emitRearFx('decision_deny');
+    }
+  }
 
-function render(snapshot: PocketPetSnapshot, nowMs: number): void {
-  const root = document.getElementById('app');
-  if (!root) return;
+  function armHighRiskDecision(decisionId: string): void {
+    clearHighRiskArmState(false);
+    ui.armedDecisionId = decisionId;
+    ui.armedSecondsLeft = HIGH_RISK_ARM_WINDOW_SEC;
+    emitRearFx('hold_50');
+    render(bridge.getSnapshot(), bridge.getNowMs());
 
-  const { time, date } = formatClock(nowMs);
-  const activeDecision = snapshot.pendingDecisions[0];
-  if (!activeDecision) {
+    highRiskArmTimer = window.setInterval(() => {
+      ui.armedSecondsLeft -= 1;
+      if (ui.armedSecondsLeft <= 0) {
+        clearHighRiskArmState(false);
+      }
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }, 1000);
+  }
+
+  /** 统一 AOD 息屏切换入口（真机 __setAod 与桌面模拟器共用，保证清理高危态与 ±6px 烧屏偏移行为一致） */
+  function setAodMode(entering: boolean, randomizeShift = entering): void {
+    const effective = entering && bridge.getSnapshot().calibration.aodEnabled;
+    ui.aodMode = effective;
+    bridge.setAodActive?.(effective);
+    ui.dockOpen = false;
     ui.decisionOpen = false;
     clearHighRiskArmState(false);
-  } else if (ui.armedDecisionId && ui.armedDecisionId !== activeDecision.decisionId) {
-    clearHighRiskArmState(false);
+    if (effective) {
+      ui.editMode = false;
+      if (randomizeShift) {
+        ui.aodShiftX = Math.floor(Math.random() * 13) - 6;
+        ui.aodShiftY = Math.floor(Math.random() * 13) - 6;
+      }
+    } else {
+      ui.aodShiftX = 0;
+      ui.aodShiftY = 0;
+    }
+    render(bridge.getSnapshot(), bridge.getNowMs());
   }
 
-  const riveInputs = buildRiveInputs({
-    expression: snapshot.expression,
-    stage: snapshot.pet.stage,
-    isDarkCanvas: true,
-    isAod: ui.aodMode,
-    lookX: ui.lookX,
-    lookY: ui.lookY,
-    evolutionPath: snapshot.pet.evolutionPath,
-    ascensionTier: snapshot.pet.ascensionTier,
-    accessories: snapshot.pet.accessories,
+  function setEditMode(entering: boolean): void {
+    ui.editMode = entering;
+    if (entering) {
+      ui.dockOpen = false;
+      ui.decisionOpen = false;
+      clearHighRiskArmState(false);
+    }
+    render(bridge.getSnapshot(), bridge.getNowMs());
+  }
+
+  function isRearComboHudAllowed(): boolean {
+    return !ui.aodMode && !ui.editMode && !ui.decisionOpen;
+  }
+
+  function clearRearComboTimeout(): void {
+    if (rearComboTimer !== null) {
+      window.clearTimeout(rearComboTimer);
+      rearComboTimer = null;
+    }
+  }
+
+  function resetRearCombo(): void {
+    clearRearComboTimeout();
+    const endedCount = rearComboCount;
+    rearComboCount = 0;
+    rearComboDeadlineMs = 0;
+    updateRearComboHud();
+    if (endedCount > 0) {
+      window.setTimeout(() => flushRearComboRecord(endedCount), 0);
+    }
+  }
+
+  function dispatchRearTap(comboCount: number): number {
+    const coinsBefore = bridge.getSnapshot().pet.coins;
+    bridge.dispatch(
+      comboCount >= COMBO_BADGE_MIN_COUNT
+        ? { type: 'pet_tap', comboCount }
+        : { type: 'pet_tap' },
+    );
+    return bridge.getSnapshot().pet.coins - coinsBefore;
+  }
+
+  function flushRearComboRecord(count: number): void {
+    if (count < COMBO_BADGE_MIN_COUNT) return;
+    const recorded = bridge.getSnapshot().pet.maxTapCombo ?? 0;
+    if (count <= recorded) return;
+    bridge.dispatch({ type: 'pet_tap', comboCount: count });
+    render(bridge.getSnapshot(), bridge.getNowMs());
+  }
+
+  function scheduleRearComboTimeout(count: number): void {
+    clearRearComboTimeout();
+    const windowMs = comboWindowMsFor(count);
+    rearComboDeadlineMs = performance.now() + windowMs;
+    rearComboTimer = window.setTimeout(() => {
+      rearComboTimer = null;
+      const endedCount = rearComboCount;
+      rearComboCount = 0;
+      rearComboDeadlineMs = 0;
+      flushRearComboRecord(endedCount);
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }, windowMs);
+  }
+
+  function renderComboHudMarkup(): string {
+    const visible =
+      isRearComboHudAllowed() && rearComboCount >= COMBO_BADGE_MIN_COUNT;
+    const tier = comboTierFor(rearComboCount);
+    const alignCls = rearComboAnchor.alignRight ? 'align-right' : 'align-left';
+    return `
+      <div
+        class="rear-combo-hud tier-${tier} ${alignCls}${visible ? ' visible' : ''}"
+        id="rearComboHud"
+        style="--hud-x:${rearComboAnchor.x}px;--hud-y:${rearComboAnchor.y}px"
+      >
+        <span class="rear-combo-count" data-count="${rearComboCount}">${visible ? `×${rearComboCount}` : ''}</span>
+        <span class="rear-combo-bar"><span class="rear-combo-bar-fill"></span></span>
+      </div>
+    `;
+  }
+
+  function updateRearComboHud(forcePop = false): void {
+    const hud = appShell?.rearComboHud ?? document.getElementById('rearComboHud');
+    if (!hud) return;
+
+    const visible =
+      isRearComboHudAllowed() && rearComboCount >= COMBO_BADGE_MIN_COUNT;
+    const tier = comboTierFor(rearComboCount);
+    const alignCls = rearComboAnchor.alignRight ? 'align-right' : 'align-left';
+    const nextCls = `rear-combo-hud tier-${tier} ${alignCls}${visible ? ' visible' : ''}`;
+    if (hud.className !== nextCls) {
+      hud.className = nextCls;
+    }
+    hud.style.setProperty('--hud-x', `${rearComboAnchor.x}px`);
+    hud.style.setProperty('--hud-y', `${rearComboAnchor.y}px`);
+    const nextTierAttr = visible ? String(tier) : '0';
+    if (hud.parentElement?.getAttribute('data-combo-tier') !== nextTierAttr) {
+      hud.parentElement?.setAttribute('data-combo-tier', nextTierAttr);
+    }
+
+    const countEl = appShell?.rearComboCount ?? hud.querySelector<HTMLElement>('.rear-combo-count');
+    if (countEl) {
+      const countStr = String(rearComboCount);
+      const countChanged = countEl.dataset.count !== countStr;
+      countEl.dataset.count = countStr;
+      const nextText = visible ? `×${rearComboCount}` : '';
+      if (countEl.textContent !== nextText) {
+        countEl.textContent = nextText;
+      }
+      if (visible && (countChanged || forcePop)) {
+        countEl.style.setProperty(
+          '--combo-wobble',
+          rearComboCount % 2 === 0 ? '4deg' : '-4deg',
+        );
+        countEl.classList.remove('pop');
+        void countEl.offsetWidth;
+        countEl.classList.add('pop');
+      }
+    }
+
+    const fill = appShell?.rearComboBarFill ?? hud.querySelector<HTMLElement>('.rear-combo-bar-fill');
+    if (fill) {
+      const deadlineStr = String(rearComboDeadlineMs);
+      if (visible && fill.dataset.deadline !== deadlineStr) {
+        fill.dataset.deadline = deadlineStr;
+        const remainingMs = Math.max(0, rearComboDeadlineMs - performance.now());
+        fill.style.animation = 'none';
+        void fill.offsetWidth;
+        fill.style.animation = `comboBarDrain ${remainingMs.toFixed(0)}ms linear forwards`;
+      } else if (!visible && fill.dataset.deadline) {
+        delete fill.dataset.deadline;
+        fill.style.animation = 'none';
+      }
+    }
+  }
+
+  function setTemporaryFace(face: PetFaceOverride, durationMs: number): void {
+    ui.faceOverride = face;
+    if (faceOverrideTimer !== null) {
+      window.clearTimeout(faceOverrideTimer);
+    }
+    faceOverrideTimer = window.setTimeout(() => {
+      ui.faceOverride = null;
+      faceOverrideTimer = null;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }, durationMs);
+  }
+
+  function scheduleLookReset(): void {
+    if (lookResetTimer !== null) {
+      window.clearTimeout(lookResetTimer);
+    }
+    lookResetTimer = window.setTimeout(() => {
+      ui.lookX = 0;
+      ui.lookY = 0;
+      renderer?.setLook(0, 0);
+      lookResetTimer = null;
+    }, 1800);
+  }
+
+  function toggleStatsPeek(): void {
+    ui.statsPeek = !ui.statsPeek;
+    if (statsPeekTimer !== null) {
+      window.clearTimeout(statsPeekTimer);
+      statsPeekTimer = null;
+    }
+    if (ui.statsPeek) {
+      statsPeekTimer = window.setTimeout(() => {
+        ui.statsPeek = false;
+        statsPeekTimer = null;
+        render(bridge.getSnapshot(), bridge.getNowMs());
+      }, 3500);
+    }
+    render(bridge.getSnapshot(), bridge.getNowMs());
+    emitRearFx('hold_25');
+  }
+
+  function scheduleDockAutoHide(): void {
+    if (dockAutoHideTimer !== null) {
+      window.clearTimeout(dockAutoHideTimer);
+    }
+    dockAutoHideTimer = window.setTimeout(() => {
+      ui.dockOpen = false;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }, 6000);
+  }
+
+  function scheduleLookUpdate(lookX: number, lookY: number): void {
+    ui.lookX = lookX;
+    ui.lookY = lookY;
+    pendingLookX = lookX;
+    pendingLookY = lookY;
+    if (lookRafId !== null) return;
+    lookRafId = window.requestAnimationFrame(() => {
+      lookRafId = null;
+      renderer?.setLook(pendingLookX, pendingLookY);
+    });
+  }
+
+  function patchSlotHtml(slot: HTMLElement | null, nextHtml: string): void {
+    if (!slot || slotHtmlCache.get(slot) === nextHtml) return;
+    slotHtmlCache.set(slot, nextHtml);
+    slot.innerHTML = nextHtml;
+  }
+
+  const simulator = options.createSimulator?.({
+    getShowCutout: () => ui.showCutout,
+    setShowCutout: (value) => {
+      ui.showCutout = value;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    },
+    getShowSafeZone: () => ui.showSafeZone,
+    setShowSafeZone: (value) => {
+      ui.showSafeZone = value;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    },
+    getAodMode: () => ui.aodMode,
+    setAodMode,
+    getEditMode: () => ui.editMode,
+    setEditMode,
+    getForceVectorFallback: () => ui.forceVectorFallback,
+    toggleForceVectorFallback: () => {
+      ui.forceVectorFallback = !ui.forceVectorFallback;
+      renderer?.dispose?.();
+      renderer = null;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    },
+    openDecision: () => {
+      ui.decisionOpen = true;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    },
+    resetUiState: () => {
+      ui.aodMode = false;
+      ui.editMode = false;
+      ui.dockOpen = false;
+      ui.decisionOpen = false;
+      clearHighRiskArmState(false);
+    },
+    requestRender: () => render(bridge.getSnapshot(), bridge.getNowMs()),
+    getRenderer: () => renderer,
+    getLastHaptic: () => lastHaptic,
+    isWasmSupported: () => wasmSupported,
+    playEmote: (reaction, face, note) => {
+      performPetTouchReaction({
+        reaction,
+        face,
+        faceDurationMs: 1300,
+        haptic: 'pet_combo',
+        note,
+        sparkCount: 6,
+        dispatchTap: false,
+      });
+    },
   });
 
-  const cal = snapshot.calibration;
-  if (!cal.aodEnabled && ui.aodMode) {
-    ui.aodMode = false;
-  }
-  // 实时同步主屏「硬件延伸」校准参数（offsetX / offsetY / preset / aodEnabled）
-  const tx = cal.offsetX + (ui.aodMode ? ui.aodShiftX : 0);
-  const ty = cal.offsetY + (ui.aodMode ? ui.aodShiftY : 0);
-  const stageTransform = `translate(${tx}px, ${ty}px)`;
-  // 真机 MAML WebView 的 CSS 视口为物理分辨率除以 DPR（如 904×572 -> ~321×203），按实际可视视口满屏等比铺满
-  const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
-  const vh = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0);
-  const scaleX = vw > 0 ? vw / cal.canvasWidth : 1;
-  const scaleY = vh > 0 ? vh / cal.canvasHeight : 1;
-  const mamlScaleStyle = bridge.isMamlRuntime
-    ? `transform-origin:top left;transform:scale(${scaleX.toFixed(5)}, ${scaleY.toFixed(5)});border-radius:0;`
-    : `border-radius:${cal.cornerRadius}px;`;
-
-  const overlayAllowed = !ui.aodMode && !ui.editMode;
-  // AOD 息屏 / 系统壁纸编辑 / 决策浮层打开时，立刻干净复位连击角标
-  if ((!overlayAllowed || ui.decisionOpen) &&
-      (rearComboCount > 0 || rearComboTimer !== null)) {
-    resetRearCombo();
-  }
-  const microDrops: string[] = [];
-  if (overlayAllowed && snapshot.events.poopCount > 0) {
-    microDrops.push(
-      `<button class="micro-pill" data-act="clean">待清理 ×${snapshot.events.poopCount}</button>`,
-    );
-  }
-  if (overlayAllowed && snapshot.events.coinDrop > 0) {
-    microDrops.push(
-      `<button class="micro-pill" data-act="collect_coins">拾取 +${snapshot.events.coinDrop} 金币</button>`,
-    );
+  if (bridge.isMamlRuntime) {
+    document.body.classList.add('maml-mode');
+    ui.showCutout = false;
+    window.__setAod = (flag: number | boolean) => setAodMode(Boolean(flag), true);
+    window.__setEditMode = (flag: number | boolean) => setEditMode(Boolean(flag));
   }
 
-  const voiceVisible = overlayAllowed && snapshot.voice.status !== 'idle';
-  const teaserVisible = overlayAllowed && !ui.dockOpen && !ui.decisionOpen && !voiceVisible && Boolean(activeDecision);
-  const dockVisible = overlayAllowed && ui.dockOpen && !ui.decisionOpen && !voiceVisible;
+  function ensureAppShell(root: HTMLElement): RearAppShell {
+    if (appShell) return appShell;
 
-  root.innerHTML = `
-    <div class="workbench">
-      <div class="stage-column">
-        <div class="stage-header">
-          <h1>小米 17 Pro 妙享背屏 · 1:1 交互模拟器</h1>
-          <span class="stage-meta">${cal.canvasWidth} × ${cal.canvasHeight} · R=${cal.cornerRadius} · 避让区 ${cal.cutoutWidth}px</span>
-        </div>
+    const canvasInnerHtml = `
+      <div class="rear-canvas" id="rearCanvas">
+        ${simulator ? '<div id="cameraCutoutSlot"></div><div class="safe-zone-guide" id="safeZoneGuide"></div>' : ''}
+        <div class="stage-content" id="stageContent">
+          <div id="microDropSlot"></div>
 
-        <div class="rear-bezel" style="border-radius: ${cal.cornerRadius + 12}px">
-          <div
-            class="rear-canvas ${ui.aodMode ? 'aod-mode' : ''}"
-            id="rearCanvas"
-            style="width:${cal.canvasWidth}px;height:${cal.canvasHeight}px;${mamlScaleStyle}"
-          >
-            ${
-              ui.showCutout
-                ? `
-                  <div class="camera-cutout" style="width:${cal.cutoutWidth}px">
-                    <div class="lens top"></div>
-                    <div class="lens bottom"></div>
-                  </div>
-                `
-                : ''
-            }
-            <div class="safe-zone-guide ${ui.showSafeZone ? 'visible' : ''}" style="left:${cal.cutoutWidth + 16}px"></div>
+          <div class="hero-row">
+            <div class="pet-slot" id="petSlot">
+              <div class="ambient-glow" id="ambientGlow"></div>
+              <div id="petArtMount"></div>
+              <div class="rear-fx-layer" id="rearFxLayer"></div>
+              ${renderComboHudMarkup()}
+            </div>
 
-            <div class="stage-content" style="left:${cal.cutoutWidth + 16}px;transform:${stageTransform}">
-              ${microDrops.length > 0 ? `<div class="micro-drop-bar">${microDrops.join('')}</div>` : ''}
-
-              <div class="hero-row">
-                <div class="pet-slot" id="petSlot">
-                  <div class="ambient-glow ${ui.promotionText && overlayAllowed ? 'promotion-glow' : ''}"></div>
-                  <div id="petArtMount"></div>
-                  <div class="rear-fx-layer" id="rearFxLayer"></div>
-                  ${renderComboHudMarkup()}
-                </div>
-
-                <div class="clock-block" id="clockBlock">
-                  <div class="clock-time">${time}</div>
-                  <div class="clock-date">${date}</div>
-                  <div class="clock-status ${ui.statsPeek && overlayAllowed ? 'stats-peek' : ''}">
-                    ${ui.statsPeek && overlayAllowed ? formatStatsPeekLine(snapshot) : describeStatusLine(snapshot)}
-                  </div>
-                  ${
-                    overlayAllowed && !ui.decisionOpen && ui.promotionText
-                      ? `<div class="promotion-toast">${ui.promotionText}</div>`
-                      : ''
-                  }
-                  ${
-                    teaserVisible && activeDecision
-                      ? `
-                        <button class="decision-teaser" data-act="open-decision">
-                          <span class="amber-dot ${activeDecision.riskLevel === 'high' || activeDecision.riskLevel === 'critical' ? 'danger' : ''}"></span>
-                          <span>${activeDecision.source} · 待拍板</span>
-                        </button>
-                      `
-                      : ''
-                  }
-                </div>
-              </div>
-
-              ${
-                dockVisible
-                  ? `
-                    <div class="care-dock" data-stop-prop="true">
-                      <button class="care-btn" data-act="feed">喂食<small>剩余 ${snapshot.inventory.food}</small></button>
-                      <button class="care-btn" data-act="clean">清洁<small>清洁 ${snapshot.stats.hygiene}</small></button>
-                      <button class="care-btn" data-act="${snapshot.stats.isSick ? 'medicine' : 'work'}">
-                        ${snapshot.stats.isSick ? '用药' : '打工'}
-                        <small>${snapshot.stats.isSick ? `剩余 ${snapshot.inventory.medicine}` : snapshot.activity.type === 'working' ? '进行中' : '2h 挂机'}</small>
-                      </button>
-                      <button class="care-btn" data-act="close-dock">收起<small>返回常态</small></button>
-                    </div>
-                  `
-                  : ''
-              }
-
-              ${
-                voiceVisible
-                  ? `
-                    <div class="voice-banner" data-stop-prop="true">
-                      <span class="voice-text">${snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…'}</span>
-                      <span class="voice-route-tag">${snapshot.voice.route === 'mac_mic' ? 'Mac 麦 · 静音字幕' : '本机麦'}</span>
-                    </div>
-                  `
-                  : ''
-              }
-
-              ${overlayAllowed && ui.decisionOpen && activeDecision ? renderDecisionOverlay(activeDecision) : ''}
+            <div class="clock-block" id="clockBlock">
+              <div class="clock-time" id="clockTime"></div>
+              <div class="clock-date" id="clockDate"></div>
+              <div class="clock-status" id="clockStatus"></div>
+              <div id="statsStripSlot"></div>
+              <div id="promotionSlot"></div>
+              <div id="teaserSlot"></div>
             </div>
           </div>
+
+          <div id="dockSlot"></div>
+          <div id="voiceSlot"></div>
+          <div id="decisionSlot"></div>
         </div>
       </div>
+    `;
 
-      ${renderSidebar(snapshot, riveInputs)}
-    </div>
-  `;
+    root.innerHTML = simulator
+      ? `
+        <div class="workbench">
+          <div class="stage-column">
+            <div class="stage-header">
+              <h1>小米 17 Pro 妙享背屏 · 1:1 交互模拟器</h1>
+              <span class="stage-meta" id="stageMeta"></span>
+            </div>
+            <div class="rear-bezel" id="rearBezel">${canvasInnerHtml}</div>
+          </div>
+          <div id="sidebarMount"></div>
+        </div>
+      `
+      : canvasInnerHtml;
 
-  // 挂载宠物渲染器（写入独立的 petArtMount，保留 ambient-glow 与 rearFxLayer）
-  const petArtMount = document.getElementById('petArtMount');
-  if (petArtMount) {
-    renderer = new PlaceholderPetRenderer(
-      petArtMount,
-      riveInputs,
-      snapshot.expression,
-      overlayAllowed ? ui.faceOverride : null,
+    const byId = <T extends HTMLElement>(id: string): T =>
+      document.getElementById(id) as T;
+    const maybeById = <T extends HTMLElement>(id: string): T | null =>
+      document.getElementById(id) as T | null;
+
+    const rearComboHud = byId<HTMLElement>('rearComboHud');
+    appShell = {
+      stageMeta: maybeById('stageMeta'),
+      rearBezel: maybeById('rearBezel'),
+      rearCanvas: byId('rearCanvas'),
+      cameraCutoutSlot: maybeById('cameraCutoutSlot'),
+      safeZoneGuide: maybeById('safeZoneGuide'),
+      stageContent: byId('stageContent'),
+      microDropSlot: byId('microDropSlot'),
+      petSlot: byId('petSlot'),
+      ambientGlow: byId('ambientGlow'),
+      petArtMount: byId('petArtMount'),
+      rearFxLayer: byId('rearFxLayer'),
+      rearComboHud,
+      rearComboCount: rearComboHud.querySelector<HTMLElement>('.rear-combo-count'),
+      rearComboBarFill: rearComboHud.querySelector<HTMLElement>('.rear-combo-bar-fill'),
+      clockBlock: byId('clockBlock'),
+      clockTime: byId('clockTime'),
+      clockDate: byId('clockDate'),
+      clockStatus: byId('clockStatus'),
+      statsStripSlot: byId('statsStripSlot'),
+      promotionSlot: byId('promotionSlot'),
+      teaserSlot: byId('teaserSlot'),
+      dockSlot: byId('dockSlot'),
+      voiceSlot: byId('voiceSlot'),
+      decisionSlot: byId('decisionSlot'),
+      sidebarMount: maybeById('sidebarMount'),
+    };
+
+    bindPersistentInteractions(appShell);
+    return appShell;
+  }
+
+  function render(snapshot: PocketPetSnapshot, nowMs: number): void {
+    const root = document.getElementById('app');
+    if (!root) return;
+
+    const shell = ensureAppShell(root);
+    const { time, date } = formatClock(nowMs);
+    const activeDecision = snapshot.pendingDecisions[0];
+    if (!activeDecision) {
+      ui.decisionOpen = false;
+      clearHighRiskArmState(false);
+    } else if (ui.armedDecisionId && ui.armedDecisionId !== activeDecision.decisionId) {
+      clearHighRiskArmState(false);
+    }
+    latestRenderedSnapshot = snapshot;
+    latestActiveDecision = activeDecision;
+
+    const riveInputs = buildRiveInputs({
+      expression: snapshot.expression,
+      stage: snapshot.pet.stage,
+      isDarkCanvas: true,
+      isAod: ui.aodMode,
+      lookX: ui.lookX,
+      lookY: ui.lookY,
+      evolutionPath: snapshot.pet.evolutionPath,
+      ascensionTier: snapshot.pet.ascensionTier,
+      accessories: snapshot.pet.accessories,
+    });
+
+    const cal = snapshot.calibration;
+    if (!cal.aodEnabled && ui.aodMode) {
+      ui.aodMode = false;
+      bridge.setAodActive?.(false);
+    }
+
+    const tx = cal.offsetX + (ui.aodMode ? ui.aodShiftX : 0);
+    const ty = cal.offsetY + (ui.aodMode ? ui.aodShiftY : 0);
+    const stageTransform = `translate3d(${tx}px, ${ty}px, 0)`;
+
+    const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
+    const vh = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0);
+    const scaleX = vw > 0 ? vw / cal.canvasWidth : 1;
+    const scaleY = vh > 0 ? vh / cal.canvasHeight : 1;
+
+    const overlayAllowed = !ui.aodMode && !ui.editMode;
+    if ((!overlayAllowed || ui.decisionOpen) && (rearComboCount > 0 || rearComboTimer !== null)) {
+      resetRearCombo();
+    }
+
+    const microDrops: string[] = [];
+    if (overlayAllowed && snapshot.events.poopCount > 0) {
+      microDrops.push(
+        `<button class="micro-pill" data-act="clean">待清理 ×${snapshot.events.poopCount}</button>`,
+      );
+    }
+    if (overlayAllowed && snapshot.events.coinDrop > 0) {
+      microDrops.push(
+        `<button class="micro-pill micro-pill-coin" data-act="collect_coins"><span class="glaze-coin-svg" aria-hidden="true"><svg viewBox="0 0 20 20"><defs><radialGradient id="rearGlazeCoin" cx="34%" cy="30%" r="72%"><stop offset="0%" stop-color="#FBE0B4"/><stop offset="56%" stop-color="#D97736"/><stop offset="100%" stop-color="#A8501A"/></radialGradient></defs><circle cx="10" cy="10" r="8.6" fill="url(#rearGlazeCoin)"/><circle cx="10" cy="10" r="6.7" fill="none" stroke="#FFF6E8" stroke-opacity="0.62" stroke-width="1"/><path d="M10 6.1Q11.1 8.9 13.1 10Q11.1 11.1 10 13.9Q8.9 11.1 6.9 10Q8.9 8.9 10 6.1Z" fill="#FFF9F0"/></svg></span><span>拾取 +${snapshot.events.coinDrop}</span></button>`,
+      );
+    }
+
+    const voiceVisible = overlayAllowed && snapshot.voice.status !== 'idle';
+    const teaserVisible =
+      overlayAllowed && !ui.dockOpen && !ui.decisionOpen && !voiceVisible && Boolean(activeDecision);
+    const dockVisible = overlayAllowed && ui.dockOpen && !ui.decisionOpen && !voiceVisible;
+
+    // 1. 增量更新外框、画布尺寸与安全区 CSS 变量（统一由 --cutout-width 派生，零双处硬编码）
+    if (shell.stageMeta) {
+      const metaText = `${cal.canvasWidth} × ${cal.canvasHeight} · R=${cal.cornerRadius} · 避让区 ${cal.cutoutWidth}px`;
+      if (shell.stageMeta.textContent !== metaText) {
+        shell.stageMeta.textContent = metaText;
+      }
+    }
+    if (shell.rearBezel) {
+      shell.rearBezel.style.borderRadius = `${cal.cornerRadius + 12}px`;
+    }
+    shell.rearCanvas.classList.toggle('aod-mode', ui.aodMode);
+    shell.rearCanvas.style.setProperty('--cutout-width', `${cal.cutoutWidth}px`);
+    shell.rearCanvas.style.width = `${cal.canvasWidth}px`;
+    shell.rearCanvas.style.height = `${cal.canvasHeight}px`;
+    if (bridge.isMamlRuntime) {
+      shell.rearCanvas.style.transformOrigin = 'top left';
+      shell.rearCanvas.style.transform = `scale(${scaleX.toFixed(5)}, ${scaleY.toFixed(5)})`;
+      shell.rearCanvas.style.borderRadius = '0';
+    } else {
+      shell.rearCanvas.style.transformOrigin = '';
+      shell.rearCanvas.style.transform = '';
+      shell.rearCanvas.style.borderRadius = `${cal.cornerRadius}px`;
+    }
+
+    if (shell.cameraCutoutSlot) {
+      patchSlotHtml(
+        shell.cameraCutoutSlot,
+        ui.showCutout
+          ? `
+              <div class="camera-cutout">
+                <div class="lens top"></div>
+                <div class="lens bottom"></div>
+              </div>
+            `
+          : '',
+      );
+    }
+    if (shell.safeZoneGuide) {
+      const safeW = cal.canvasWidth - cal.cutoutWidth - 16 - 36;
+      const safeH = cal.canvasHeight - 68;
+      shell.safeZoneGuide.classList.toggle('visible', ui.showSafeZone);
+      shell.safeZoneGuide.dataset.guideLabel = `安全交互区 ${safeW}×${safeH}（左侧 ${cal.cutoutWidth}px 双摄禁区）`;
+    }
+
+    shell.stageContent.style.transform = stageTransform;
+    shell.ambientGlow.classList.toggle(
+      'promotion-glow',
+      Boolean(ui.promotionText && overlayAllowed),
     );
+
+    // 2. 增量更新文本与按需浮层槽位
+    patchSlotHtml(
+      shell.microDropSlot,
+      microDrops.length > 0 ? `<div class="micro-drop-bar">${microDrops.join('')}</div>` : '',
+    );
+    if (shell.clockTime.textContent !== time) shell.clockTime.textContent = time;
+    if (shell.clockDate.textContent !== date) shell.clockDate.textContent = date;
+    const peekActive = ui.statsPeek && overlayAllowed;
+    shell.clockStatus.classList.toggle('stats-peek', peekActive);
+    const statusText = peekActive
+      ? formatStatsPeekLine(snapshot)
+      : describeStatusLine(snapshot);
+    if (shell.clockStatus.textContent !== statusText) {
+      shell.clockStatus.textContent = statusText;
+    }
+    patchSlotHtml(
+      shell.statsStripSlot,
+      overlayAllowed ? renderRearStatsStrip(snapshot, peekActive) : '',
+    );
+    patchSlotHtml(
+      shell.promotionSlot,
+      overlayAllowed && !ui.decisionOpen && ui.promotionText
+        ? `<div class="promotion-toast">${ui.promotionText}</div>`
+        : '',
+    );
+    patchSlotHtml(
+      shell.teaserSlot,
+      teaserVisible && activeDecision
+        ? `
+            <button class="decision-teaser" data-act="open-decision">
+              <span class="amber-dot ${activeDecision.riskLevel === 'high' || activeDecision.riskLevel === 'critical' ? 'danger' : ''}"></span>
+              <span>${activeDecision.source} · 待拍板</span>
+            </button>
+          `
+        : '',
+    );
+    patchSlotHtml(
+      shell.dockSlot,
+      dockVisible
+        ? `
+            <div class="care-dock" data-stop-prop="true">
+              <button class="care-btn" data-act="feed">喂食<small>剩余 ${snapshot.inventory.food}</small></button>
+              <button class="care-btn" data-act="clean">清洁<small>清洁 ${snapshot.stats.hygiene}</small></button>
+              <button class="care-btn" data-act="${snapshot.stats.isSick ? 'medicine' : 'work'}">
+                ${snapshot.stats.isSick ? '用药' : '打工'}
+                <small>${snapshot.stats.isSick ? `剩余 ${snapshot.inventory.medicine}` : snapshot.activity.type === 'working' ? '进行中' : '2h 挂机'}</small>
+              </button>
+              <button class="care-btn" data-act="trigger-voice">语音<small>单击收音</small></button>
+            </div>
+          `
+        : '',
+    );
+    patchSlotHtml(
+      shell.voiceSlot,
+      voiceVisible
+        ? `
+            <div class="voice-banner" data-stop-prop="true" data-act="dismiss-voice">
+              <span class="voice-text">${snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…'}</span>
+              <span class="voice-route-tag">${snapshot.voice.route === 'mac_mic' ? 'Mac 麦 · 静音字幕' : '本机麦'}</span>
+            </div>
+          `
+        : '',
+    );
+    patchSlotHtml(
+      shell.decisionSlot,
+      overlayAllowed && ui.decisionOpen && activeDecision
+        ? renderDecisionOverlayMarkup({
+            decision: activeDecision,
+            armedDecisionId: ui.armedDecisionId,
+            armedSecondsLeft: ui.armedSecondsLeft,
+          })
+        : '',
+    );
+
+    // 3. 桌面模拟器侧栏增量刷新（仅开发入口挂载；正在编辑输入框时由模拟器自行跳过）
+    if (simulator && shell.sidebarMount && !simulator.isEditingInput()) {
+      patchSlotHtml(shell.sidebarMount, simulator.renderSidebar(snapshot, riveInputs));
+    }
+
+    // 4. 复用同一个宠物渲染器实例
+    const effectiveFace = overlayAllowed ? ui.faceOverride : null;
+    if (!renderer) {
+      renderMountSeq += 1;
+      const mountSeq = renderMountSeq;
+      renderer = new CeramicVectorRendererAdapter(
+        shell.petArtMount,
+        riveInputs,
+        snapshot.expression,
+        effectiveFace,
+      );
+      const riveLoader = window.__POCKET_PET_RIVE_LOADER__;
+      if (
+        REAR_RIV_ASSET_MANIFEST.hasRivAsset &&
+        !ui.forceVectorFallback &&
+        wasmSupported &&
+        riveLoader
+      ) {
+        void createRearPetRenderer({
+          container: shell.petArtMount,
+          initialInputs: riveInputs,
+          expression: snapshot.expression,
+          faceOverride: effectiveFace,
+          rivAssetSrc: REAR_RIV_ASSET_MANIFEST.rivAssetSrc,
+          riveLoader,
+          forceVectorFallback: ui.forceVectorFallback,
+          wasmDetector: () => wasmSupported,
+        }).then((upgraded) => {
+          if (mountSeq !== renderMountSeq) {
+            upgraded.dispose?.();
+            return;
+          }
+          renderer = upgraded;
+          const backendBadge = document.getElementById('renderBackendValue');
+          if (backendBadge) {
+            backendBadge.textContent = `${upgraded.backend} · WASM ${wasmSupported ? 'ON' : 'OFF'}`;
+          }
+        });
+      }
+    } else {
+      renderer.update(snapshot.expression, riveInputs, effectiveFace);
+    }
+
+    updateRearComboHud();
   }
 
-  bindInteractions(snapshot, activeDecision);
-
-  // 全量重建后让角标沿用绝对截止时刻续画倒计时，避免重建时被凭空延长
-  updateRearComboHud();
-}
-
-function renderSidebar(
-  snapshot: PocketPetSnapshot,
-  riveInputs: ReturnType<typeof buildRiveInputs>,
-): string {
-  const isSim = bridge instanceof SimulatorBridge;
-  if (!isSim) return '';
-
-  return `
-    <aside class="sim-sidebar">
-      <div class="sim-section">
-        <h3>画布与机型预设</h3>
-        <div class="btn-grid">
-          <button class="sim-btn ${snapshot.calibration.preset === 'mi17pro' ? 'active' : ''}" data-sim="preset-17pro">17 Pro (904×572)</button>
-          <button class="sim-btn ${snapshot.calibration.preset === 'mi17promax' ? 'active' : ''}" data-sim="preset-17promax">17 Pro Max (976×596)</button>
-          <button class="sim-btn ${ui.showCutout ? 'active' : ''}" data-sim="toggle-cutout">双摄遮罩</button>
-          <button class="sim-btn ${ui.showSafeZone ? 'active' : ''}" data-sim="toggle-safe">安全区标尺</button>
-          <button class="sim-btn ${ui.aodMode ? 'active' : ''}" data-sim="toggle-aod">AOD 息屏模式</button>
-          <button class="sim-btn" data-sim="aod-shift">模拟 ±6px 防烧屏偏移</button>
-        </div>
-      </div>
-
-      <div class="sim-section">
-        <h3>离线时间戳快进（settleState）</h3>
-        <div class="btn-grid">
-          <button class="sim-btn" data-sim="ff-1">+1 小时</button>
-          <button class="sim-btn" data-sim="ff-4">+4 小时</button>
-          <button class="sim-btn" data-sim="ff-12">+12 小时</button>
-          <button class="sim-btn" data-sim="ff-48">+48 小时（虚弱）</button>
-        </div>
-      </div>
-
-      <div class="sim-section">
-        <h3>AI 协同与决策事件注入</h3>
-        <div class="btn-grid">
-          <button class="sim-btn" data-sim="dec-low">普通审批（单击）</button>
-          <button class="sim-btn" data-sim="dec-high">高危审批（错位二次确认）</button>
-          <button class="sim-btn" data-sim="dec-critical">极高危（拦截）</button>
-          <button class="sim-btn" data-sim="dec-choice">多选决策（3 选 1）</button>
-          <button class="sim-btn ${snapshot.agentBridge.activeCount > 0 ? 'active' : ''}" data-sim="toggle-agent">切换伴工态</button>
-          <button class="sim-btn ${ui.editMode ? 'active' : ''}" data-sim="toggle-edit">模拟壁纸编辑态</button>
-          <button class="sim-btn" data-sim="toggle-voice">模拟静音字幕</button>
-          <button class="sim-btn" data-sim="reset">重置初始状态</button>
-        </div>
-      </div>
-
-      <div class="sim-section">
-        <h3>成长阶段 · 窑变 · 阶位</h3>
-        <div class="btn-grid">
-          ${(['egg', 'baby', 'teen', 'adult'] as PetStage[])
-            .map(
-              (stage) =>
-                `<button class="sim-btn ${snapshot.pet.stage === stage ? 'active' : ''}" data-sim="stage-${stage}">${STAGE_LABELS[stage]}</button>`,
-            )
-            .join('')}
-        </div>
-        <div class="btn-grid" style="margin-top:8px">
-          ${([0, 1, 2, 3] as EvolutionPath[])
-            .map(
-              (path) =>
-                `<button class="sim-btn ${snapshot.pet.evolutionPath === path ? 'active' : ''}" data-sim="path-${path}">${EVOLUTION_PATH_LABELS[path]}</button>`,
-            )
-            .join('')}
-        </div>
-        <div class="btn-grid" style="margin-top:8px">
-          ${TIER_LABELS.map(
-            (label, tier) =>
-              `<button class="sim-btn ${snapshot.pet.ascensionTier === tier ? 'active' : ''}" data-sim="tier-${tier}">${label} LV.${[1, 15, 20, 30][tier]}</button>`,
-          ).join('')}
-          <button class="sim-btn" data-sim="trigger-promotion">触发晋升演出</button>
-        </div>
-      </div>
-
-      <div class="sim-section">
-        <h3>状态机 & Rive Inputs 监视</h3>
-        <dl class="kv-table">
-          <dt>LV / 阶段</dt><dd>LV.${snapshot.pet.level} (${snapshot.pet.stage})</dd>
-          <dt>窑变 / 阶位</dt><dd>${EVOLUTION_PATH_LABELS[snapshot.pet.evolutionPath ?? 0]} · ${TIER_LABELS[snapshot.pet.ascensionTier ?? 0] ?? '初成'}</dd>
-          <dt>配饰</dt><dd>头 ${snapshot.pet.accessories?.head ?? 0} · 脸 ${snapshot.pet.accessories?.face ?? 0} · 颈 ${snapshot.pet.accessories?.neck ?? 0}</dd>
-          <dt>经验 / 金币</dt><dd>${snapshot.pet.exp} EXP / ${snapshot.pet.coins}</dd>
-          <dt>最高连击</dt><dd>×${snapshot.pet.maxTapCombo ?? 0}</dd>
-          <dt>四维数值</dt><dd>饱 ${snapshot.stats.hunger} · 洁 ${snapshot.stats.hygiene} · 乐 ${snapshot.stats.mood} · 健 ${snapshot.stats.health}</dd>
-          <dt>expression</dt><dd>${snapshot.expression}</dd>
-          <dt>Rive.mood</dt><dd>${riveInputs.mood}</dd>
-          <dt>Rive.stage</dt><dd>${riveInputs.stage}</dd>
-          <dt>Rive.isAod</dt><dd>${String(riveInputs.isAod)}</dd>
-          <dt>Rive.evolutionPath</dt><dd>${riveInputs.evolutionPath}</dd>
-          <dt>Rive.ascensionTier</dt><dd>${riveInputs.ascensionTier}</dd>
-          <dt>触觉马达波形</dt><dd id="hapticTelemetry">${lastHaptic ? `${lastHaptic.label} [${lastHaptic.timelineMs.join(', ')}ms]` : '待触发'}</dd>
-        </dl>
-      </div>
-    </aside>
-  `;
-}
-
-function performPetTouchReaction(params: {
-  reaction: PetReactionKind;
-  face: PetFaceOverride;
-  faceDurationMs: number;
-  haptic: RearHapticKind;
-  note: string;
-  originPctX?: number;
-  originPctY?: number;
-  sparkCount?: number;
-  dispatchTap?: boolean;
-}): void {
-  setTemporaryFace(params.face, params.faceDurationMs);
-  if (params.dispatchTap !== false) {
-    bridge.dispatch({ type: 'pet_tap' });
-  } else {
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }
-  renderer?.triggerReaction(params.reaction);
-  emitRearFx(params.haptic, params.note, {
-    originPctX: params.originPctX,
-    originPctY: params.originPctY,
-    sparkCount: params.sparkCount,
-  });
-}
-
-interface RearPetTapParams {
-  reaction: PetReactionKind;
-  face: PetFaceOverride;
-  faceDurationMs: number;
-  haptic: RearHapticKind;
-  note?: string;
-  originPctX: number;
-  originPctY: number;
-  sparkCount: number;
-}
-
-/** 普通分部位轻点：只做 CSS 反应 + 涟漪；需要结算时才触发一次全量 render */
-function playRearPetTap(
-  params: RearPetTapParams,
-  settle: boolean,
-  comboCount: number,
-): void {
-  if (settle) {
-    // 表情变化属于允许全量 render 的时机，settle 击数极少（前 3 击 + 里程碑）
+  function performPetTouchReaction(params: {
+    reaction: PetReactionKind;
+    face: PetFaceOverride;
+    faceDurationMs: number;
+    haptic: RearHapticKind;
+    note: string;
+    originPctX?: number;
+    originPctY?: number;
+    sparkCount?: number;
+    dispatchTap?: boolean;
+  }): void {
     setTemporaryFace(params.face, params.faceDurationMs);
-    dispatchRearTap(comboCount);
+    if (params.dispatchTap !== false) {
+      bridge.dispatch({ type: 'pet_tap' });
+    } else {
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }
     renderer?.triggerReaction(params.reaction);
-  } else {
-    // 高频连点仅走独立 DOM 的物理动画，不重建整棵页面
-    renderer?.triggerReaction(params.reaction);
-  }
-  emitRearFx(params.haptic, params.note, {
-    originPctX: params.originPctX,
-    originPctY: params.originPctY,
-    sparkCount: params.sparkCount,
-    comboTier: comboTierFor(comboCount),
-  });
-  updateRearComboHud(settle);
-}
-
-/** 五档连击庆祝：跳跃 / 暖金微尘 / 环状光波 / 满格窑光，与主屏节奏一致 */
-function playRearComboCelebration(
-  celebration: Exclude<ComboCelebration, 'none'>,
-  count: number,
-  originPctX: number,
-  originPctY: number,
-): void {
-  const settle = shouldSettlePetTap(count);
-  const isFullGlow = celebration === 'full_glow';
-  setTemporaryFace('happy_squint', isFullGlow ? 1500 : 1100);
-
-  let bonusCoins = 0;
-  if (settle) {
-    bonusCoins = dispatchRearTap(count);
-  } else {
-    // 整十庆祝时表情需要变化，此处允许一次全量 render
-    render(bridge.getSnapshot(), bridge.getNowMs());
+    emitRearFx(params.haptic, params.note, {
+      originPctX: params.originPctX,
+      originPctY: params.originPctY,
+      sparkCount: params.sparkCount,
+    });
   }
 
-  const reaction: PetReactionKind =
-    celebration === 'warm_hop' || celebration === 'spark_burst' ? 'hop' : 'spin';
-  const haptic: RearHapticKind =
-    celebration === 'warm_hop'
-      ? 'pet_combo'
-      : celebration === 'spark_burst'
-        ? 'coin_drop'
-        : 'level_up';
-
-  renderer?.triggerReaction(reaction);
-  const celebrationNote = isFullGlow
-    ? `满格心动 ×${count}`
-    : bonusCoins > 0
-      ? `+${bonusCoins} 金币`
-      : undefined;
-  emitRearFx(haptic, celebrationNote, {
-    originPctX,
-    originPctY,
-    sparkCount: celebration === 'spark_burst' ? 10 : isFullGlow ? 14 : 8,
-    comboTier: comboTierFor(count),
-  });
-  updateRearComboHud(true);
-}
-
-function handlePetShortTap(relX: number, relY: number): void {
-  rearComboCount += 1;
-  const count = rearComboCount;
-  scheduleRearComboTimeout(count);
-
-  const originPctX = relX * 100;
-  const originPctY = relY * 100;
-  const settle = shouldSettlePetTap(count);
-  const celebration = comboCelebrationFor(count);
-
-  // 0 延迟局部刷新连击角标，绝不重建整棵 DOM
-  updateRearComboHud();
-
-  if (celebration !== 'none') {
-    playRearComboCelebration(celebration, count, originPctX, originPctY);
-    return;
+  function playRearPetTap(
+    params: RearPetTapParams,
+    settle: boolean,
+    comboCount: number,
+  ): void {
+    if (settle) {
+      setTemporaryFace(params.face, params.faceDurationMs);
+      dispatchRearTap(comboCount);
+      renderer?.triggerReaction(params.reaction);
+    } else {
+      renderer?.triggerReaction(params.reaction);
+    }
+    emitRearFx(params.haptic, params.note, {
+      originPctX: params.originPctX,
+      originPctY: params.originPctY,
+      sparkCount: params.sparkCount,
+      comboTier: comboTierFor(comboCount),
+    });
+    updateRearComboHud(settle);
   }
 
-  // 仅前 3 击（真实结算收益）飘出 EXP 文案，后续高频连点保持轻量
-  const noteSuffix = settle ? ' +3 EXP' : '';
-  const tier = comboTierFor(count);
-  const tieredHaptic = rearComboHapticFor(count);
-  const tieredSparkCount = 3 + tier * 2;
+  function playRearComboCelebration(
+    celebration: Exclude<ComboCelebration, 'none'>,
+    count: number,
+    originPctX: number,
+    originPctY: number,
+  ): void {
+    const settle = shouldSettlePetTap(count);
+    const isFullGlow = celebration === 'full_glow';
+    const face: PetFaceOverride =
+      celebration === 'warm_hop'
+        ? 'wink'
+        : celebration === 'spark_burst'
+          ? 'sparkle'
+          : celebration === 'ring_spin'
+            ? 'proud'
+            : 'sparkle';
+    setTemporaryFace(face, isFullGlow ? 1500 : 1150);
 
-  if (relY < 0.36) {
+    let bonusCoins = 0;
+    if (settle) {
+      bonusCoins = dispatchRearTap(count);
+    } else {
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }
+
+    const reaction: PetReactionKind =
+      celebration === 'warm_hop'
+        ? 'dance'
+        : celebration === 'spark_burst'
+          ? 'fluff'
+          : 'spin';
+    const haptic: RearHapticKind =
+      celebration === 'warm_hop'
+        ? 'pet_combo'
+        : celebration === 'spark_burst'
+          ? 'coin_drop'
+          : 'level_up';
+
+    renderer?.triggerReaction(reaction);
+    const celebrationNote = isFullGlow
+      ? `满格心动 ×${count}`
+      : bonusCoins > 0
+        ? `+${bonusCoins} 金币`
+        : undefined;
+    emitRearFx(haptic, celebrationNote, {
+      originPctX,
+      originPctY,
+      sparkCount: celebration === 'spark_burst' ? 10 : isFullGlow ? 14 : 8,
+      comboTier: comboTierFor(count),
+    });
+    updateRearComboHud(true);
+  }
+
+  function handlePetShortTap(relX: number, relY: number): void {
+    rearComboCount += 1;
+    const count = rearComboCount;
+    rearComboAnchor = computeRearComboAnchor(relX, relY);
+    scheduleRearComboTimeout(count);
+
+    const originPctX = relX * 100;
+    const originPctY = relY * 100;
+    const settle = shouldSettlePetTap(count);
+    const celebration = comboCelebrationFor(count);
+
+    updateRearComboHud();
+
+    if (celebration !== 'none') {
+      playRearComboCelebration(celebration, count, originPctX, originPctY);
+      return;
+    }
+
+    const noteSuffix = settle ? ' +3 EXP' : '';
+    const tier = comboTierFor(count);
+    const tieredHaptic = rearComboHapticFor(count);
+    const tieredSparkCount = 3 + tier * 2;
+
+    if (relY < 0.36) {
+      playRearPetTap(
+        {
+          reaction: 'headpat',
+          face: count >= 6 ? 'cozy' : 'happy_squint',
+          faceDurationMs: 950,
+          haptic: tieredHaptic,
+          note: `摸摸头${noteSuffix}`,
+          originPctX,
+          originPctY,
+          sparkCount: tieredSparkCount,
+        },
+        settle,
+        count,
+      );
+      return;
+    }
+
+    if (relY > 0.68) {
+      playRearPetTap(
+        {
+          reaction: 'belly',
+          face: count >= 6 ? 'wink' : 'wow',
+          faceDurationMs: 900,
+          haptic: tieredHaptic,
+          note: `痒痒的~${noteSuffix}`,
+          originPctX,
+          originPctY,
+          sparkCount: tieredSparkCount + 1,
+        },
+        settle,
+        count,
+      );
+      return;
+    }
+
+    const pokedLeft = relX < 0.5;
     playRearPetTap(
       {
-        reaction: 'headpat',
-        face: 'happy_squint',
-        faceDurationMs: 950,
+        reaction: pokedLeft ? 'cheek_left' : 'cheek_right',
+        face: count >= 8 ? 'dizzy' : 'shy',
+        faceDurationMs: 900,
         haptic: tieredHaptic,
-        note: `摸摸头${noteSuffix}`,
+        note: `别戳脸啦${noteSuffix}`,
         originPctX,
         originPctY,
         sparkCount: tieredSparkCount,
@@ -922,619 +1095,428 @@ function handlePetShortTap(relX: number, relY: number): void {
       settle,
       count,
     );
-    return;
   }
 
-  if (relY > 0.68) {
-    playRearPetTap(
-      {
-        reaction: 'belly',
-        face: 'wow',
-        faceDurationMs: 900,
-        haptic: tieredHaptic,
-        note: `痒痒的~${noteSuffix}`,
-        originPctX,
-        originPctY,
-        sparkCount: tieredSparkCount + 1,
-      },
-      settle,
-      count,
-    );
-    return;
-  }
+  function bindPetGestures(petSlot: HTMLElement): void {
+    let pointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let maxMove = 0;
+    let suppressNextClick = false;
+    let cachedPetRect: DOMRect | null = null;
 
-  const pokedLeft = relX < 0.5;
-  playRearPetTap(
-    {
-      reaction: pokedLeft ? 'cheek_left' : 'cheek_right',
-      face: 'shy',
-      faceDurationMs: 900,
-      haptic: tieredHaptic,
-      note: `别戳脸啦${noteSuffix}`,
-      originPctX,
-      originPctY,
-      sparkCount: tieredSparkCount,
-    },
-    settle,
-    count,
-  );
-}
+    const updateLookFromClient = (clientX: number, clientY: number) => {
+      const rect = cachedPetRect ?? petSlot.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const lookX = ((clientX - rect.left) / rect.width - 0.5) * 140;
+      const lookY = ((clientY - rect.top) / rect.height - 0.5) * 140;
+      scheduleLookUpdate(lookX, lookY);
+      scheduleLookReset();
+    };
 
-function bindPetGestures(petSlot: HTMLElement): void {
-  let pointerId: number | null = null;
-  let startX = 0;
-  let startY = 0;
-  let startTime = 0;
-  let maxMove = 0;
-  let suppressNextClick = false;
+    const resetPointer = () => {
+      pointerId = null;
+      cachedPetRect = null;
+      petSlot.classList.remove('pressing');
+    };
 
-  const updateLookFromClient = (clientX: number, clientY: number) => {
-    const rect = petSlot.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    ui.lookX = ((clientX - rect.left) / rect.width - 0.5) * 140;
-    ui.lookY = ((clientY - rect.top) / rect.height - 0.5) * 140;
-    renderer?.setLook(ui.lookX, ui.lookY);
-    scheduleLookReset();
-  };
-
-  const resetPointer = () => {
-    pointerId = null;
-    petSlot.classList.remove('pressing');
-  };
-
-  petSlot.addEventListener('pointerdown', (e) => {
-    e.stopPropagation();
-    if (ui.aodMode) {
-      ui.aodMode = false;
-      render(bridge.getSnapshot(), bridge.getNowMs());
-      return;
-    }
-    if (ui.editMode || ui.decisionOpen) return;
-    pointerId = e.pointerId;
-    startX = e.clientX;
-    startY = e.clientY;
-    startTime = performance.now();
-    maxMove = 0;
-    petSlot.classList.add('pressing');
-    updateLookFromClient(e.clientX, e.clientY);
-  });
-
-  petSlot.addEventListener('pointermove', (e) => {
-    if (pointerId !== e.pointerId) return;
-    const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
-    if (dist > maxMove) maxMove = dist;
-    updateLookFromClient(e.clientX, e.clientY);
-  });
-
-  petSlot.addEventListener('pointerup', (e) => {
-    if (pointerId !== e.pointerId) return;
-    e.stopPropagation();
-    const durationMs = performance.now() - startTime;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-    const rect = petSlot.getBoundingClientRect();
-    const relX = rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0.5;
-    const relY = rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0.5;
-    resetPointer();
-    suppressNextClick = true;
-    lastPetGestureAt = performance.now();
-
-    // 超过 480ms 视为长按/中途放弃，不与系统壁纸切换手势冲突
-    if (durationMs > 480 && maxMove < 20) return;
-
-    // 水平轻抚（撸宠蹭蹭）
-    if (Math.abs(dx) >= 22 && Math.abs(dx) > Math.abs(dy) * 1.15) {
-      performPetTouchReaction({
-        reaction: 'purr',
-        face: 'purr',
-        faceDurationMs: 1300,
-        haptic: 'care_clean',
-        note: '呼噜呼噜~ 心情 UP',
-        originPctX: relX * 100,
-        originPctY: relY * 100,
-        sparkCount: 5,
-      });
-      return;
-    }
-
-    // 向上轻抛（抛起小跳；若照料栏开着则顺手收起）
-    if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.15) {
-      if (ui.dockOpen) {
-        ui.dockOpen = false;
+    petSlot.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (ui.aodMode) {
+        setAodMode(false);
+        return;
       }
-      performPetTouchReaction({
-        reaction: 'toss',
-        face: 'wow',
-        faceDurationMs: 1100,
-        haptic: 'coin_drop',
-        note: '起飞啦!',
-        originPctX: 50,
-        originPctY: 32,
-        sparkCount: 5,
-      });
-      return;
-    }
+      if (ui.editMode || ui.decisionOpen) return;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      startTime = performance.now();
+      maxMove = 0;
+      cachedPetRect = petSlot.getBoundingClientRect();
+      petSlot.classList.add('pressing');
+      updateLookFromClient(e.clientX, e.clientY);
+    });
 
-    // 向下轻滑：丝滑展开或收起底部照料栏
-    if (dy >= 24 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+    petSlot.addEventListener('pointermove', (e) => {
+      if (pointerId !== e.pointerId) return;
+      const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+      if (dist > maxMove) maxMove = dist;
+      updateLookFromClient(e.clientX, e.clientY);
+    });
+
+    petSlot.addEventListener('pointerup', (e) => {
+      if (pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      const durationMs = performance.now() - startTime;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const rect = cachedPetRect ?? petSlot.getBoundingClientRect();
+      const relX =
+        rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0.5;
+      const relY =
+        rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0.5;
+      resetPointer();
+      suppressNextClick = true;
+      lastPetGestureAt = performance.now();
+
+      // 超过 480ms 视为长按/中途放弃，不与系统壁纸切换手势冲突
+      if (durationMs > 480 && maxMove < 20) return;
+
+      if (Math.abs(dx) >= 22 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        performPetTouchReaction({
+          reaction: 'purr',
+          face: 'purr',
+          faceDurationMs: 1300,
+          haptic: 'care_clean',
+          note: '呼噜呼噜~ 心情 UP',
+          originPctX: relX * 100,
+          originPctY: relY * 100,
+          sparkCount: 5,
+        });
+        return;
+      }
+
+      if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        if (ui.dockOpen) ui.dockOpen = false;
+        performPetTouchReaction({
+          reaction: 'toss',
+          face: 'wow',
+          faceDurationMs: 1100,
+          haptic: 'coin_drop',
+          note: '起飞啦!',
+          originPctX: 50,
+          originPctY: 32,
+          sparkCount: 5,
+        });
+        return;
+      }
+
+      if (dy >= 24 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        ui.dockOpen = !ui.dockOpen;
+        if (ui.dockOpen) scheduleDockAutoHide();
+        render(bridge.getSnapshot(), bridge.getNowMs());
+        emitRearFx('hold_25', ui.dockOpen ? '照料栏' : undefined);
+        return;
+      }
+
+      if (maxMove < 20) {
+        handlePetShortTap(relX, relY);
+      }
+    });
+
+    petSlot.addEventListener('pointercancel', resetPointer);
+    petSlot.addEventListener('pointerleave', () => {
+      petSlot.classList.remove('pressing');
+    });
+    petSlot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (suppressNextClick) suppressNextClick = false;
+    });
+  }
+
+  function handleRearActionClick(
+    btn: HTMLElement,
+    activeDecision?: PendingDecision,
+  ): void {
+    const act = btn.dataset.act;
+    switch (act) {
+      case 'arm-high-risk':
+        if (activeDecision && activeDecision.riskLevel === 'high') {
+          armHighRiskDecision(activeDecision.decisionId);
+        }
+        break;
+      case 'disarm-high-risk':
+        clearHighRiskArmState(true);
+        render(bridge.getSnapshot(), bridge.getNowMs());
+        break;
+      case 'confirm-high-risk':
+        if (
+          activeDecision &&
+          activeDecision.riskLevel === 'high' &&
+          ui.armedDecisionId === activeDecision.decisionId
+        ) {
+          clearHighRiskArmState(false);
+          ui.decisionOpen = false;
+          bridge.dispatch({
+            type: 'resolve_decision',
+            resolution: {
+              decisionId: activeDecision.decisionId,
+              outcome: 'approved',
+              resolvedFrom: 'rearscreen',
+              resolvedAt: bridge.getNowMs(),
+            },
+          });
+          emitRearFx('hold_confirm', '已锁定批准');
+        }
+        break;
+      case 'feed':
+        setTemporaryFace('chomp', 1100);
+        bridge.dispatch({ type: 'feed' });
+        renderer?.triggerReaction('feed');
+        emitRearFx('care_feed', '+30 饱食', { sparkCount: 4 });
+        scheduleDockAutoHide();
+        break;
+      case 'clean':
+        setTemporaryFace('happy_squint', 1000);
+        bridge.dispatch({ type: 'clean' });
+        renderer?.triggerReaction('clean');
+        emitRearFx('care_clean', '焕然一新', { sparkCount: 5 });
+        scheduleDockAutoHide();
+        break;
+      case 'medicine':
+        setTemporaryFace('happy_squint', 1000);
+        bridge.dispatch({ type: 'medicine' });
+        renderer?.triggerReaction('headpat');
+        emitRearFx('care_feed', '+40 健康', { sparkCount: 4 });
+        scheduleDockAutoHide();
+        break;
+      case 'work':
+        bridge.dispatch({
+          type: 'start_activity',
+          activityType: 'working',
+          label: '安静桌面打工中',
+          durationHours: 2,
+        });
+        ui.dockOpen = false;
+        render(bridge.getSnapshot(), bridge.getNowMs());
+        renderer?.triggerReaction('hop');
+        emitRearFx('pet_tap', '开始 2h 打工', { sparkCount: 3 });
+        break;
+      case 'collect_coins':
+        setTemporaryFace('happy_squint', 1000);
+        bridge.dispatch({ type: 'collect_coins' });
+        renderer?.triggerReaction('coin');
+        emitRearFx('coin_drop', '金币入袋', { sparkCount: 5 });
+        break;
+      case 'trigger-voice':
+        ui.dockOpen = false;
+        bridge.triggerVoice();
+        emitRearFx('pet_tap', '语音收音');
+        break;
+      case 'dismiss-voice':
+        options.onDismissVoice?.();
+        break;
+      case 'open-decision':
+        emitRearFx('pet_tap');
+        ui.decisionOpen = true;
+        ui.dockOpen = false;
+        render(bridge.getSnapshot(), bridge.getNowMs());
+        break;
+      case 'approve-decision':
+        if (activeDecision) {
+          ui.decisionOpen = false;
+          bridge.dispatch({
+            type: 'resolve_decision',
+            resolution: {
+              decisionId: activeDecision.decisionId,
+              outcome: 'approved',
+              resolvedFrom: 'rearscreen',
+              resolvedAt: bridge.getNowMs(),
+            },
+          });
+          emitRearFx('coin_drop', '+20 金币');
+        }
+        break;
+      case 'deny-decision':
+        if (activeDecision) {
+          ui.decisionOpen = false;
+          bridge.dispatch({
+            type: 'resolve_decision',
+            resolution: {
+              decisionId: activeDecision.decisionId,
+              outcome: 'denied',
+              resolvedFrom: 'rearscreen',
+              resolvedAt: bridge.getNowMs(),
+            },
+          });
+          emitRearFx('decision_deny');
+        }
+        break;
+      case 'defer-decision':
+        if (activeDecision) {
+          ui.decisionOpen = false;
+          bridge.dispatch({
+            type: 'resolve_decision',
+            resolution: {
+              decisionId: activeDecision.decisionId,
+              outcome: 'deferred',
+              resolvedFrom: 'rearscreen',
+              resolvedAt: bridge.getNowMs(),
+            },
+          });
+        }
+        break;
+      case 'select-option':
+        if (activeDecision) {
+          ui.decisionOpen = false;
+          bridge.dispatch({
+            type: 'resolve_decision',
+            resolution: {
+              decisionId: activeDecision.decisionId,
+              outcome: 'selected',
+              selectedOptionId: btn.dataset.optionId,
+              resolvedFrom: 'rearscreen',
+              resolvedAt: bridge.getNowMs(),
+            },
+          });
+        }
+        break;
+    }
+  }
+
+  function bindPersistentInteractions(shell: RearAppShell): void {
+    const { rearCanvas: canvas, petSlot, clockBlock, sidebarMount } = shell;
+
+    bindPetGestures(petSlot);
+
+    // 轻点右侧时钟区：3.5 秒高亮四维状态速览并显示等级与昵称
+    clockBlock.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-act]')) {
+        return;
+      }
+      e.stopPropagation();
+      if (ui.aodMode) {
+        setAodMode(false);
+        return;
+      }
+      if (ui.editMode || ui.decisionOpen) return;
+      toggleStatsPeek();
+    });
+
+    canvas.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      const actEl = target?.closest<HTMLElement>('[data-act]');
+      if (actEl) {
+        e.stopPropagation();
+        handleRearActionClick(actEl, latestActiveDecision);
+        return;
+      }
+      if (target?.closest('[data-stop-prop="true"]')) {
+        e.stopPropagation();
+        return;
+      }
+      if (performance.now() - lastPetGestureAt < 350) return;
+      if (ui.aodMode) {
+        setAodMode(false);
+        return;
+      }
+      if (ui.editMode || ui.decisionOpen) return;
       ui.dockOpen = !ui.dockOpen;
       if (ui.dockOpen) scheduleDockAutoHide();
       render(bridge.getSnapshot(), bridge.getNowMs());
-      emitRearFx('hold_25', ui.dockOpen ? '照料栏' : undefined);
-      return;
+    });
+
+    canvas.addEventListener('pointerenter', () => {
+      cachedCanvasRect = canvas.getBoundingClientRect();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (ui.aodMode || e.pointerType === 'touch') return;
+      const rect = cachedCanvasRect ?? canvas.getBoundingClientRect();
+      cachedCanvasRect = rect;
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const lookX = ((e.clientX - rect.left) / rect.width - 0.5) * 100;
+      const lookY = ((e.clientY - rect.top) / rect.height - 0.5) * 100;
+      scheduleLookUpdate(lookX, lookY);
+    });
+    window.addEventListener('resize', () => {
+      cachedCanvasRect = null;
+    });
+
+    if (simulator && sidebarMount) {
+      simulator.bindSidebarEvents(sidebarMount, () => latestRenderedSnapshot);
     }
-
-    // 短促轻点：按头顶 / 脸颊 / 肚子三分区响应并累加连击
-    if (maxMove < 20) {
-      handlePetShortTap(relX, relY);
-    }
-  });
-
-  // 系统长按切壁纸或其他系统手势接管时会触发 pointercancel，干净复位不误触发
-  petSlot.addEventListener('pointercancel', resetPointer);
-  petSlot.addEventListener('pointerleave', () => {
-    petSlot.classList.remove('pressing');
-  });
-
-  petSlot.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (suppressNextClick) {
-      suppressNextClick = false;
-    }
-  });
-}
-
-function bindInteractions(snapshot: PocketPetSnapshot, activeDecision?: PendingDecision): void {
-  const canvas = document.getElementById('rearCanvas');
-  const petSlot = document.getElementById('petSlot');
-  const clockBlock = document.getElementById('clockBlock');
-
-  if (petSlot) {
-    bindPetGestures(petSlot);
   }
 
-  // 轻点右侧时钟区：3.5 秒按需浮现四维状态速览，保持常态极简大留白
-  clockBlock?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (ui.aodMode) {
-      ui.aodMode = false;
-      render(bridge.getSnapshot(), bridge.getNowMs());
-      return;
-    }
-    if (ui.editMode || ui.decisionOpen) return;
-    toggleStatsPeek();
-  });
-
-  canvas?.addEventListener('click', () => {
-    if (performance.now() - lastPetGestureAt < 350) return;
-    if (ui.aodMode) {
-      ui.aodMode = false;
-      render(bridge.getSnapshot(), bridge.getNowMs());
-      return;
-    }
-    if (ui.editMode || ui.decisionOpen) return;
-    ui.dockOpen = !ui.dockOpen;
-    if (ui.dockOpen) {
-      scheduleDockAutoHide();
+  function showPromotionCue(text: string): void {
+    if (ui.aodMode || ui.editMode) return;
+    ui.promotionText = text;
+    if (promotionCueTimer !== null) {
+      window.clearTimeout(promotionCueTimer);
     }
     render(bridge.getSnapshot(), bridge.getNowMs());
+    emitRearFx('level_up', undefined, { originPctX: 50, originPctY: 38, sparkCount: 8 });
+    promotionCueTimer = window.setTimeout(() => {
+      ui.promotionText = null;
+      promotionCueTimer = null;
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    }, 2600);
+  }
+
+  function announcePromotion(prev: PocketPetSnapshot, next: PocketPetSnapshot): void {
+    if (ui.aodMode || ui.editMode) return;
+    const stageUp = RIVE_STAGE_INDEX[next.pet.stage] > RIVE_STAGE_INDEX[prev.pet.stage];
+    const tierUp = (next.pet.ascensionTier ?? 0) > (prev.pet.ascensionTier ?? 0);
+    if (!stageUp && !tierUp) return;
+
+    const pathLabel = EVOLUTION_PATH_LABELS[next.pet.evolutionPath ?? 0];
+    const text = stageUp
+      ? next.pet.stage === 'adult'
+        ? `窑变成年 · ${pathLabel}`
+        : `阶段晋升 · ${STAGE_LABELS[next.pet.stage]}`
+      : `阶位晋升 · ${ASCENSION_TIER_LABELS[next.pet.ascensionTier ?? 0] ?? '初成'}`;
+    showPromotionCue(text);
+  }
+
+  function reactToRemoteMainAppDelta(
+    prev: PocketPetSnapshot,
+    next: PocketPetSnapshot,
+  ): void {
+    if (ui.aodMode || ui.editMode) return;
+    if (next.stats.hunger > prev.stats.hunger) {
+      setTemporaryFace('chomp', 1100);
+      render(next, bridge.getNowMs());
+      renderer?.triggerReaction('feed');
+      emitRearFx('care_feed', '主屏喂食 +30', { sparkCount: 4 });
+      return;
+    }
+    if (next.stats.hygiene > prev.stats.hygiene) {
+      setTemporaryFace('happy_squint', 1000);
+      render(next, bridge.getNowMs());
+      renderer?.triggerReaction('clean');
+      emitRearFx('care_clean', '主屏清洁', { sparkCount: 4 });
+      return;
+    }
+    if (next.stats.health > prev.stats.health) {
+      setTemporaryFace('happy_squint', 1000);
+      render(next, bridge.getNowMs());
+      renderer?.triggerReaction('headpat');
+      emitRearFx('care_feed', '主屏照料', { sparkCount: 4 });
+      return;
+    }
+    const expDelta = next.pet.exp - prev.pet.exp;
+    if (expDelta > 0 || next.stats.mood > prev.stats.mood) {
+      setTemporaryFace('happy_squint', 950);
+      render(next, bridge.getNowMs());
+      renderer?.triggerReaction(expDelta >= 15 ? 'hop' : 'headpat');
+      emitRearFx(
+        'pet_tap',
+        expDelta > 0 ? `主屏互动 +${expDelta} EXP` : '主屏互动',
+        { sparkCount: 3 },
+      );
+    }
+  }
+
+  bridge.subscribe((snapshot, nowMs, meta) => {
+    const prev = prevRenderedSnapshot;
+    prevRenderedSnapshot = snapshot;
+    render(snapshot, nowMs);
+    if (prev && !meta?.promotionPreview) {
+      announcePromotion(prev, snapshot);
+    }
+    if (meta?.promotionPreview) {
+      const tier = snapshot.pet.ascensionTier ?? 0;
+      showPromotionCue(`阶位晋升 · ${ASCENSION_TIER_LABELS[tier] ?? '初成'}`);
+    }
+    if (meta?.fromRemote && prev) {
+      reactToRemoteMainAppDelta(prev, snapshot);
+    }
   });
 
-  // 桌面端鼠标悬停时微调视线，不重建 DOM
-  canvas?.addEventListener('pointermove', (e) => {
-    if (ui.aodMode || e.pointerType === 'touch') return;
-    const rect = canvas.getBoundingClientRect();
-    ui.lookX = ((e.clientX - rect.left) / rect.width - 0.5) * 100;
-    ui.lookY = ((e.clientY - rect.top) / rect.height - 0.5) * 100;
-    renderer?.setLook(ui.lookX, ui.lookY);
-  });
-
-  document.querySelectorAll('[data-stop-prop="true"]').forEach((el) => {
-    el.addEventListener('click', (e) => e.stopPropagation());
-  });
-
-  // 绑定背屏动作按钮（全部短按交互，彻底避开小米系统长按壁纸编辑手势冲突）
-  document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((btn) => {
-    const act = btn.dataset.act;
-
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      switch (act) {
-        case 'arm-high-risk':
-          if (activeDecision && activeDecision.riskLevel === 'high') {
-            armHighRiskDecision(activeDecision.decisionId);
-          }
-          break;
-        case 'disarm-high-risk':
-          clearHighRiskArmState(true);
-          render(bridge.getSnapshot(), bridge.getNowMs());
-          break;
-        case 'confirm-high-risk':
-          if (
-            activeDecision &&
-            activeDecision.riskLevel === 'high' &&
-            ui.armedDecisionId === activeDecision.decisionId
-          ) {
-            clearHighRiskArmState(false);
-            ui.decisionOpen = false;
-            bridge.dispatch({
-              type: 'resolve_decision',
-              resolution: {
-                decisionId: activeDecision.decisionId,
-                outcome: 'approved',
-                resolvedFrom: 'rearscreen',
-                resolvedAt: bridge.getNowMs(),
-              },
-            });
-            emitRearFx('hold_confirm', '已锁定批准');
-          }
-          break;
-        case 'feed':
-          setTemporaryFace('chomp', 1100);
-          bridge.dispatch({ type: 'feed' });
-          renderer?.triggerReaction('feed');
-          emitRearFx('care_feed', '+30 饱食', { sparkCount: 4 });
-          scheduleDockAutoHide();
-          break;
-        case 'clean':
-          setTemporaryFace('happy_squint', 1000);
-          bridge.dispatch({ type: 'clean' });
-          renderer?.triggerReaction('clean');
-          emitRearFx('care_clean', '焕然一新', { sparkCount: 5 });
-          scheduleDockAutoHide();
-          break;
-        case 'medicine':
-          setTemporaryFace('happy_squint', 1000);
-          bridge.dispatch({ type: 'medicine' });
-          renderer?.triggerReaction('headpat');
-          emitRearFx('care_feed', '+40 健康', { sparkCount: 4 });
-          scheduleDockAutoHide();
-          break;
-        case 'work':
-          bridge.dispatch({
-            type: 'start_activity',
-            activityType: 'working',
-            label: '安静桌面打工中',
-            durationHours: 2,
-          });
-          ui.dockOpen = false;
-          render(bridge.getSnapshot(), bridge.getNowMs());
-          renderer?.triggerReaction('hop');
-          emitRearFx('pet_tap', '开始 2h 打工', { sparkCount: 3 });
-          break;
-        case 'collect_coins':
-          setTemporaryFace('happy_squint', 1000);
-          bridge.dispatch({ type: 'collect_coins' });
-          renderer?.triggerReaction('coin');
-          emitRearFx('coin_drop', '金币入袋', { sparkCount: 5 });
-          break;
-        case 'close-dock':
-          ui.dockOpen = false;
-          render(bridge.getSnapshot(), bridge.getNowMs());
-          break;
-        case 'open-decision':
-          emitRearFx('pet_tap');
-          ui.decisionOpen = true;
-          ui.dockOpen = false;
-          render(bridge.getSnapshot(), bridge.getNowMs());
-          break;
-        case 'approve-decision':
-          if (activeDecision) {
-            ui.decisionOpen = false;
-            bridge.dispatch({
-              type: 'resolve_decision',
-              resolution: {
-                decisionId: activeDecision.decisionId,
-                outcome: 'approved',
-                resolvedFrom: 'rearscreen',
-                resolvedAt: bridge.getNowMs(),
-              },
-            });
-            emitRearFx('coin_drop', '+20 金币');
-          }
-          break;
-        case 'deny-decision':
-          if (activeDecision) {
-            ui.decisionOpen = false;
-            bridge.dispatch({
-              type: 'resolve_decision',
-              resolution: {
-                decisionId: activeDecision.decisionId,
-                outcome: 'denied',
-                resolvedFrom: 'rearscreen',
-                resolvedAt: bridge.getNowMs(),
-              },
-            });
-            emitRearFx('decision_deny');
-          }
-          break;
-        case 'defer-decision':
-          if (activeDecision) {
-            ui.decisionOpen = false;
-            bridge.dispatch({
-              type: 'resolve_decision',
-              resolution: {
-                decisionId: activeDecision.decisionId,
-                outcome: 'deferred',
-                resolvedFrom: 'rearscreen',
-                resolvedAt: bridge.getNowMs(),
-              },
-            });
-          }
-          break;
-        case 'select-option':
-          if (activeDecision) {
-            ui.decisionOpen = false;
-            bridge.dispatch({
-              type: 'resolve_decision',
-              resolution: {
-                decisionId: activeDecision.decisionId,
-                outcome: 'selected',
-                selectedOptionId: btn.dataset.optionId,
-                resolvedFrom: 'rearscreen',
-                resolvedAt: bridge.getNowMs(),
-              },
-            });
-          }
-          break;
-      }
-    });
-  });
-
-  // 绑定右侧模拟调试器按钮
-  if (bridge instanceof SimulatorBridge) {
-    document.querySelectorAll<HTMLButtonElement>('[data-sim]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sim = btn.dataset.sim;
-        switch (sim) {
-          case 'preset-17pro':
-            bridge.setDevicePreset('mi17pro');
-            break;
-          case 'preset-17promax':
-            bridge.setDevicePreset('mi17promax');
-            break;
-          case 'toggle-cutout':
-            ui.showCutout = !ui.showCutout;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'toggle-safe':
-            ui.showSafeZone = !ui.showSafeZone;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'toggle-aod':
-            ui.aodMode = !ui.aodMode;
-            ui.dockOpen = false;
-            ui.decisionOpen = false;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'aod-shift':
-            ui.aodMode = true;
-            ui.aodShiftX = Math.floor(Math.random() * 13) - 6;
-            ui.aodShiftY = Math.floor(Math.random() * 13) - 6;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'ff-1':
-            bridge.fastForwardHours(1);
-            break;
-          case 'ff-4':
-            bridge.fastForwardHours(4);
-            break;
-          case 'ff-12':
-            bridge.fastForwardHours(12);
-            break;
-          case 'ff-48':
-            bridge.fastForwardHours(48);
-            break;
-          case 'dec-low':
-            bridge.injectDecision({
-              decisionId: `dec-low-${Date.now()}`,
-              source: 'Claude Code',
-              kind: 'approval',
-              riskLevel: 'low',
-              title: '运行单元测试套件？',
-              summary: '执行 pnpm test 验证离线状态机全部用例。',
-            });
-            ui.decisionOpen = true;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'dec-high':
-            bridge.injectDecision({
-              decisionId: `dec-high-${Date.now()}`,
-              source: 'Codex',
-              kind: 'approval',
-              riskLevel: 'high',
-              title: '推送 main 分支并构建？',
-              summary: '即将推送 3 个提交并触发生产构建流水线。',
-            });
-            ui.decisionOpen = true;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'dec-critical':
-            bridge.injectDecision({
-              decisionId: `dec-crit-${Date.now()}`,
-              source: 'T3 Code',
-              kind: 'approval',
-              riskLevel: 'critical',
-              title: '删除生产数据库快照？',
-              summary: '不可逆高风险操作，背屏仅提醒并禁止直接批准。',
-            });
-            ui.decisionOpen = true;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'dec-choice':
-            bridge.injectDecision({
-              decisionId: `dec-choice-${Date.now()}`,
-              source: 'T3 Code',
-              kind: 'choice',
-              riskLevel: 'medium',
-              title: '选择缓存失效策略',
-              summary: '当前接口响应偏慢，请拍板一种落地策略：',
-              options: [
-                { id: 'opt-ttl', label: '短 TTL 5 分钟', recommended: true },
-                { id: 'opt-event', label: '写操作主动清缓存' },
-                { id: 'opt-none', label: '暂不加缓存' },
-              ],
-            });
-            ui.decisionOpen = true;
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'toggle-agent':
-            bridge.toggleAgentWorking();
-            break;
-          case 'toggle-edit':
-            ui.editMode = !ui.editMode;
-            if (ui.editMode) {
-              ui.dockOpen = false;
-              ui.decisionOpen = false;
-              clearHighRiskArmState(false);
-            }
-            render(bridge.getSnapshot(), bridge.getNowMs());
-            break;
-          case 'stage-egg':
-          case 'stage-baby':
-          case 'stage-teen':
-          case 'stage-adult':
-            bridge.setGrowthPreview({ stage: sim.replace('stage-', '') as PetStage });
-            break;
-          case 'path-0':
-          case 'path-1':
-          case 'path-2':
-          case 'path-3':
-            bridge.setGrowthPreview({
-              evolutionPath: Number(sim.replace('path-', '')) as EvolutionPath,
-            });
-            break;
-          case 'tier-0':
-          case 'tier-1':
-          case 'tier-2':
-          case 'tier-3':
-            bridge.setGrowthPreview({ ascensionTier: Number(sim.replace('tier-', '')) });
-            break;
-          case 'trigger-promotion':
-            bridge.triggerPromotionPreview();
-            break;
-          case 'toggle-voice':
-            if (snapshot.voice.status === 'idle') {
-              bridge.setVoicePreview({
-                status: 'listening',
-                route: 'mac_mic',
-                silentSubtitleOnly: true,
-                transcript: '「帮我通过第一个方案，顺便给糯米喂点吃的」',
-              });
-            } else {
-              bridge.setVoicePreview({
-                status: 'idle',
-                transcript: undefined,
-                replyText: undefined,
-              });
-            }
-            break;
-          case 'reset':
-            ui.aodMode = false;
-            ui.editMode = false;
-            ui.dockOpen = false;
-            ui.decisionOpen = false;
-            clearHighRiskArmState(false);
-            bridge.reset();
-            break;
-        }
-      });
-    });
+  if (bridge.isMamlRuntime) {
+    const syncViewport = () => render(bridge.getSnapshot(), bridge.getNowMs());
+    window.addEventListener('resize', syncViewport);
+    window.requestAnimationFrame(syncViewport);
+    window.setTimeout(syncViewport, 250);
   }
-}
-
-let prevRenderedSnapshot: PocketPetSnapshot | null = null;
-
-/** 阶段 / 阶位跃迁时，在背屏右侧安全区轻量提示并配合一次升级触觉 */
-function announcePromotion(prev: PocketPetSnapshot, next: PocketPetSnapshot): void {
-  if (ui.aodMode || ui.editMode) return;
-  const stageUp = RIVE_STAGE_INDEX[next.pet.stage] > RIVE_STAGE_INDEX[prev.pet.stage];
-  const tierUp = (next.pet.ascensionTier ?? 0) > (prev.pet.ascensionTier ?? 0);
-  if (!stageUp && !tierUp) return;
-
-  const pathLabel = EVOLUTION_PATH_LABELS[next.pet.evolutionPath ?? 0];
-  const text = stageUp
-    ? next.pet.stage === 'adult'
-      ? `窑变成年 · ${pathLabel}`
-      : `阶段晋升 · ${STAGE_LABELS[next.pet.stage]}`
-    : `阶位晋升 · ${TIER_LABELS[next.pet.ascensionTier ?? 0] ?? '初成'}`;
-  showPromotionCue(text);
-}
-
-function showPromotionCue(text: string): void {
-  // AOD 息屏与系统壁纸编辑态不叠加任何演出元素，避免干扰防烧屏与系统手势
-  if (ui.aodMode || ui.editMode) return;
-  ui.promotionText = text;
-  if (promotionCueTimer !== null) {
-    window.clearTimeout(promotionCueTimer);
-  }
-  render(bridge.getSnapshot(), bridge.getNowMs());
-  emitRearFx('level_up', undefined, { originPctX: 50, originPctY: 38, sparkCount: 8 });
-  promotionCueTimer = window.setTimeout(() => {
-    ui.promotionText = null;
-    promotionCueTimer = null;
-    render(bridge.getSnapshot(), bridge.getNowMs());
-  }, 2600);
-}
-
-function reactToRemoteMainAppDelta(
-  prev: PocketPetSnapshot,
-  next: PocketPetSnapshot,
-): void {
-  if (ui.aodMode || ui.editMode) return;
-  if (next.stats.hunger > prev.stats.hunger) {
-    setTemporaryFace('chomp', 1100);
-    render(next, bridge.getNowMs());
-    renderer?.triggerReaction('feed');
-    emitRearFx('care_feed', '主屏喂食 +30', { sparkCount: 4 });
-    return;
-  }
-  if (next.stats.hygiene > prev.stats.hygiene) {
-    setTemporaryFace('happy_squint', 1000);
-    render(next, bridge.getNowMs());
-    renderer?.triggerReaction('clean');
-    emitRearFx('care_clean', '主屏清洁', { sparkCount: 4 });
-    return;
-  }
-  if (next.stats.health > prev.stats.health) {
-    setTemporaryFace('happy_squint', 1000);
-    render(next, bridge.getNowMs());
-    renderer?.triggerReaction('headpat');
-    emitRearFx('care_feed', '主屏照料', { sparkCount: 4 });
-    return;
-  }
-  const expDelta = next.pet.exp - prev.pet.exp;
-  if (expDelta > 0 || next.stats.mood > prev.stats.mood) {
-    setTemporaryFace('happy_squint', 950);
-    render(next, bridge.getNowMs());
-    renderer?.triggerReaction(expDelta >= 15 ? 'hop' : 'headpat');
-    emitRearFx(
-      'pet_tap',
-      expDelta > 0 ? `主屏互动 +${expDelta} EXP` : '主屏互动',
-      { sparkCount: 3 },
-    );
-  }
-}
-
-bridge.subscribe((snapshot, nowMs, meta) => {
-  const prev = prevRenderedSnapshot;
-  prevRenderedSnapshot = snapshot;
-  render(snapshot, nowMs);
-  if (prev && !meta?.promotionPreview) {
-    announcePromotion(prev, snapshot);
-  }
-  if (meta?.promotionPreview) {
-    const tier = snapshot.pet.ascensionTier ?? 0;
-    showPromotionCue(`阶位晋升 · ${TIER_LABELS[tier] ?? '初成'}`);
-  }
-  if (meta?.fromRemote && prev) {
-    reactToRemoteMainAppDelta(prev, snapshot);
-  }
-});
-
-if (bridge.isMamlRuntime) {
-  const syncViewport = () => render(bridge.getSnapshot(), bridge.getNowMs());
-  window.addEventListener('resize', syncViewport);
-  window.requestAnimationFrame(syncViewport);
-  window.setTimeout(syncViewport, 250);
 }

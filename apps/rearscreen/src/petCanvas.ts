@@ -1,4 +1,10 @@
-import { RIVE_MOOD_INDEX, RIVE_STAGE_INDEX, type PetMoodExpression, type PetStage } from '@pocket-pet/protocol';
+import {
+  ACCESSORY_SLOT_MAX,
+  RIVE_MOOD_INDEX,
+  RIVE_STAGE_INDEX,
+  type PetMoodExpression,
+  type PetStage,
+} from '@pocket-pet/protocol';
 
 /**
  * 与 docs/TECH_STACK.md 与 design/pet-concepts/youwan-rive-spec.md 严格一致的
@@ -15,7 +21,7 @@ export interface PetStateMachineInputs {
   evolutionPath: number;
   /** 阶位 0~3（初成 / 釉华 / 器灵 / 传世），仅驱动克制光韵 */
   ascensionTier: number;
-  /** 模块化微配饰槽位：head 0~2 / face 0~1 / neck 0~3 */
+  /** 模块化服饰与微配饰槽位：head 0~4 / face 0~3 / neck 0~5 */
   accHead: number;
   accFace: number;
   accNeck: number;
@@ -27,7 +33,7 @@ function clampInt(value: number | undefined, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-/** 背屏宠物可触发的丰富短时动作类型 */
+/** 背屏宠物可触发的丰富短时动作类型（与主屏 PetReactionKind 对齐） */
 export type PetReactionKind =
   | 'headpat'
   | 'cheek_left'
@@ -39,10 +45,28 @@ export type PetReactionKind =
   | 'toss'
   | 'feed'
   | 'clean'
-  | 'coin';
+  | 'coin'
+  | 'stretch'
+  | 'dance'
+  | 'roll'
+  | 'bow'
+  | 'fluff'
+  | 'peek';
 
 /** 交互瞬间临时表情覆盖（不修改权威状态机，定时柔和恢复） */
-export type PetFaceOverride = 'happy_squint' | 'shy' | 'wow' | 'purr' | 'chomp' | null;
+export type PetFaceOverride =
+  | 'happy_squint'
+  | 'shy'
+  | 'wow'
+  | 'purr'
+  | 'chomp'
+  | 'sparkle'
+  | 'wink'
+  | 'proud'
+  | 'drowsy'
+  | 'dizzy'
+  | 'cozy'
+  | null;
 
 const REACTION_CLASSES: Record<PetReactionKind, string> = {
   headpat: 'anim-headpat',
@@ -56,6 +80,12 @@ const REACTION_CLASSES: Record<PetReactionKind, string> = {
   feed: 'anim-feed',
   clean: 'anim-clean',
   coin: 'anim-coin',
+  stretch: 'anim-stretch',
+  dance: 'anim-dance',
+  roll: 'anim-roll',
+  bow: 'anim-bow',
+  fluff: 'anim-fluff',
+  peek: 'anim-peek',
 };
 
 const REACTION_DURATION_MS: Record<PetReactionKind, number> = {
@@ -70,6 +100,12 @@ const REACTION_DURATION_MS: Record<PetReactionKind, number> = {
   feed: 680,
   clean: 700,
   coin: 660,
+  stretch: 920,
+  dance: 860,
+  roll: 840,
+  bow: 760,
+  fluff: 780,
+  peek: 800,
 };
 
 const ALL_REACTION_CLASS_NAMES = Object.values(REACTION_CLASSES);
@@ -94,9 +130,9 @@ export function buildRiveInputs(params: {
     lookY: params.lookY ?? 0,
     evolutionPath: clampInt(params.evolutionPath, 0, 3),
     ascensionTier: clampInt(params.ascensionTier, 0, 3),
-    accHead: clampInt(params.accessories?.head, 0, 2),
-    accFace: clampInt(params.accessories?.face, 0, 1),
-    accNeck: clampInt(params.accessories?.neck, 0, 3),
+    accHead: clampInt(params.accessories?.head, 0, ACCESSORY_SLOT_MAX.head),
+    accFace: clampInt(params.accessories?.face, 0, ACCESSORY_SLOT_MAX.face),
+    accNeck: clampInt(params.accessories?.neck, 0, ACCESSORY_SLOT_MAX.neck),
   };
 }
 
@@ -136,15 +172,18 @@ const ADULT_PALETTES: Record<number, AdultPalette> = {
 };
 
 /**
- * 釉丸（Youwan · 瓷釉银喉团雀）定稿背屏渲染器
+ * 釉丸（Youwan · 瓷釉银喉团雀）定稿背屏 SVG 矢量渲染器
  * 严格遵循 design/pet-concepts/youwan-rive-spec.md 双底光影 Tokens、4 成长阶段、9 表情与 4.2% 亮像素 AOD 线稿规范。
  */
-export class PlaceholderPetRenderer {
+export class CeramicSvgPetRenderer {
   private container: HTMLElement;
   private inputs: PetStateMachineInputs;
   private expression: PetMoodExpression = 'idle';
   private faceOverride: PetFaceOverride = null;
   private reactionTimeoutId: number | null = null;
+  private lastSvgSignature = '';
+  private cachedSvgEl: SVGElement | null = null;
+  private cachedEyesGroup: SVGGElement | null = null;
 
   constructor(
     container: HTMLElement,
@@ -153,10 +192,29 @@ export class PlaceholderPetRenderer {
     faceOverride: PetFaceOverride = null,
   ) {
     this.container = container;
-    this.inputs = initial;
+    this.inputs = { ...initial };
     this.expression = expression;
     this.faceOverride = faceOverride;
     this.render();
+  }
+
+  private buildSvgSignature(
+    expression: PetMoodExpression,
+    inputs: PetStateMachineInputs,
+    faceOverride: PetFaceOverride,
+  ): string {
+    return [
+      expression,
+      faceOverride ?? '',
+      inputs.stage,
+      inputs.isDarkCanvas ? 1 : 0,
+      inputs.isAod ? 1 : 0,
+      inputs.evolutionPath,
+      inputs.ascensionTier,
+      inputs.accHead,
+      inputs.accFace,
+      inputs.accNeck,
+    ].join('|');
   }
 
   update(
@@ -164,9 +222,20 @@ export class PlaceholderPetRenderer {
     inputs: PetStateMachineInputs,
     faceOverride: PetFaceOverride = null,
   ): void {
+    const nextSig = this.buildSvgSignature(expression, inputs, faceOverride);
+    const lookChanged =
+      inputs.lookX !== this.inputs.lookX || inputs.lookY !== this.inputs.lookY;
     this.expression = expression;
-    this.inputs = inputs;
+    this.inputs = { ...inputs };
     this.faceOverride = faceOverride;
+
+    // 视觉结构未变时零 innerHTML 重建，保留正在播放的呼吸/摇尾/拍打 CSS 动画
+    if (nextSig === this.lastSvgSignature) {
+      if (lookChanged) {
+        this.setLook(inputs.lookX, inputs.lookY);
+      }
+      return;
+    }
     this.render();
   }
 
@@ -174,8 +243,11 @@ export class PlaceholderPetRenderer {
   setLook(lookX: number, lookY: number): void {
     this.inputs.lookX = lookX;
     this.inputs.lookY = lookY;
-    const eyesGroup = this.container.querySelector('#petEyes') as SVGGElement | null;
+    const eyesGroup =
+      this.cachedEyesGroup ??
+      (this.container.querySelector('#petEyes') as SVGGElement | null);
     if (!eyesGroup) return;
+    this.cachedEyesGroup = eyesGroup;
     const dx = Math.max(-7, Math.min(7, lookX * 0.07));
     const dy = Math.max(-4.5, Math.min(4.5, lookY * 0.045));
     eyesGroup.setAttribute('transform', `translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`);
@@ -183,10 +255,13 @@ export class PlaceholderPetRenderer {
 
   /** 触发背屏丰富物理动画（摸头、戳脸、弹肚、撒娇跳、转圈、蹭蹭、抛起、喂食、清洁等） */
   triggerReaction(kind: PetReactionKind): void {
-    const svg = this.container.querySelector('.pet-figure');
+    const svg =
+      this.cachedSvgEl ??
+      (this.container.querySelector('.pet-figure') as SVGElement | null);
     if (!svg) return;
+    this.cachedSvgEl = svg;
     svg.classList.remove(...ALL_REACTION_CLASS_NAMES);
-    void (svg as HTMLElement).offsetWidth;
+    void (svg as unknown as HTMLElement).offsetWidth;
     const cls = REACTION_CLASSES[kind];
     svg.classList.add(cls);
 
@@ -199,18 +274,23 @@ export class PlaceholderPetRenderer {
     }, REACTION_DURATION_MS[kind]);
   }
 
-  triggerPulse(kind: 'tap' | 'feed'): void {
-    this.triggerReaction(kind === 'feed' ? 'feed' : 'belly');
-  }
-
   private render(): void {
+    this.lastSvgSignature = this.buildSvgSignature(
+      this.expression,
+      this.inputs,
+      this.faceOverride,
+    );
+    this.cachedSvgEl = null;
+    this.cachedEyesGroup = null;
     if (this.inputs.isAod) {
       this.container.innerHTML = this.renderAodLineArt();
+      this.cachedSvgEl = this.container.querySelector('.pet-figure') as SVGElement | null;
       return;
     }
 
     if (this.inputs.stage === 0) {
       this.container.innerHTML = this.renderEggStage();
+      this.cachedSvgEl = this.container.querySelector('.pet-figure') as SVGElement | null;
       return;
     }
 
@@ -232,16 +312,24 @@ export class PlaceholderPetRenderer {
       this.expression === 'listening' ||
       this.expression === 'speaking';
     const blushOpacity =
-      this.faceOverride === 'shy' || this.faceOverride === 'purr'
+      this.faceOverride === 'shy' ||
+      this.faceOverride === 'purr' ||
+      this.faceOverride === 'cozy'
         ? '0.62'
-        : this.faceOverride === 'happy_squint' || this.expression === 'happy'
+        : this.faceOverride === 'happy_squint' ||
+            this.faceOverride === 'wink' ||
+            this.faceOverride === 'proud' ||
+            this.expression === 'happy'
           ? '0.48'
           : '0.34';
     const bodyAnimClass = isSick ? 'pet-breathe pet-sick-shiver' : 'pet-breathe';
 
     // 根据情绪与阶段选择翅膀与羽冠形态（与 youwan-spec-v1.html 保持几何一致）
     const leftWingPath =
-      this.expression === 'happy' || this.faceOverride === 'happy_squint'
+      this.expression === 'happy' ||
+      this.faceOverride === 'happy_squint' ||
+      this.faceOverride === 'proud' ||
+      this.faceOverride === 'sparkle'
         ? 'M -45 -8 C -72 -16 -76 8 -54 20 C -44 24 -36 12 -38 0 Z'
         : isSick
           ? 'M -42 -2 C -54 12 -46 34 -26 32 C -20 30 -24 14 -32 4 Z'
@@ -250,9 +338,14 @@ export class PlaceholderPetRenderer {
             : 'M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z';
 
     const rightWingPath =
-      this.expression === 'happy' || this.faceOverride === 'happy_squint'
+      this.expression === 'happy' ||
+      this.faceOverride === 'happy_squint' ||
+      this.faceOverride === 'proud' ||
+      this.faceOverride === 'sparkle'
         ? 'M 45 -8 C 72 -16 76 8 54 20 C 44 24 36 12 38 0 Z'
-        : this.expression === 'waiting_decision' || this.expression === 'speaking'
+        : this.expression === 'waiting_decision' ||
+            this.expression === 'speaking' ||
+            this.faceOverride === 'wink'
           ? 'M 46 -8 C 68 -12 72 10 52 22 C 42 26 36 14 38 2 Z'
           : isSick
             ? 'M 42 -2 C 54 12 46 34 26 32 C 20 30 24 14 32 4 Z'
@@ -289,16 +382,15 @@ export class PlaceholderPetRenderer {
         ? ''
         : this.inputs.stage === 2
           ? '<g class="pet-tuft"><path d="M -6 -52 C -10 -66 4 -68 5 -52 Z" fill="url(#ywBody)"/></g>'
-          : this.inputs.stage >= 3
-            ? this.renderAdultHeadpiece(path)
-            : '<g class="pet-tuft"><path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#ywBody)"/></g>';
+          : this.renderAdultHeadpiece(path);
 
     const adultChestHtml =
       this.inputs.stage >= 3 ? this.renderAdultChest(path) : '';
     const ascensionAuraHtml =
       this.inputs.stage >= 3 ? this.renderAscensionAura(this.inputs.ascensionTier) : '';
+    // 与主屏一致：破壳（stage >= 1）后即可佩戴并展示服饰与微配饰
     const accessoriesHtml =
-      this.inputs.stage >= 3 ? this.renderAccessories() : '';
+      this.inputs.stage >= 1 ? this.renderAccessories() : '';
     const bodyPath =
       path === 3
         ? 'M -62 8 C -62 -30 -36 -48 0 -48 C 36 -48 62 -30 62 8 C 62 40 38 50 0 50 C -38 50 -62 40 -62 8 Z'
@@ -345,6 +437,31 @@ export class PlaceholderPetRenderer {
             <stop offset="65%" stop-color="#D97736" stop-opacity="0.06"/>
             <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
           </radialGradient>
+          <!-- 高定微配饰材质：拉丝香槟钛金 / 暖燕麦羊绒 / 黑陶 -->
+          <linearGradient id="ywTitanium" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#F7EEDD"/>
+            <stop offset="48%" stop-color="#D9C6A7"/>
+            <stop offset="100%" stop-color="#A88E6B"/>
+          </linearGradient>
+          <linearGradient id="ywTitaniumDark" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#B9A585"/>
+            <stop offset="100%" stop-color="#7E694C"/>
+          </linearGradient>
+          <radialGradient id="ywBeret" cx="30%" cy="16%" r="86%">
+            <stop offset="0%" stop-color="#F7EFE1"/>
+            <stop offset="52%" stop-color="#E0D2BA"/>
+            <stop offset="100%" stop-color="#B7A182"/>
+          </radialGradient>
+          <linearGradient id="ywScarf" x1="10%" y1="0%" x2="90%" y2="100%">
+            <stop offset="0%" stop-color="#F0E6D4"/>
+            <stop offset="55%" stop-color="#DCCDB4"/>
+            <stop offset="100%" stop-color="#BBA687"/>
+          </linearGradient>
+          <radialGradient id="ywInkOrb" cx="32%" cy="24%" r="76%">
+            <stop offset="0%" stop-color="#4A443F"/>
+            <stop offset="55%" stop-color="#2A2724"/>
+            <stop offset="100%" stop-color="#131211"/>
+          </radialGradient>
         </defs>
 
         <!-- 底部暖琥珀漫反射光斑 -->
@@ -390,6 +507,8 @@ export class PlaceholderPetRenderer {
         </g>
       </svg>
     `;
+    this.cachedSvgEl = this.container.querySelector('.pet-figure') as SVGElement | null;
+    this.cachedEyesGroup = this.container.querySelector('#petEyes') as SVGGElement | null;
   }
 
   /** stage=0：暖釉瓷蛋（裂纹透出暖琥珀微光） */
@@ -432,12 +551,28 @@ export class PlaceholderPetRenderer {
       this.expression === 'waiting_decision' || this.expression === 'listening'
         ? '<circle class="pet-work-dot" cx="2" cy="-84" r="14" fill="none" stroke="#E58B42" stroke-opacity="0.55" stroke-width="1.8"/>'
         : '';
+    // 按 youwan-rive-spec.md §4.1：listening 三弧微声波 / speaking 三点极简微符
+    const sideCue =
+      this.expression === 'listening'
+        ? `<g class="pet-voice-wave" fill="none" stroke="#D97736" stroke-linecap="round">
+             <path d="M 42 -60 A 9 9 0 0 1 48 -48" stroke-width="1.7" stroke-opacity="0.82"/>
+             <path d="M 46 -64 A 14 14 0 0 1 55 -45" stroke-width="1.6" stroke-opacity="0.6"/>
+             <path d="M 50 -68 A 19 19 0 0 1 62 -42" stroke-width="1.5" stroke-opacity="0.38"/>
+           </g>`
+        : this.expression === 'speaking'
+          ? `<g class="pet-voice-dots" fill="#D97736">
+               <circle cx="38" cy="-54" r="2.2" fill-opacity="0.86"/>
+               <circle cx="46" cy="-58" r="2.6" fill-opacity="0.92"/>
+               <circle cx="54" cy="-53" r="2.2" fill-opacity="0.72"/>
+             </g>`
+          : '';
     return `
       <g class="pet-signal-orb">
         <circle cx="2" cy="-84" r="22" fill="url(#ywOrbGlow)"/>
         ${pulseRing}
         <circle class="pet-work-dot" cx="2" cy="-84" r="6.8" fill="url(#ywOrb)"/>
         <ellipse cx="0.2" cy="-86.2" rx="2.1" ry="1.1" fill="#FFF4E2" fill-opacity="0.88" transform="rotate(-20 0.2 -86.2)"/>
+        ${sideCue}
       </g>
     `;
   }
@@ -470,17 +605,83 @@ export class PlaceholderPetRenderer {
       `;
     };
 
-    if (this.faceOverride === 'purr') {
+    if (this.faceOverride === 'purr' || this.faceOverride === 'cozy') {
+      const heartCue =
+        this.faceOverride === 'cozy'
+          ? '<path d="M 38 -15 C 33 -19 34 -24 38 -20 C 42 -24 43 -19 38 -15 Z" fill="#D97736" fill-opacity="0.88"/>'
+          : '';
       return `
         <g id="petEyes" transform="translate(${(dx * 0.4).toFixed(1)}, ${(dy * 0.4).toFixed(1)})">
           <path d="M -30 -5 Q -21 -13 -12 -5" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
           <path d="M 12 -5 Q 21 -13 30 -5" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+          ${heartCue}
           ${renderBeak('happy')}
         </g>
       `;
     }
 
-    if (this.faceOverride === 'happy_squint' || this.expression === 'happy') {
+    if (this.faceOverride === 'proud') {
+      return `
+        <g id="petEyes" transform="translate(${(dx * 0.4).toFixed(1)}, ${(dy * 0.4).toFixed(1)})">
+          <path d="M -29 -4 Q -21 -12 -13 -4" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M 13 -4 Q 21 -12 29 -4" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M -27 -14 Q -21 -18 -15 -14.5" fill="none" stroke="#262220" stroke-opacity="0.76" stroke-width="2" stroke-linecap="round"/>
+          <path d="M 15 -14.5 Q 21 -18 27 -14" fill="none" stroke="#262220" stroke-opacity="0.76" stroke-width="2" stroke-linecap="round"/>
+          ${renderBeak('happy')}
+        </g>
+      `;
+    }
+
+    if (this.faceOverride === 'wink') {
+      return `
+        <g id="petEyes" transform="translate(${(dx * 0.5).toFixed(1)}, ${(dy * 0.5).toFixed(1)})">
+          <circle cx="-21" cy="-6" r="${eyeRadius}" fill="url(#ywEye)"/>
+          <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+          <circle cx="-18.8" cy="-3.6" r="0.95" fill="#FFFFFF" fill-opacity="0.52"/>
+          <path d="M 13 -4.5 Q 21 -12.5 29 -4.5" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
+          ${renderBeak('happy')}
+        </g>
+      `;
+    }
+
+    if (this.faceOverride === 'sparkle') {
+      return `
+        <g id="petEyes" transform="translate(${dx.toFixed(1)}, ${dy.toFixed(1)})">
+          <circle cx="-21" cy="-6" r="8.6" fill="url(#ywEye)"/>
+          <path d="M -22.5 -12.2 Q -21.3 -9 -18.2 -7.8 Q -21.3 -6.6 -22.5 -3.4 Q -23.7 -6.6 -26.8 -7.8 Q -23.7 -9 -22.5 -12.2 Z" fill="#FFF8EE"/>
+          <circle cx="-18.6" cy="-3.4" r="1.2" fill="#F9C98E"/>
+          <circle cx="21" cy="-6" r="8.6" fill="url(#ywEye)"/>
+          <path d="M 19.5 -12.2 Q 20.7 -9 23.8 -7.8 Q 20.7 -6.6 19.5 -3.4 Q 18.3 -6.6 15.2 -7.8 Q 18.3 -9 19.5 -12.2 Z" fill="#FFF8EE"/>
+          <circle cx="23.4" cy="-3.4" r="1.2" fill="#F9C98E"/>
+          ${renderBeak('happy')}
+        </g>
+      `;
+    }
+
+    if (this.faceOverride === 'dizzy') {
+      return `
+        <g id="petEyes" transform="translate(${(dx * 0.4).toFixed(1)}, ${(dy * 0.4).toFixed(1)})">
+          <path d="M -21 -6 m -1 0 a 1.5 1.5 0 1 1 3 0 a 3.4 3.4 0 1 1 -6.8 0 a 5.4 5.4 0 1 1 10.6 0" fill="none" stroke="#262220" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M 21 -6 m 1 0 a 1.5 1.5 0 1 0 -3 0 a 3.4 3.4 0 1 0 6.8 0 a 5.4 5.4 0 1 0 -10.6 0" fill="none" stroke="#262220" stroke-width="2.1" stroke-linecap="round"/>
+          ${renderBeak('small')}
+        </g>
+      `;
+    }
+
+    if (this.faceOverride === 'drowsy') {
+      return `
+        <g id="petEyes">
+          <path d="M -28.5 -7.5 Q -21 -2.5 -13.5 -7.5" fill="none" stroke="#262220" stroke-width="2.8" stroke-linecap="round"/>
+          <path d="M 13.5 -7.5 Q 21 -2.5 28.5 -7.5" fill="none" stroke="#262220" stroke-width="2.8" stroke-linecap="round"/>
+          ${renderBeak('open')}
+        </g>
+      `;
+    }
+
+    if (
+      this.faceOverride === 'happy_squint' ||
+      (this.faceOverride === null && this.expression === 'happy')
+    ) {
       return `
         <g id="petEyes" transform="translate(${(dx * 0.4).toFixed(1)}, ${(dy * 0.4).toFixed(1)})">
           <path d="M -29 -4 Q -21 -12 -13 -4" fill="none" stroke="#262220" stroke-width="3.2" stroke-linecap="round"/>
@@ -546,16 +747,27 @@ export class PlaceholderPetRenderer {
 
     const beakMode =
       this.expression === 'hungry' || this.expression === 'speaking' ? 'open' : 'normal';
+    const isWorking = this.expression === 'working';
+    const isHungry = this.expression === 'hungry';
+    const isWaiting = this.expression === 'waiting_decision';
+    const hiShiftX = isWaiting ? 1.8 : -2.4;
+    const hiShiftY = isWaiting ? -2.9 : -2.6;
+    const extraEyesCue = isWorking
+      ? '<path d="M -27.5 -16.8 L -15.5 -14.8 M 27.5 -16.8 L 15.5 -14.8" fill="none" stroke="#2B2623" stroke-opacity="0.82" stroke-width="2" stroke-linecap="round"/>'
+      : isHungry
+        ? '<path d="M -25.5 -2.2 Q -21 0.8 -16.5 -2.2 M 16.5 -2.2 Q 21 0.8 25.5 -2.2" fill="none" stroke="#FFF6EB" stroke-opacity="0.65" stroke-width="1.5" stroke-linecap="round"/>'
+        : '';
 
     return `
       <g id="petEyes" transform="translate(${dx.toFixed(1)}, ${dy.toFixed(1)})">
         <g class="pet-eyes-blink">
-          <circle cx="-21" cy="-6" r="${eyeRadius}" fill="url(#ywEye)"/>
-          <circle cx="-23.4" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+          <circle cx="-21" cy="-6" r="${isHungry ? (eyeRadius + 0.8).toFixed(1) : eyeRadius}" fill="url(#ywEye)"/>
+          <circle cx="${(-21 + hiShiftX).toFixed(1)}" cy="${(-6 + hiShiftY).toFixed(1)}" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
           <circle cx="-18.8" cy="-3.6" r="0.95" fill="#FFFFFF" fill-opacity="0.5"/>
-          <circle cx="21" cy="-6" r="${eyeRadius}" fill="url(#ywEye)"/>
-          <circle cx="18.6" cy="-8.6" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
+          <circle cx="21" cy="-6" r="${isHungry ? (eyeRadius + 0.8).toFixed(1) : eyeRadius}" fill="url(#ywEye)"/>
+          <circle cx="${(21 + hiShiftX).toFixed(1)}" cy="${(-6 + hiShiftY).toFixed(1)}" r="2.5" fill="#FFFFFF" fill-opacity="0.95"/>
           <circle cx="23.2" cy="-3.6" r="0.95" fill="#FFFFFF" fill-opacity="0.5"/>
+          ${extraEyesCue}
         </g>
         ${renderBeak(beakMode)}
       </g>
@@ -638,62 +850,170 @@ export class PlaceholderPetRenderer {
     return `<g class="pet-ascension-aura">${rings}${dust}</g>`;
   }
 
-  /** 模块化微配饰（仅成年阶段），材质限定拉丝钛金 / 暖燕麦 / 暖琥珀 */
+  /**
+   * 模块化微配饰（仅成年阶段）：高定立体 SVG 分件，材质限定拉丝香槟钛金 / 暖燕麦羊绒 / 暖琥珀。
+   * 几何取自 design/pet-concepts/promotion-redesign-v1.html 第 03 区块，单文件体量保持轻量。
+   */
   private renderAccessories(): string {
     const { accHead, accFace, accNeck } = this.inputs;
     const parts: string[] = [];
 
     if (accNeck === 1) {
+      // 交叠垂尾针织微围巾 + 高光琥珀铃
       parts.push(`
         <g class="pet-acc-neck">
-          <path d="M -34 24 Q 0 36 34 24" fill="none" stroke="#E0D3BE" stroke-width="8" stroke-linecap="round"/>
-          <circle cx="20" cy="33" r="4" fill="url(#ywOrb)"/>
+          <path d="M -38 22 Q 0 38 38 22" fill="none" stroke="#1C1B1A" stroke-opacity="0.14" stroke-width="11" stroke-linecap="round" transform="translate(0, 3)"/>
+          <path d="M -37 22 C -18 33 18 33 37 22 C 39 28 36 33 30 34 C 14 40 -14 40 -30 34 C -36 33 -39 28 -37 22 Z" fill="url(#ywScarf)"/>
+          <path d="M -22 28 Q -18 34 -20 37 M -8 31 Q -6 36 -8 39 M 8 31 Q 6 36 8 39 M 22 28 Q 18 34 20 37" fill="none" stroke="#B6A082" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round"/>
+          <path d="M 14 31 C 22 33 27 42 23 49 C 18 51 12 46 11 36 Z" fill="url(#ywScarf)" stroke="#C6B296" stroke-width="0.6"/>
+          <line x1="16" y1="43" x2="21" y2="45" stroke="#B6A082" stroke-opacity="0.55" stroke-width="1" stroke-linecap="round"/>
+          <circle cx="15" cy="34" r="2.2" fill="none" stroke="#C5AE8A" stroke-width="1.2"/>
+          <circle cx="15" cy="39.5" r="5.2" fill="url(#ywOrb)"/>
+          <ellipse cx="13.2" cy="37.5" rx="1.6" ry="1" fill="#FFFFFF" fill-opacity="0.72" transform="rotate(-25 13.2 37.5)"/>
+          <path d="M 12.2 41.2 Q 15 42.6 17.8 41.2" fill="none" stroke="#7A350E" stroke-width="1.1" stroke-linecap="round"/>
         </g>
       `);
     } else if (accNeck === 2) {
+      // 柔弧编织细绳 + 金属扣 + 立体高光琥珀坠
       parts.push(`
         <g class="pet-acc-neck">
-          <path d="M -16 26 L 0 44 L 16 26" fill="none" stroke="#E8DFD0" stroke-opacity="0.95" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="0" cy="47" r="3.4" fill="url(#ywOrb)"/>
+          <path d="M -24 23 Q 0 43 24 23" fill="none" stroke="#1C1B1A" stroke-opacity="0.12" stroke-width="2.4" stroke-linecap="round" transform="translate(0, 2)"/>
+          <path d="M -24 23 Q 0 42 24 23" fill="none" stroke="#D5C7B2" stroke-width="1.7" stroke-linecap="round"/>
+          <rect x="-2.1" y="34.5" width="4.2" height="3.2" rx="1.2" fill="url(#ywTitanium)"/>
+          <circle cx="0" cy="42.5" r="5" fill="url(#ywOrb)"/>
+          <ellipse cx="-1.6" cy="40.6" rx="1.5" ry="1" fill="#FFFFFF" fill-opacity="0.76" transform="rotate(-28 -1.6 40.6)"/>
         </g>
       `);
     } else if (accNeck === 3) {
+      // 圆润鼓胀双瓣迷你领结（黑陶 + 暖琥珀）+ 中央束带结
       parts.push(`
         <g class="pet-acc-neck">
-          <path d="M 0 30 L -16 22 L -16 38 Z" fill="#2E2A26"/>
-          <path d="M 0 30 L 16 22 L 16 38 Z" fill="#D97736"/>
-          <circle cx="0" cy="30" r="2.6" fill="#F3C38E"/>
+          <ellipse cx="0" cy="32.5" rx="16" ry="6.5" fill="#1C1B1A" fill-opacity="0.14"/>
+          <path d="M -2 29 C -10 21 -20 22 -19 30 C -20 38 -10 39 -2 31 Z" fill="url(#ywInkOrb)"/>
+          <path d="M 2 29 C 10 21 20 22 19 30 C 20 38 10 39 2 31 Z" fill="url(#ywOrb)"/>
+          <path d="M -13 28 Q -8 30 -13 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1" stroke-linecap="round"/>
+          <path d="M 13 28 Q 8 30 13 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1" stroke-linecap="round"/>
+          <rect x="-3.6" y="26.2" width="7.2" height="7.6" rx="3.2" fill="url(#ywTitanium)" stroke="#1C1B1A" stroke-opacity="0.18" stroke-width="0.6"/>
+        </g>
+      `);
+    } else if (accNeck === 4) {
+      // 暖燕麦羊绒圆肩小披肩 + 领口折领 + 暖琥珀牛角扣
+      parts.push(`
+        <g class="pet-acc-neck">
+          <path d="M -46 43 C -42 26 -24 20 0 20 C 24 20 42 26 46 43 C 32 51 14 52 2 47 L 0 32 L -2 47 C -14 52 -32 51 -46 43 Z" fill="url(#ywScarf)" stroke="#B8A385" stroke-width="0.9"/>
+          <path d="M -26 21 C -16 28 -5 29 0 27 C 5 29 16 28 26 21" fill="none" stroke="#F6EFE2" stroke-width="3.6" stroke-linecap="round"/>
+          <line x1="0" y1="30" x2="0" y2="48" stroke="#9E8869" stroke-opacity="0.45" stroke-width="1.2"/>
+          <rect x="-7.5" y="29" width="15" height="5.4" rx="2.7" fill="url(#ywOrb)"/>
+          <ellipse cx="-2" cy="30.6" rx="2.8" ry="0.9" fill="#FFE6C4" fill-opacity="0.72"/>
+        </g>
+      `);
+    } else if (accNeck === 5) {
+      // 深石墨黑陶三角针织方巾 + 暖燕麦滚边 + 尖角琥珀小铃
+      parts.push(`
+        <g class="pet-acc-neck">
+          <path d="M -34 22 Q 0 32 34 22 L 0 53 Z" fill="url(#ywInkOrb)" stroke="#E3D5BE" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M -28 24 Q 0 33 28 24" fill="none" stroke="#57514B" stroke-opacity="0.55" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="0" cy="56.5" r="4.8" fill="url(#ywOrb)"/>
+          <ellipse cx="-1.5" cy="54.8" rx="1.4" ry="0.9" fill="#FFFFFF" fill-opacity="0.75" transform="rotate(-24 -1.5 54.8)"/>
         </g>
       `);
     }
 
     if (accHead === 1) {
+      // 贴合头部弧度的双层拉丝钛金头梁 + 斜倾耳罩软垫 + 暖琥珀 LED 呼吸环
       parts.push(`
         <g class="pet-acc-head">
-          <path d="M -33 -48 Q 0 -76 33 -48" fill="none" stroke="#D9CBB6" stroke-width="3.4" stroke-linecap="round"/>
-          <rect x="-44.5" y="-43" width="13" height="18" rx="6" fill="#CBBBA2"/>
-          <rect x="31.5" y="-43" width="13" height="18" rx="6" fill="#CBBBA2"/>
-          <circle cx="38" cy="-31" r="2.1" fill="#D97736"/>
+          <path d="M -46 -22 C -46 -64 46 -64 46 -22" fill="none" stroke="#1C1B1A" stroke-opacity="0.14" stroke-width="6" stroke-linecap="round" transform="translate(0, 2.5)"/>
+          <path d="M -47 -22 C -47 -66 47 -66 47 -22" fill="none" stroke="url(#ywTitanium)" stroke-width="4.8" stroke-linecap="round"/>
+          <path d="M -38 -42 C -18 -57 18 -57 38 -42" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
+          <g transform="translate(-48, -16) rotate(-10)">
+            <rect x="-6.5" y="-12" width="13" height="24" rx="6.5" fill="url(#ywTitanium)"/>
+            <rect x="2.5" y="-10" width="4.5" height="20" rx="2.2" fill="url(#ywTitaniumDark)"/>
+            <line x1="-2.2" y1="-6" x2="-2.2" y2="6" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round"/>
+          </g>
+          <g transform="translate(48, -16) rotate(10)">
+            <rect x="-6.5" y="-12" width="13" height="24" rx="6.5" fill="url(#ywTitanium)"/>
+            <rect x="-7" y="-10" width="4.5" height="20" rx="2.2" fill="url(#ywTitaniumDark)"/>
+            <circle cx="1.2" cy="0" r="3.6" fill="none" stroke="#D97736" stroke-width="1.5"/>
+            <circle cx="1.2" cy="0" r="1.4" fill="#FFD9A8"/>
+          </g>
         </g>
       `);
     } else if (accHead === 2) {
+      // 不对称斜戴蓬松羊绒贝雷帽 + 帽口罗纹 + 额头投影 + 立体琥珀蒂珠
       parts.push(`
         <g class="pet-acc-head">
-          <ellipse cx="0" cy="-56" rx="33" ry="13" fill="#DDCFB7" transform="rotate(-6 0 -56)"/>
-          <ellipse cx="0" cy="-47" rx="29" ry="4.5" fill="#C9B79B" fill-opacity="0.55" transform="rotate(-6 0 -47)"/>
-          <circle cx="0" cy="-71" r="3.2" fill="url(#ywOrb)"/>
+          <g transform="translate(-4, -52) rotate(-11)">
+            <ellipse cx="2" cy="11" rx="34" ry="7.5" fill="#1C1B1A" fill-opacity="0.16"/>
+            <path d="M -36 5 C -40 -14 -16 -24 6 -22 C 28 -20 42 -8 35 6 C 24 12 -22 12 -36 5 Z" fill="url(#ywBeret)"/>
+            <ellipse cx="-10" cy="-12" rx="16" ry="5.2" fill="#FFFFFF" fill-opacity="0.45" transform="rotate(-10 -10 -12)"/>
+            <path d="M -32 5 Q 0 13 32 5" fill="none" stroke="#B6A082" stroke-width="4.2" stroke-linecap="round"/>
+            <path d="M -29 5 Q 0 12 29 5" fill="none" stroke="#EDE2CE" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M 1 -22 L 3 -27" stroke="#A68F70" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="3.5" cy="-28.5" r="3.8" fill="url(#ywOrb)"/>
+            <circle cx="2.3" cy="-29.8" r="1.1" fill="#FFFFFF" fill-opacity="0.75"/>
+          </g>
+        </g>
+      `);
+    } else if (accHead === 3) {
+      // 暖燕麦粗纺织纹渔夫帽 + 帽带 + 琥珀圆陶扣
+      parts.push(`
+        <g class="pet-acc-head">
+          <g transform="translate(0, -52)">
+            <ellipse cx="0" cy="12" rx="39" ry="7.5" fill="#1C1B1A" fill-opacity="0.18"/>
+            <path d="M -42 9 C -34 -2 -28 -6 -25 -19 C -22 -28 22 -28 25 -19 C 28 -6 34 -2 42 9 C 24 16 -24 16 -42 9 Z" fill="url(#ywBeret)"/>
+            <path d="M -27 -5 Q 0 2 27 -5" fill="none" stroke="#B7A182" stroke-width="4.2" stroke-linecap="round"/>
+            <path d="M -27 -5 Q 0 1 27 -5" fill="none" stroke="#EFE4D1" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="0" cy="-2.2" r="4" fill="url(#ywOrb)"/>
+            <circle cx="-1.2" cy="-3.4" r="1.1" fill="#FFFFFF" fill-opacity="0.75"/>
+          </g>
+        </g>
+      `);
+    } else if (accHead === 4) {
+      // 拉丝香槟钛金三峰窑金小冠冕 + 顶缀暖琥珀圆珠
+      parts.push(`
+        <g class="pet-acc-head">
+          <g transform="translate(0, -61)">
+            <path d="M -20 9 L -22 -10 C -18 -13 -12 -4 -8 0 C -4 -7 0 -13 0 -13 C 0 -13 4 -7 8 0 C 12 -4 18 -13 22 -10 L 20 9 C 8 13 -8 13 -20 9 Z" fill="url(#ywTitanium)" stroke="#8F7859" stroke-width="0.9" stroke-linejoin="round"/>
+            <circle cx="0" cy="-16.5" r="5" fill="url(#ywOrb)"/>
+            <ellipse cx="-1.5" cy="-18.2" rx="1.6" ry="1" fill="#FFFFFF" fill-opacity="0.78" transform="rotate(-24 -1.5 -18.2)"/>
+          </g>
         </g>
       `);
     }
 
     if (accFace === 1) {
+      // 香槟钛金极细圆框眼镜 + 柔拱鼻桥 + 极淡镜片斜向玻璃反光
       parts.push(`
-        <g class="pet-acc-face" fill="none" stroke="#E6D6BC" stroke-opacity="0.92" stroke-width="1.25">
-          <circle cx="-21" cy="-6" r="11"/>
-          <circle cx="21" cy="-6" r="11"/>
-          <path d="M -10 -6 L 10 -6"/>
-          <path d="M -32 -7 L -42 -9"/>
-          <path d="M 32 -7 L 42 -9"/>
+        <g class="pet-acc-face">
+          <circle cx="-21" cy="-6" r="11.8" fill="#FFFFFF" fill-opacity="0.08" stroke="#EADBC3" stroke-opacity="0.92" stroke-width="1.45"/>
+          <circle cx="21" cy="-6" r="11.8" fill="#FFFFFF" fill-opacity="0.08" stroke="#EADBC3" stroke-opacity="0.92" stroke-width="1.45"/>
+          <path d="M -9.2 -6 Q 0 -10.5 9.2 -6" fill="none" stroke="#EADBC3" stroke-opacity="0.92" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M -32.8 -7 L -43 -10 M 32.8 -7 L 43 -10" fill="none" stroke="#EADBC3" stroke-opacity="0.92" stroke-width="1.25" stroke-linecap="round"/>
+          <line x1="-26.5" y1="-11.5" x2="-22" y2="-14.5" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
+          <line x1="15.5" y1="-11.5" x2="20" y2="-14.5" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
+        </g>
+      `);
+    } else if (accFace === 2) {
+      // 拉丝香槟钛金链式单片镜（右眼）+ 极细弧形坠链 + 暖琥珀微珠
+      parts.push(`
+        <g class="pet-acc-face">
+          <circle cx="21" cy="-6" r="12.2" fill="#FFFFFF" fill-opacity="0.09" stroke="url(#ywTitanium)" stroke-width="1.8"/>
+          <line x1="15" y1="-11.5" x2="20" y2="-14.5" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.3" stroke-linecap="round"/>
+          <path d="M 33.2 -5 C 39 5 35 16 32 23 C 30 28 34 32 36 35" fill="none" stroke="#D9C6A7" stroke-width="1.2" stroke-dasharray="1.8 1.2" stroke-linecap="round"/>
+          <circle cx="36.5" cy="37" r="2.8" fill="url(#ywOrb)"/>
+        </g>
+      `);
+    } else if (accFace === 3) {
+      // 深石墨黑陶圆框茶雾墨镜 + 钛金鼻桥 + 半透暖茶琥珀镜片
+      parts.push(`
+        <g class="pet-acc-face">
+          <circle cx="-21" cy="-6" r="12.2" fill="#C98344" fill-opacity="0.62" stroke="#24211E" stroke-width="2.6"/>
+          <circle cx="21" cy="-6" r="12.2" fill="#C98344" fill-opacity="0.62" stroke="#24211E" stroke-width="2.6"/>
+          <path d="M -8.8 -6.5 Q 0 -10 8.8 -6.5" fill="none" stroke="url(#ywTitanium)" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M -33.2 -7 L -43 -9.5 M 33.2 -7 L 43 -9.5" fill="none" stroke="#24211E" stroke-width="2.2" stroke-linecap="round"/>
+          <line x1="-26.5" y1="-11.5" x2="-21" y2="-14.5" stroke="#FFE9CC" stroke-opacity="0.65" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="15.5" y1="-11.5" x2="21" y2="-14.5" stroke="#FFE9CC" stroke-opacity="0.65" stroke-width="1.5" stroke-linecap="round"/>
         </g>
       `);
     }
@@ -717,3 +1037,6 @@ export class PlaceholderPetRenderer {
     `;
   }
 }
+
+/** 兼容历史命名的导出别名（请优先使用 CeramicSvgPetRenderer） */
+export { CeramicSvgPetRenderer as PlaceholderPetRenderer };

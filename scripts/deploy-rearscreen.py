@@ -68,6 +68,7 @@ def pack_rearscreen_zip(
     index_html: Path | None,
     width: int,
     height: int,
+    pet_riv: Path | None = None,
 ) -> None:
     manifest_xml = (
         manifest_template.read_text(encoding="utf-8")
@@ -85,7 +86,7 @@ def pack_rearscreen_zip(
         out_zip, "w", compression=zipfile.ZIP_DEFLATED
     ) as zout:
         for item in zin.infolist():
-            if item.filename in ("manifest.xml", "web/index.html"):
+            if item.filename in ("manifest.xml", "web/index.html", "web/pet.riv"):
                 continue
             info = zipfile.ZipInfo(item.filename, date_time=item.date_time)
             info.compress_type = item.compress_type
@@ -105,6 +106,13 @@ def pack_rearscreen_zip(
             html_info.create_system = 0
             html_info.external_attr = 0
             zout.writestr(html_info, index_html.read_bytes())
+
+        if pet_riv is not None and pet_riv.exists() and pet_riv.stat().st_size > 0:
+            riv_info = zipfile.ZipInfo("web/pet.riv", date_time=(2026, 11, 24, 23, 10, 0))
+            riv_info.compress_type = zipfile.ZIP_DEFLATED
+            riv_info.create_system = 0
+            riv_info.external_attr = 0
+            zout.writestr(riv_info, pet_riv.read_bytes())
 
 
 def main() -> None:
@@ -135,6 +143,7 @@ def main() -> None:
     else:
         manifest_path = ROOT / "apps/rearscreen/maml/manifest.template.xml"
         html_path = ROOT / "apps/rearscreen/dist/index.html"
+        riv_path = ROOT / "apps/rearscreen/public/pet.riv"
         if not html_path.exists():
             sys.exit("缺少 apps/rearscreen/dist/index.html，请先运行 pnpm sync:rearscreen-assets。")
 
@@ -147,6 +156,7 @@ def main() -> None:
             index_html=html_path,
             width=args.width,
             height=args.height,
+            pet_riv=riv_path if args.mode == "offline" else None,
         )
         run(["adb", "-s", serial, "push", str(out_zip), remote_target])
         run(["adb", "-s", serial, "shell", f"chmod 666 {remote_target}"])

@@ -82,10 +82,30 @@
   <ExternalCommands>
     <Trigger action="init">
       <BinderCommand name="pocketPetState" command="refresh" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="650" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
+        delay="800" />
     </Trigger>
     <Trigger action="resume">
       <BinderCommand name="pocketPetState" command="refresh" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0); window.__setEditMode &amp;&amp; window.__setEditMode(0)" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="220" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
+        delay="320" />
     </Trigger>
     <Trigger action="enterEdit">
       <WebViewCommand target="wv" command="runjs" params="window.__setEditMode &amp;&amp; window.__setEditMode(1)" />
@@ -99,6 +119,16 @@
     <Trigger action="exitAod">
       <BinderCommand name="pocketPetState" command="refresh" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0)" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
+        delay="220" />
+      <WebViewCommand
+        target="wv"
+        command="runjs"
+        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
+        delay="320" />
     </Trigger>
   </ExternalCommands>
 </Widget>

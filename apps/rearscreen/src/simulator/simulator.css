@@ -1,0 +1,284 @@
+/* 桌面 1:1 背屏调试模拟器专属样式（仅开发模式加载，不打包进真机 MAML 单文件） */
+
+body:not(.maml-mode) {
+  background: var(--bg-workbench);
+}
+
+body.maml-mode .sim-sidebar,
+body.maml-mode .stage-header {
+  display: none;
+}
+
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  padding: 24px;
+  max-width: 1380px;
+  margin: 0 auto;
+  align-items: start;
+}
+
+.stage-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+}
+
+.stage-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 4px;
+}
+
+.stage-header h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.stage-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 钛金属外框包装 */
+.rear-bezel {
+  padding: 12px;
+  border-radius: 104px;
+  background: linear-gradient(145deg, #323130 0%, #191817 55%, #0c0b0b 100%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transform-origin: top center;
+}
+
+.rear-bezel.haptic-soft {
+  animation: bezelHapticSoft 140ms ease-out;
+}
+
+.rear-bezel.haptic-medium {
+  animation: bezelHapticMedium 190ms ease-out;
+}
+
+.rear-bezel.haptic-strong {
+  animation: bezelHapticStrong 260ms ease-out;
+}
+
+@keyframes bezelHapticSoft {
+  0%, 100% { transform: translateX(0); }
+  35% { transform: translateX(1.5px); }
+  70% { transform: translateX(-1px); }
+}
+
+@keyframes bezelHapticMedium {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(2.4px); }
+  55% { transform: translateX(-2px); }
+  80% { transform: translateX(1px); }
+}
+
+@keyframes bezelHapticStrong {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-3px, 1px); }
+  45% { transform: translate(3px, -1px); }
+  70% { transform: translate(-2px, 0); }
+}
+
+/* 左侧物理双摄模拟遮罩（x: 0~cutoutWidth） */
+.camera-cutout {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--cutout-width, 282px);
+  pointer-events: none;
+  z-index: 20;
+}
+
+.lens {
+  position: absolute;
+  left: 49px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #22201f 0%, #0d0c0c 55%, #020202 100%);
+  border: 3px solid #1b1a19;
+  box-shadow: inset 0 0 0 24px #060606;
+}
+
+.lens.top {
+  top: 63px;
+}
+
+.lens.bottom {
+  bottom: 63px;
+}
+
+.lens::after {
+  content: "";
+  position: absolute;
+  left: 58px;
+  top: 52px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 安全区调试标尺（仅桌面模拟器可开关，文案由 data-guide-label 动态派生） */
+.safe-zone-guide {
+  position: absolute;
+  left: calc(var(--cutout-width, 282px) + 16px);
+  top: 34px;
+  right: 36px;
+  bottom: 34px;
+  border: 1.5px dashed rgba(217, 119, 54, 0.55);
+  border-radius: 56px;
+  pointer-events: none;
+  z-index: 30;
+  display: none;
+}
+
+.safe-zone-guide.visible {
+  display: block;
+}
+
+.safe-zone-guide::before {
+  content: attr(data-guide-label);
+  position: absolute;
+  top: 10px;
+  left: 18px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: rgba(217, 119, 54, 0.85);
+}
+
+/* 右侧桌面调试控制台 */
+.sim-sidebar {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 18px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sim-section h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sim-btn {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.sim-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.sim-btn.active {
+  border-color: var(--accent-amber);
+  color: #f7c399;
+}
+
+.live-bridge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-bridge-status {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.live-bridge-status.connected {
+  color: #f3ae78;
+}
+
+.live-bridge-status.error {
+  color: #ff8c8c;
+}
+
+.sim-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text-main);
+  font-size: 12px;
+  outline: none;
+}
+
+.sim-input:focus {
+  border-color: var(--accent-amber);
+}
+
+.live-bridge-hint {
+  font-size: 11px;
+  color: #ff9c9c;
+}
+
+.kv-table {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.kv-table dt {
+  color: var(--text-muted);
+}
+
+.kv-table dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text-main);
+}
+
+@media (max-width: 1340px) {
+  .workbench {
+    grid-template-columns: 1fr;
+    max-width: 1020px;
+  }
+
+  .sim-sidebar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 20px;
+  }
+}
+
+@media (max-width: 980px) {
+  .rear-bezel {
+    zoom: 0.78;
+  }
+
+  .sim-sidebar {
+    grid-template-columns: 1fr;
+  }
+}

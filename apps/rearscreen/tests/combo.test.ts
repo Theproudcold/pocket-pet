@@ -4,6 +4,7 @@ import {
   comboCelebrationFor,
   comboTierFor,
   comboWindowMsFor,
+  computeRearComboAnchor,
   shouldSettlePetTap,
 } from '../src/combo.js';
 
@@ -55,5 +56,24 @@ describe('背屏连击阶梯规则', () => {
     expect(comboCelebrationFor(150)).toBe('full_glow');
     expect(comboCelebrationFor(45)).toBe('none');
     expect(comboCelebrationFor(98)).toBe('none');
+  });
+
+  it('智能跟随锚点始终位于触点上方且不侵入左侧双摄避让区或右侧时钟栏', () => {
+    // 贴近最左边缘点击：左边界 >= 4px（绝不侵入 0~282 双摄禁区），左对齐
+    const leftEdge = computeRearComboAnchor(0.05, 0.5);
+    expect(leftEdge.alignRight).toBe(false);
+    expect(leftEdge.x).toBeGreaterThanOrEqual(4);
+    expect(leftEdge.y).toBeLessThan(0.5 * 286);
+
+    // 贴近右边缘点击：右对齐，不超过安全区右边界
+    const rightEdge = computeRearComboAnchor(0.95, 0.5);
+    expect(rightEdge.alignRight).toBe(true);
+    expect(rightEdge.x).toBeLessThanOrEqual(290);
+    expect(rightEdge.y).toBeLessThan(0.5 * 286);
+
+    // 点击正中五官：推向右肩外侧，不遮挡中心脸部
+    const centerTap = computeRearComboAnchor(0.5, 0.5);
+    expect(centerTap.alignRight).toBe(true);
+    expect(centerTap.x).toBeGreaterThanOrEqual(Math.round(286 * 0.76));
   });
 });

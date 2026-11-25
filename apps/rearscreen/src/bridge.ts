@@ -8,172 +8,111 @@ import {
   type VoiceState,
 } from '@pocket-pet/protocol';
 import { applyAction, createInitialSnapshot, deriveExpression, settleState } from '@pocket-pet/engine';
+import {
+  RearLiveBridgeClient,
+  type RearLiveBridgeConfig,
+  type RearLiveBridgeStatus,
+} from './liveBridge.js';
+import {
+  MamlBridge,
+  type RearScreenBridge,
+  type SnapshotListener,
+  type SnapshotMeta,
+} from './mamlBridge.js';
 
-declare global {
-  interface Window {
-    /** 小米 MAML WebView 注入的宿主通信通道 */
-    maml?: {
-      doAction: (actionName: string) => void;
-      putString?: (name: string, value: string) => void;
-      putInt?: (name: string, value: number) => void;
-      getString?: (name: string) => string;
-      getDouble?: (name: string) => number;
-      getDoubleByName?: (name: string) => number;
-      getStringByName?: (name: string) => string;
-      getVariable?: (name: string) => unknown;
-      getStringValue?: (name: string) => string;
-    };
-    /** MAML ContentProviderBinder 通过 runjs paramsExp 推入的最新快照（兼容对象与 JSON 字符串） */
-    __POCKET_PET_PUSH_SNAPSHOT__?: (payload: string | PocketPetSnapshot) => void;
-    /** 兜底主动从 MAML 变量表拉取 snapshot_json，避免特殊字符转义问题 */
-    __POCKET_PET_PULL_MAML__?: () => void;
-    /** MAML enterAod / exitAod 生命周期回调 */
-    __setAod?: (flag: number | boolean) => void;
-    /** MAML enterEdit / exitEdit（系统长按切换/编辑壁纸态）生命周期回调 */
-    __setEditMode?: (flag: number | boolean) => void;
-  }
-}
+export {
+  MamlBridge,
+  type RearScreenBridge,
+  type SnapshotListener,
+  type SnapshotMeta,
+};
 
-export type SnapshotListener = (
-  snapshot: PocketPetSnapshot,
-  simulatedNowMs: number,
-  meta?: SnapshotMeta,
-) => void;
-
-interface SnapshotMeta {
-  fromRemote?: boolean;
-  /** 模拟器「触发晋升演出」：即使阶位未变化也播放一次演出 */
-  promotionPreview?: boolean;
-}
-
-/** 背屏通信抽象接口（真机 MAML 与桌面模拟器共用同一上层 UI） */
-export interface RearScreenBridge {
-  readonly isMamlRuntime: boolean;
-  getSnapshot(): PocketPetSnapshot;
-  getNowMs(): number;
-  subscribe(listener: SnapshotListener): () => void;
-  dispatch(action: PetAction): void;
-}
-
-/** 真机 MAML 环境桥接器：通过自有 ContentProvider 读写，零外部中间件 */
-export class MamlBridge implements RearScreenBridge {
-  readonly isMamlRuntime = true;
-  private snapshot: PocketPetSnapshot;
-  private lastSnapshotJson = '';
-  private lastLocalDispatchAt = 0;
-  private hasReceivedRemote = false;
-  private readonly listeners = new Set<SnapshotListener>();
-
-  constructor() {
-    this.snapshot = createInitialSnapshot(Date.now());
-    const applyIncoming = (payload: string | PocketPetSnapshot) => {
-      try {
-        const rawJson = typeof payload === 'string' ? payload : JSON.stringify(payload);
-        if (!rawJson || rawJson === '{}' || rawJson === this.lastSnapshotJson) {
-          return;
-        }
-        const parsed =
-          typeof payload === 'string'
-            ? (JSON.parse(payload) as PocketPetSnapshot)
-            : payload;
-        if (parsed && parsed.schemaVersion === 1) {
-          const isSubsequentRemote =
-            this.hasReceivedRemote && Date.now() - this.lastLocalDispatchAt > 1200;
-          this.hasReceivedRemote = true;
-          this.lastSnapshotJson = rawJson;
-          this.snapshot = parsed;
-          this.emit(isSubsequentRemote);
-        }
-      } catch {
-        // 忽略非法增量推送，保留上一次有效快照
-      }
-    };
-
-    window.__POCKET_PET_PUSH_SNAPSHOT__ = applyIncoming;
-    window.__POCKET_PET_PULL_MAML__ = () => {
-      const maml = window.maml;
-      if (!maml) return;
-      // 兼容 HyperOS MAML WebView 各版本原生桥接方法名
-      const candidate =
-        maml.getString?.('snapshot_json') ??
-        maml.getStringByName?.('snapshot_json') ??
-        maml.getStringValue?.('snapshot_json') ??
-        maml.getVariable?.('snapshot_json');
-      const raw = typeof candidate === 'string' ? candidate : '';
-      if (raw && raw.startsWith('{')) {
-        applyIncoming(raw);
-      }
-    };
-
-    const requestSync = () => {
-      window.maml?.doAction('rear_sync');
-      window.__POCKET_PET_PULL_MAML__?.();
-      // ContentProviderBinder 异步查询完成后再拉取一次，确保拿到最新快照
-      window.setTimeout(() => window.__POCKET_PET_PULL_MAML__?.(), 180);
-      window.setTimeout(() => window.__POCKET_PET_PULL_MAML__?.(), 520);
-    };
-
-    // 页面挂载及每次亮屏恢复可见时，立即向 MAML 请求刷新 ContentProvider 并双通道拉取权威快照
-    window.setTimeout(requestSync, 100);
-    window.setTimeout(requestSync, 700);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
-        requestSync();
-      }
-    });
-    window.addEventListener('focus', requestSync);
-    // 亮屏可见期间低频监听 MAML 变量表变更（仅用于 UI 同步，严禁做数值衰减结算；隐藏/息屏时直接跳过）
-    window.setInterval(() => {
-      if (!document.hidden) {
-        window.__POCKET_PET_PULL_MAML__?.();
-      }
-    }, 1500);
-  }
-
-  getSnapshot(): PocketPetSnapshot {
-    return this.snapshot;
-  }
-
-  getNowMs(): number {
-    return Date.now();
-  }
-
-  subscribe(listener: SnapshotListener): () => void {
-    this.listeners.add(listener);
-    listener(this.snapshot, this.getNowMs());
-    return () => this.listeners.delete(listener);
-  }
-
-  dispatch(action: PetAction): void {
-    this.lastLocalDispatchAt = Date.now();
-    const payload = encodeURIComponent(JSON.stringify(action));
-    // 将动作类型与载荷写入 MAML 变量，再由 WebView 内 <Trigger action="rear_action"> 驱动 ContentProviderBinder
-    window.maml?.putString?.('rear_action_type', action.type);
-    window.maml?.putString?.('rear_action_payload', payload);
-    window.maml?.doAction('rear_action');
-    // 同步做本地乐观反馈，待宿主 ContentProvider 回推权威快照对齐
-    this.snapshot = applyAction(this.snapshot, action, Date.now());
-    this.emit(false);
-  }
-
-  private emit(fromRemote = false): void {
-    const now = this.getNowMs();
-    for (const listener of this.listeners) {
-      listener(this.snapshot, now, { fromRemote });
-    }
-  }
-}
-
-/** 桌面 1:1 调试模拟器桥接器：支持时间快进、机型切换与模拟事件注入 */
+/** 桌面 1:1 调试模拟器桥接器：支持时间快进、机型切换、模拟事件注入与直连真实 Mac 桥接联调 */
 export class SimulatorBridge implements RearScreenBridge {
   readonly isMamlRuntime = false;
   private simulatedNowMs: number;
   private snapshot: PocketPetSnapshot;
   private readonly listeners = new Set<SnapshotListener>();
+  private readonly liveClient: RearLiveBridgeClient;
 
   constructor() {
     this.simulatedNowMs = Date.now();
     this.snapshot = createInitialSnapshot(this.simulatedNowMs);
+    this.liveClient = new RearLiveBridgeClient({
+      onStatusChange: () => {
+        this.emit();
+      },
+      onStateSynced: ({ agentBridge, pendingDecisions, voice }) => {
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          agentBridge,
+          pendingDecisions,
+          voice,
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+      onDecisionCreated: (decision) => {
+        const filtered = this.snapshot.pendingDecisions.filter(
+          (d) => d.decisionId !== decision.decisionId,
+        );
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          pendingDecisions: [decision, ...filtered],
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+      onDecisionResolved: (decisionId, deferredForMainScreen) => {
+        if (deferredForMainScreen) return;
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          pendingDecisions: this.snapshot.pendingDecisions.filter(
+            (d) => d.decisionId !== decisionId,
+          ),
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+      onDecisionExpired: (decisionId) => {
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          pendingDecisions: this.snapshot.pendingDecisions.filter(
+            (d) => d.decisionId !== decisionId,
+          ),
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+      onAgentStatus: (agentBridge) => {
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          agentBridge,
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+      onVoiceState: (voice) => {
+        const next: PocketPetSnapshot = {
+          ...this.snapshot,
+          voice,
+        };
+        this.snapshot = { ...next, expression: deriveExpression(next) };
+        this.emit({ fromRemote: true });
+      },
+    });
+  }
+
+  getLiveBridgeStatus(): RearLiveBridgeStatus {
+    return this.liveClient.getStatus();
+  }
+
+  connectLiveBridge(config: RearLiveBridgeConfig): void {
+    this.liveClient.connect(config);
+  }
+
+  disconnectLiveBridge(): void {
+    this.liveClient.disconnect();
   }
 
   getSnapshot(): PocketPetSnapshot {
@@ -191,8 +130,45 @@ export class SimulatorBridge implements RearScreenBridge {
   }
 
   dispatch(action: PetAction): void {
+    if (action.type === 'resolve_decision' && this.liveClient.isConnected()) {
+      this.liveClient.sendResolution(action.resolution);
+    }
     this.snapshot = applyAction(this.snapshot, action, this.simulatedNowMs);
     this.emit();
+  }
+
+  triggerVoice(): void {
+    if (this.liveClient.isConnected()) {
+      this.liveClient.triggerMacVoiceCapture(this.snapshot.pet.name, 4);
+      this.setVoicePreview({
+        status: 'listening',
+        route: 'mac_mic',
+        silentSubtitleOnly: true,
+        transcript: '正在通过 Mac 麦克风收音（4s）…',
+        replyText: undefined,
+      });
+      return;
+    }
+
+    if (this.snapshot.voice.status !== 'idle') {
+      this.setVoicePreview({
+        status: 'idle',
+        transcript: undefined,
+        replyText: undefined,
+      });
+      return;
+    }
+
+    const hasDecision = this.snapshot.pendingDecisions.length > 0;
+    this.setVoicePreview({
+      status: 'listening',
+      route: 'mac_mic',
+      silentSubtitleOnly: true,
+      transcript: hasDecision
+        ? '「帮我核对一下当前待拍板任务」'
+        : `「给${this.snapshot.pet.name}喂点吃的」`,
+      replyText: undefined,
+    });
   }
 
   /** 推进模拟时间并执行纯函数离线时间戳结算 */

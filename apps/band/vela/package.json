@@ -1,0 +1,13 @@
+{
+  "name": "pocket-pet-vela-band",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pocket Pet 小米手环 9 / 9 Pro / 10 Xiaomi Vela 快应用工程（使用 aiot-toolkit 编译 .rpk）",
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "2.0.5"
+  }
+}

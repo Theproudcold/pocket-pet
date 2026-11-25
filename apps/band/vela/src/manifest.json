@@ -1,0 +1,35 @@
+{
+  "package": "com.pocketpet.pocket_pet_mobile",
+  "name": "Pocket Pet",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "minPlatformVersion": 1000,
+  "icon": "/common/icon.png",
+  "deviceTypeList": ["band", "watch"],
+  "features": [
+    { "name": "system.interconnect" },
+    { "name": "system.router" },
+    { "name": "system.vibrator" },
+    { "name": "system.device" }
+  ],
+  "config": {
+    "designWidth": 192
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index"
+      },
+      "pages/care": {
+        "component": "index"
+      },
+      "pages/decision": {
+        "component": "index"
+      },
+      "pages/status": {
+        "component": "index"
+      }
+    }
+  }
+}

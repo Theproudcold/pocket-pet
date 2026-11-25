@@ -1,0 +1,266 @@
+<template>
+  <div class="root">
+    <scroll class="scroll-page" scroll-y="true" bounces="true">
+      <div class="page">
+        <div class="header">
+          <text class="title">照料 · {{ petName }}</text>
+          <div class="back-btn" onclick="goBack">
+            <text class="back-text">返回</text>
+          </div>
+        </div>
+
+        <div class="actions">
+          <div class="btn btn-amber {{ canFeed ? '' : 'btn-disabled' }}" onclick="doFeed">
+            <text class="btn-text">喂食 ({{ foodCount }})</text>
+          </div>
+          <div class="btn {{ connected ? '' : 'btn-disabled' }}" onclick="doClean">
+            <text class="btn-text">清理客厅</text>
+          </div>
+          <div if="{{ isSick }}" class="btn btn-danger {{ canMedicine ? '' : 'btn-disabled' }}" onclick="doMedicine">
+            <text class="btn-text">喂药恢复 ({{ medCount }})</text>
+          </div>
+          <div class="btn {{ connected ? '' : 'btn-disabled' }}" onclick="doVoice">
+            <text class="btn-text">Mac 收音</text>
+          </div>
+        </div>
+
+        <div class="footer">
+          <text class="meta">饱食 {{ hunger }} · 心情 {{ mood }}</text>
+          <div class="btn btn-ghost" onclick="openStatus">
+            <text class="ghost-text">连接诊断</text>
+          </div>
+        </div>
+      </div>
+    </scroll>
+
+    <text if="{{ toast }}" class="toast">{{ toast }}</text>
+  </div>
+</template>
+
+<script>
+import router from '@system.router';
+import vibrator from '@system.vibrator';
+
+export default {
+  private: {
+    petName: '釉丸',
+    connected: false,
+    foodCount: 0,
+    medCount: 0,
+    isSick: false,
+    hunger: 80,
+    mood: 80,
+    canFeed: false,
+    canMedicine: false,
+    toast: '',
+  },
+
+  unsubscribe: null,
+  toastTimer: null,
+
+  onInit() {
+    const store = this.$app.$def.store;
+    if (store) {
+      this.applyState(store.getState());
+      this.unsubscribe = store.subscribe((state) => this.applyState(state));
+    }
+  },
+
+  onDestroy() {
+    if (this.unsubscribe) this.unsubscribe();
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+  },
+
+  applyState(state) {
+    const snap = state.snapshot;
+    this.petName = (snap.pet && snap.pet.name) || '釉丸';
+    this.connected = state.connected;
+    this.foodCount = (snap.inv && snap.inv.food) || 0;
+    this.medCount = (snap.inv && snap.inv.med) || 0;
+    this.isSick = Boolean(snap.pet && snap.pet.sick);
+    this.hunger = (snap.stats && snap.stats.h) || 0;
+    this.mood = (snap.stats && snap.stats.m) || 0;
+    this.canFeed = this.connected && this.foodCount > 0;
+    this.canMedicine = this.connected && this.medCount > 0;
+  },
+
+  showToast(text) {
+    this.toast = text;
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toast = '';
+    }, 1600);
+  },
+
+  vibrateShort() {
+    try {
+      vibrator.vibrate({ mode: 'short' });
+    } catch (_err) {
+      // 忽略
+    }
+  },
+
+  dispatch(type, okText) {
+    const store = this.$app.$def.store;
+    if (!store) return;
+    const res = store.sendAction({ type });
+    if (res.allowed) {
+      this.vibrateShort();
+      this.showToast(okText);
+    } else {
+      this.showToast('手机未连接');
+    }
+  },
+
+  doFeed() {
+    if (!this.canFeed) {
+      this.showToast(this.connected ? '暂无食物，请回主屏补货' : '手机未连接');
+      return;
+    }
+    this.dispatch('feed', '已喂食');
+  },
+
+  doClean() {
+    this.dispatch('clean', '客厅已清理');
+  },
+
+  doMedicine() {
+    if (!this.canMedicine) {
+      this.showToast(this.connected ? '暂无药品，请回主屏补货' : '手机未连接');
+      return;
+    }
+    this.dispatch('medicine', '已喂药照料');
+  },
+
+  doVoice() {
+    this.dispatch('trigger_voice', '已触发 Mac 收音');
+  },
+
+  openStatus() {
+    router.push({ uri: 'pages/status' });
+  },
+
+  goBack() {
+    router.back();
+  },
+};
+</script>
+
+<style>
+.root {
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+}
+
+.scroll-page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+}
+
+.page {
+  width: 100%;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 12px 44px 12px;
+}
+
+.header {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.title {
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.back-btn {
+  padding: 6px 12px;
+  border-radius: 99px;
+  background-color: #161514;
+}
+
+.back-text {
+  color: #9a948c;
+  font-size: 16px;
+}
+
+.actions {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.btn {
+  width: 164px;
+  height: 64px;
+  border-radius: 24px;
+  background-color: #161514;
+  border: 1px solid #2b2926;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.btn-amber {
+  background-color: #d97736;
+  border-color: #d97736;
+}
+
+.btn-danger {
+  background-color: #d64545;
+  border-color: #d64545;
+}
+
+.btn-disabled {
+  opacity: 0.4;
+}
+
+.btn-ghost {
+  height: 50px;
+  background-color: #000000;
+  margin-bottom: 0;
+}
+
+.btn-text {
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.ghost-text {
+  color: #9a948c;
+  font-size: 18px;
+}
+
+.footer {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.meta {
+  color: #9a948c;
+  font-size: 17px;
+  margin-bottom: 10px;
+}
+
+.toast {
+  position: fixed;
+  bottom: 28px;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background-color: #1c1b1a;
+  color: #f7f6f2;
+  font-size: 16px;
+}
+</style>

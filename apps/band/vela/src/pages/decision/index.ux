@@ -1,0 +1,389 @@
+<template>
+  <div class="root">
+    <scroll class="scroll-page" scroll-y="true" bounces="true">
+      <div class="page">
+        <div class="header">
+          <text class="title">拍板 ({{ pendingCount }})</text>
+          <div class="back-btn" onclick="goBack">
+            <text class="back-text">返回</text>
+          </div>
+        </div>
+
+        <div if="{{ !hasDecision }}" class="card">
+          <text class="card-title">暂无待拍板任务</text>
+          <text class="card-summary">任务已处理或已过期自动清理。</text>
+        </div>
+
+        <div if="{{ hasDecision }}" class="card">
+          <text class="meta {{ isDanger ? 'meta-danger' : '' }}">{{ sourceText }} · {{ riskText }}</text>
+          <text class="card-title">{{ titleText }}</text>
+          <text class="card-summary">{{ summaryText }}</text>
+        </div>
+
+        <!-- 断连态：严禁提交，绝不制造“已批准”错觉 -->
+        <div if="{{ hasDecision && !connected }}" class="actions">
+          <text class="warn-hint">手机未连 · 请回主屏处理</text>
+          <div class="btn btn-ghost" onclick="goBack">
+            <text class="ghost-text">返回</text>
+          </div>
+        </div>
+
+        <!-- 极高危（critical）：禁止手环批准，仅允许回主屏审阅或拒绝 -->
+        <div if="{{ hasDecision && connected && risk === 'critical' }}" class="actions">
+          <text class="warn-hint">极高危禁止手环批准</text>
+          <div class="btn btn-amber" onclick="submitDeferred">
+            <text class="btn-text">回主屏审阅</text>
+          </div>
+          <div class="btn btn-danger" onclick="submitDenied">
+            <text class="btn-text">立即拒绝</text>
+          </div>
+        </div>
+
+        <!-- 多选方案（L2，至多 3 项） -->
+        <div if="{{ hasDecision && connected && risk !== 'critical' && isChoice }}" class="actions">
+          <div for="{{ options }}" class="btn {{ $item.rec ? 'btn-amber' : '' }}" onclick="selectOption($item.id)">
+            <text class="btn-text">{{ $item.rec ? '★ ' : '' }}{{ $item.label }}</text>
+          </div>
+          <div class="btn btn-ghost" onclick="submitDeferred">
+            <text class="ghost-text">回主屏看详情</text>
+          </div>
+        </div>
+
+        <!-- 高危两段错位二次确认（4s 或息屏自动复位，严禁原地长按） -->
+        <div if="{{ hasDecision && connected && risk === 'high' && !isChoice && !highArmed }}" class="actions">
+          <div class="btn btn-amber" onclick="armHigh">
+            <text class="btn-text">准备批准</text>
+          </div>
+          <div class="btn" onclick="submitDenied">
+            <text class="btn-text">拒绝</text>
+          </div>
+          <div class="btn btn-ghost" onclick="submitDeferred">
+            <text class="ghost-text">回主屏看 Diff</text>
+          </div>
+        </div>
+
+        <div if="{{ hasDecision && connected && risk === 'high' && !isChoice && highArmed }}" class="actions">
+          <text class="warn-hint">请确认批准（4 秒自动复位）</text>
+          <div class="btn" onclick="submitDenied">
+            <text class="btn-text">取消 / 拒绝</text>
+          </div>
+          <div class="btn btn-danger" onclick="submitApproved">
+            <text class="btn-text">确认高危批准</text>
+          </div>
+        </div>
+
+        <!-- 普通低/中风险审批 -->
+        <div if="{{ hasDecision && connected && (risk === 'low' || risk === 'medium') && !isChoice }}" class="actions">
+          <div class="btn btn-amber" onclick="submitApproved">
+            <text class="btn-text">批准执行</text>
+          </div>
+          <div class="btn" onclick="submitDenied">
+            <text class="btn-text">拒绝</text>
+          </div>
+        </div>
+      </div>
+    </scroll>
+
+    <text if="{{ toast }}" class="toast">{{ toast }}</text>
+  </div>
+</template>
+
+<script>
+import router from '@system.router';
+import vibrator from '@system.vibrator';
+import { HIGH_RISK_ARM_TTL_MS } from '../../common/bandStore.js';
+
+const RISK_LABELS = {
+  low: '低风险',
+  medium: '中风险',
+  high: '高危',
+  critical: '极高危',
+};
+
+export default {
+  private: {
+    connected: false,
+    pendingCount: 0,
+    hasDecision: false,
+    risk: 'low',
+    isDanger: false,
+    isChoice: false,
+    highArmed: false,
+    sourceText: '',
+    riskText: '',
+    titleText: '',
+    summaryText: '',
+    options: [],
+    toast: '',
+  },
+
+  unsubscribe: null,
+  armTimer: null,
+  toastTimer: null,
+  backTimer: null,
+
+  onInit() {
+    const store = this.$app.$def.store;
+    if (store) {
+      this.applyState(store.getState());
+      this.unsubscribe = store.subscribe((state) => this.applyState(state));
+    }
+  },
+
+  onHide() {
+    // 息屏或切出页面立即复位高危二段解锁态
+    if (this.armTimer) clearTimeout(this.armTimer);
+    if (this.backTimer) clearTimeout(this.backTimer);
+    const store = this.$app.$def.store;
+    if (store) store.onHide();
+  },
+
+  onDestroy() {
+    if (this.unsubscribe) this.unsubscribe();
+    if (this.armTimer) clearTimeout(this.armTimer);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    if (this.backTimer) clearTimeout(this.backTimer);
+  },
+
+  applyState(state) {
+    const top = state.topDecision;
+    this.connected = state.connected;
+    this.pendingCount = state.snapshot.pendingCount || (top ? 1 : 0);
+    this.hasDecision = Boolean(top);
+    if (!top) {
+      this.highArmed = false;
+      this.options = [];
+      return;
+    }
+    this.risk = top.risk || 'low';
+    this.isDanger = this.risk === 'high' || this.risk === 'critical';
+    this.isChoice = top.kind === 'choice' && Array.isArray(top.options) && top.options.length > 0;
+    this.highArmed = Boolean(state.highRiskArm);
+    this.sourceText = top.src || 'Agent';
+    this.riskText = RISK_LABELS[this.risk] || '提醒';
+    this.titleText = top.title || '';
+    this.summaryText = top.summary || '';
+    this.options = this.isChoice ? top.options.slice(0, 3) : [];
+  },
+
+  showToast(text) {
+    this.toast = text;
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toast = '';
+    }, 1600);
+  },
+
+  armHigh() {
+    const store = this.$app.$def.store;
+    if (!store) return;
+    const top = store.getState().topDecision;
+    const arm = store.armHighRisk(top);
+    if (!arm) return;
+    try {
+      vibrator.vibrate({ mode: 'short' });
+    } catch (_err) {
+      // 忽略
+    }
+    if (this.armTimer) clearTimeout(this.armTimer);
+    this.armTimer = setTimeout(() => {
+      store.resetHighRiskArm();
+      this.applyState(store.getState());
+    }, HIGH_RISK_ARM_TTL_MS + 30);
+  },
+
+  finishSubmit(outcome, selectedOptionId, okText) {
+    const store = this.$app.$def.store;
+    if (!store) return;
+    const res = store.submitDecision(outcome, selectedOptionId);
+    if (!res.allowed) {
+      this.showToast(
+        res.reason === 'critical_forbidden'
+          ? '极高危禁止手环批准'
+          : res.reason === 'disconnected'
+            ? '手机未连接'
+            : '请先完成二次解锁'
+      );
+      return;
+    }
+    try {
+      vibrator.vibrate({ mode: 'short' });
+    } catch (_err) {
+      // 忽略
+    }
+    this.showToast(okText);
+    if (this.backTimer) clearTimeout(this.backTimer);
+    this.backTimer = setTimeout(() => {
+      this.backTimer = null;
+      router.back();
+    }, 450);
+  },
+
+  submitApproved() {
+    this.finishSubmit('approved', undefined, '已批准并回传');
+  },
+
+  submitDenied() {
+    this.finishSubmit('denied', undefined, '已拒绝操作');
+  },
+
+  submitDeferred() {
+    this.finishSubmit('deferred', undefined, '已保留回主屏');
+  },
+
+  selectOption(optionId) {
+    this.finishSubmit('selected', optionId, '已选定方案');
+  },
+
+  goBack() {
+    router.back();
+  },
+};
+</script>
+
+<style>
+.root {
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+}
+
+.scroll-page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+}
+
+.page {
+  width: 100%;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 12px 44px 12px;
+}
+
+.header {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.title {
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.back-btn {
+  padding: 6px 12px;
+  border-radius: 99px;
+  background-color: #161514;
+}
+
+.back-text {
+  color: #9a948c;
+  font-size: 16px;
+}
+
+.card {
+  width: 168px;
+  background-color: #161514;
+  border: 1px solid #2b2926;
+  border-radius: 20px;
+  padding: 12px;
+  flex-direction: column;
+  margin-bottom: 12px;
+}
+
+.meta {
+  color: #d97736;
+  font-size: 16px;
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+
+.meta-danger {
+  color: #d64545;
+}
+
+.card-title {
+  color: #f7f6f2;
+  font-size: 19px;
+  font-weight: bold;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+.card-summary {
+  margin-top: 6px;
+  color: #9a948c;
+  font-size: 16px;
+  lines: 3;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.warn-hint {
+  color: #d64545;
+  font-size: 16px;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.btn {
+  width: 164px;
+  height: 64px;
+  border-radius: 24px;
+  background-color: #161514;
+  border: 1px solid #2b2926;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.btn-amber {
+  background-color: #d97736;
+  border-color: #d97736;
+}
+
+.btn-danger {
+  background-color: #d64545;
+  border-color: #d64545;
+}
+
+.btn-ghost {
+  height: 50px;
+  background-color: #000000;
+  margin-bottom: 0;
+}
+
+.btn-text {
+  color: #f7f6f2;
+  font-size: 19px;
+  font-weight: bold;
+}
+
+.ghost-text {
+  color: #9a948c;
+  font-size: 17px;
+}
+
+.toast {
+  position: fixed;
+  bottom: 28px;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background-color: #1c1b1a;
+  color: #f7f6f2;
+  font-size: 16px;
+}
+</style>

@@ -1,0 +1,265 @@
+<template>
+  <div class="page">
+    <text class="clock">{{ clockText }}</text>
+
+    <div if="{{ hasDecision }}" class="badge {{ isDangerDecision ? 'badge-danger' : '' }}" onclick="openDecision">
+      <div class="dot {{ isDangerDecision ? 'dot-danger' : '' }}"></div>
+      <text class="badge-text">待拍板 ({{ pendingCount }})</text>
+    </div>
+
+    <div class="hero" onclick="handlePetTap">
+      <image class="pet-img {{ tapped ? 'pet-tapped' : '' }}" src="{{ spritePath }}" />
+      <text class="pet-name">{{ petName }}</text>
+      <text class="status-line">{{ statusText }}</text>
+    </div>
+
+    <div class="footer">
+      <div class="btn" onclick="openCare">
+        <text class="btn-text">照料与语音</text>
+      </div>
+      <div class="btn btn-ghost" onclick="openStatus">
+        <text class="btn-ghost-text">{{ connected ? '已连手机' : '未连手机' }}</text>
+      </div>
+    </div>
+
+    <text if="{{ toast }}" class="toast">{{ toast }}</text>
+  </div>
+</template>
+
+<script>
+import router from '@system.router';
+import vibrator from '@system.vibrator';
+
+export default {
+  private: {
+    clockText: '00:00',
+    petName: '釉丸',
+    spritePath: '/common/sprites/idle.png',
+    statusText: '安静陪伴中',
+    connected: false,
+    hasDecision: false,
+    isDangerDecision: false,
+    pendingCount: 0,
+    tapped: false,
+    toast: '',
+  },
+
+  unsubscribe: null,
+  tapTimer: null,
+  toastTimer: null,
+
+  onInit() {
+    const store = this.$app.$def.store;
+    if (store) {
+      this.applyState(store.getState());
+      this.unsubscribe = store.subscribe((state) => this.applyState(state));
+    }
+  },
+
+  onShow() {
+    this.updateClock();
+    const store = this.$app.$def.store;
+    if (store) {
+      this.applyState(store.getState());
+      store.requestSync();
+    }
+  },
+
+  onHide() {
+    const store = this.$app.$def.store;
+    if (store) store.onHide();
+  },
+
+  onDestroy() {
+    if (this.unsubscribe) this.unsubscribe();
+    if (this.tapTimer) clearTimeout(this.tapTimer);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+  },
+
+  updateClock() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    this.clockText = `${hh}:${mm}`;
+  },
+
+  applyState(state) {
+    const snap = state.snapshot;
+    this.petName = (snap.pet && snap.pet.name) || '釉丸';
+    this.spritePath = state.spritePath;
+    this.statusText = state.statusText;
+    this.connected = state.connected;
+    this.hasDecision = Boolean(state.topDecision);
+    this.pendingCount = snap.pendingCount || (state.topDecision ? 1 : 0);
+    this.isDangerDecision = Boolean(
+      state.topDecision &&
+        (state.topDecision.risk === 'high' || state.topDecision.risk === 'critical')
+    );
+  },
+
+  showToast(text) {
+    this.toast = text;
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toast = '';
+    }, 1600);
+  },
+
+  handlePetTap() {
+    this.tapped = true;
+    if (this.tapTimer) clearTimeout(this.tapTimer);
+    this.tapTimer = setTimeout(() => {
+      this.tapped = false;
+    }, 200);
+    try {
+      vibrator.vibrate({ mode: 'short' });
+    } catch (_err) {
+      // 忽略设备不支持震动
+    }
+    const store = this.$app.$def.store;
+    if (!store) return;
+    const res = store.sendAction({ type: 'pet_tap' });
+    this.showToast(res.allowed ? '釉丸蹭了蹭你' : '轻触反馈（未连手机）');
+  },
+
+  openDecision() {
+    router.push({ uri: 'pages/decision' });
+  },
+
+  openCare() {
+    router.push({ uri: 'pages/care' });
+  },
+
+  openStatus() {
+    router.push({ uri: 'pages/status' });
+  },
+};
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 36px 12px 36px 12px;
+}
+
+.clock {
+  color: #9a948c;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.badge {
+  margin-top: 8px;
+  padding: 8px 14px;
+  border-radius: 99px;
+  background-color: #2b1d12;
+  border: 1px solid #d97736;
+  flex-direction: row;
+  align-items: center;
+}
+
+.badge-danger {
+  background-color: #2d1414;
+  border-color: #d64545;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #d97736;
+  margin-right: 6px;
+}
+
+.dot-danger {
+  background-color: #d64545;
+}
+
+.badge-text {
+  color: #f7f6f2;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.hero {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.pet-img {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
+
+.pet-tapped {
+  transform: scale(1.06);
+}
+
+.pet-name {
+  margin-top: 8px;
+  color: #f7f6f2;
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.status-line {
+  margin-top: 4px;
+  color: #9a948c;
+  font-size: 18px;
+  lines: 2;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.footer {
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.btn {
+  width: 164px;
+  height: 64px;
+  border-radius: 24px;
+  background-color: #161514;
+  border: 1px solid #2b2926;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.btn-ghost {
+  height: 52px;
+  background-color: #000000;
+  margin-bottom: 0;
+}
+
+.btn-text {
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.btn-ghost-text {
+  color: #9a948c;
+  font-size: 18px;
+}
+
+.toast {
+  position: fixed;
+  bottom: 28px;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background-color: #1c1b1a;
+  color: #f7f6f2;
+  font-size: 16px;
+}
+</style>

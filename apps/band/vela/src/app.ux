@@ -1,0 +1,19 @@
+<script>
+import interconnect from '@system.interconnect';
+import { createBandStore } from './common/bandStore.js';
+
+export default {
+  store: null,
+
+  onCreate() {
+    const conn = interconnect.instance();
+    this.store = createBandStore(conn);
+  },
+
+  onDestroy() {
+    if (this.store) {
+      this.store.onHide();
+    }
+  },
+};
+</script>

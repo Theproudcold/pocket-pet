@@ -1,0 +1,35 @@
+{
+  "name": "@pocket-pet/mac-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pocket Pet Mac 协同桥接守护进程（Fastify + WebSocket + Webhook / Claude Code Hooks / 轻量 MCP + 双路语音与 LLM 意图分流）",
+  "type": "module",
+  "bin": {
+    "pocket-pet-bridge": "./dist/cli.js",
+    "pocket-pet-mcp": "./bin/mcp-server.mjs",
+    "pocket-pet-claude-hook": "./bin/claude-code-hook.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/cli.ts",
+    "start": "node dist/cli.js",
+    "mcp": "tsx src/mcp/stdioMain.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pocket-pet/protocol": "workspace:*",
+    "fastify": "^5.3.2",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.19.3"
+  }
+}

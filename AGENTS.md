@@ -65,7 +65,7 @@
 - 宠物渲染与 `.riv` 资产严格遵守 `PetStage` / `PetStateMachine` Inputs 契约（`mood 0~8`、`stage 0~3`、`isDarkCanvas`、`isAod`、`tapTrigger`、`feedTrigger`、`lookX/lookY`），改动外观或光影时须在纯白主屏与纯黑背屏两种底色下分别确认轮廓清晰度。
 
 ### 7. 安全、高危防误触与语音边界
-- 高危分级不可绕过：`riskLevel === "high"` 在背屏严禁单击批准，必须长按 `1000ms` 蓄力确认或引导回主屏审阅 Diff；`riskLevel === "critical"` 禁止背屏直接批准，仅提醒并跳转主屏或电脑端处理。
+- 高危分级不可绕过：`riskLevel === "high"` 严禁单击批准；主屏采用长按 `1000ms` 蓄力确认，背屏因与小米 HyperOS 原生长按切壁纸冲突，统一采用「两段错位二次确认（4s 自动复位）」或引导回主屏审阅 Diff（背屏严禁使用原地长按手势）；`riskLevel === "critical"` 禁止背屏直接批准，仅提醒并跳转主屏或电脑端处理。
 - `apps/mac-bridge` 默认仅监听局域网或 Tailscale 私网接口，强制校验动态配对的 `Bearer Token`；严禁在代码、测试 fixture 或日志中硬编码真实 Token、密钥或 LLM/STT API Key。
 - 决策回执必须以唯一 `decisionId` 与 `expiresAt` 保证幂等和防重放；消费一次即失效。
 - 双路语音默认遵守「办公静音仅字幕」；背屏 WebView 不直接调用浏览器麦克风采集音频。

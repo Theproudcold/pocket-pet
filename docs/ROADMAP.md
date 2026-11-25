@@ -11,7 +11,7 @@
 - [ ] 重新设计并定稿原创宠物角色（3D 磨砂软胶/陶瓷质感 + 遵循标准 Inputs 契约的 Rive `.riv` 状态机与 MVP 核心表情集，已开启并行设计会话）
 - [x] 完成 `apps/rearscreen` 桌面 1:1 背屏调试模拟器（含双摄遮罩、安全区标尺、时间快进、触摸手势、Rive Inputs 驱动与长按 1s 防误触）
 - [x] 跑通纯函数离线时间戳养宠状态机（`packages/engine` TS + `apps/mobile` Dart）与跨语言 JSON Golden Tests
-- [x] 补齐方向 A 完整双端高保真界面（主屏客厅/决策中心/照料与商店/设备联动校准/语音字幕 + 背屏常态/工作/审批/多选/语音/AOD）
+- [x] 补齐方向 A 完整双端高保真界面（主屏客厅/商场/决策中心/设备联动校准/语音字幕 + 背屏常态/工作/审批/多选/语音/AOD）
 
 ## M2 · Flutter 双端主屏 App 与硬件延伸真机联调
 - [x] 初始化 `apps/mobile` Flutter（Android + iOS）工程骨架、共享 `pocket_pet.db`（WAL 模式 SQLite）持久化与 App 生命周期离线动作合并
@@ -20,6 +20,7 @@
 - [ ] 小米 17 Pro / iPhone 真机实测：免 Root 替换上屏、Rive WASM 帧率与内存摸底（含降级预案验证）、触控热区、息屏恢复、AOD 防烧屏偏移与灵动岛真机联调
 
 ## M3 · Mac 协同桥接、AI 决策中心与双路语音
-- [ ] 实现 `apps/mac-bridge`（Fastify + `ws` + Bearer Token 二维码配对 + 通用 Webhook / Claude Code Hooks / 内置轻量 MCP Server）
-- [ ] 打通背屏、iOS 灵动岛与主屏双向审批/多选决策闭环（含高危长按 1s 防误触与主屏完整 Diff 查看）
-- [ ] 接入双路语音与 OpenAI 兼容 LLM 意图分流（默认云端 STT 跑通 + Mac 本地 `mlx-whisper` 可切换 + 静音字幕 / `flutter_tts`）
+- [x] 实现 `apps/mac-bridge`（Fastify + `ws` + 私网隔离与 Bearer Token 二维码配对 + 通用 Webhook / Claude Code Hooks / 内置轻量 MCP Server）
+- [x] 打通主屏 App、小米背屏原生息屏直回通道与 `mac-bridge` 的双向审批/多选决策闭环（含高危防误触与 `critical` 背屏拦截红线、幂等防重放、主屏完整 Diff 查看与归档）
+- [x] 接入双路语音与 OpenAI 兼容 LLM 意图分流（支持云端 Whisper API 与 Mac 本地 `mlx-whisper` 一键切换、办公静音仅字幕优先、离线安全规则兜底与高危防绕过）
+- [ ] 真机跨局域网 / Tailscale 联调与本机实采音频（Mac 麦 / 手机前台录音 + `flutter_tts` 外放）端到端实测

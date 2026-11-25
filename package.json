@@ -11,6 +11,9 @@
     "verify:mobile": "cd apps/mobile && flutter analyze --no-pub && flutter test",
     "verify": "pnpm verify:ts && pnpm verify:mobile",
     "dev:rearscreen": "pnpm --filter @pocket-pet/rearscreen dev",
+    "dev:bridge": "pnpm --filter @pocket-pet/mac-bridge dev",
+    "start:bridge": "pnpm --filter @pocket-pet/mac-bridge build && pnpm --filter @pocket-pet/mac-bridge start",
+    "mcp:bridge": "pnpm --filter @pocket-pet/mac-bridge mcp",
     "sync:rearscreen-assets": "pnpm --filter @pocket-pet/rearscreen build && mkdir -p apps/mobile/assets/rearscreen && cp apps/rearscreen/dist/index.html apps/mobile/assets/rearscreen/index.html && cp apps/rearscreen/maml/manifest.template.xml apps/mobile/assets/rearscreen/manifest.template.xml",
     "deploy:rearscreen": "pnpm sync:rearscreen-assets && python3 scripts/deploy-rearscreen.py --mode offline",
     "deploy:rearscreen:dev": "python3 scripts/deploy-rearscreen.py --mode dev-hot"

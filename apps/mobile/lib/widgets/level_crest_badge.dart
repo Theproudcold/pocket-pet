@@ -6,10 +6,10 @@ import '../protocol/growth_catalog.dart';
 import '../protocol/models.dart';
 import '../theme/direction_a_theme.dart';
 
-/// 陶瓷窑印等级徽标（客厅等级条与成长档案头共用）
+/// 陶瓷窑印等级徽标（客厅等级条、成长档案头与晋升铭牌共用）
 ///
-/// 7 阶渐进视觉：暖釉瓷蛋 → 初生雏雀 → 少年团雀 → 成年窑变（4 条窑变分支）
-/// → 釉华 → 器灵 → 传世。全部为纯矢量绘制，不依赖位图资源。
+/// 优先渲染 3D 棚拍实体勋章（`assets/medals/medal_0~6.png`），并带一层克制的柔和底影；
+/// 资源缺失时自动回落到 [LevelCrestPainter] 纯矢量窑印，保证极端环境零报错。
 class LevelCrestBadge extends StatelessWidget {
   const LevelCrestBadge({
     super.key,
@@ -24,19 +24,59 @@ class LevelCrestBadge extends StatelessWidget {
   final int ascensionTier;
   final double size;
 
+  /// 7 枚 3D 实体勋章与成长阶段 / 阶位的对应关系：
+  /// 0 暖釉瓷蛋 / 1 初生雏雀 / 2 少年团雀 / 3 成年窑变 / 4 釉华 / 5 器灵 / 6 传世
+  static int medalIndexFor({
+    required PetStage stage,
+    required int ascensionTier,
+  }) {
+    return switch (stage) {
+      PetStage.egg => 0,
+      PetStage.baby => 1,
+      PetStage.teen => 2,
+      PetStage.adult => (ascensionTier.clamp(0, 3)) + 3,
+    };
+  }
+
+  static String medalAssetFor({
+    required PetStage stage,
+    required int ascensionTier,
+  }) =>
+      'assets/medals/medal_${medalIndexFor(stage: stage, ascensionTier: ascensionTier)}.png';
+
   @override
   Widget build(BuildContext context) {
+    final asset = medalAssetFor(stage: stage, ascensionTier: ascensionTier);
     return Semantics(
       label: '等级徽标 ${_stageLabel()}',
       image: true,
       child: SizedBox(
         width: size,
         height: size,
-        child: CustomPaint(
-          painter: LevelCrestPainter(
-            stage: stage,
-            evolutionPath: evolutionPath,
-            ascensionTier: ascensionTier,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: DirectionATokens.graphiteInk.withValues(alpha: 0.14),
+                blurRadius: size * 0.22,
+                offset: Offset(0, size * 0.06),
+              ),
+            ],
+          ),
+          child: Image.asset(
+            asset,
+            key: ValueKey('level_crest_medal_$asset'),
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stackTrace) => CustomPaint(
+              painter: LevelCrestPainter(
+                stage: stage,
+                evolutionPath: evolutionPath,
+                ascensionTier: ascensionTier,
+              ),
+            ),
           ),
         ),
       ),

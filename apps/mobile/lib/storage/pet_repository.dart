@@ -5,26 +5,33 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../engine/band_projection.dart';
 import '../engine/pet_engine.dart';
+import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
-import '../screens/decision_inbox_sheet.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
+import '../services/sound_models.dart';
+import '../services/voice_timeline.dart';
+import '../widgets/pet_rive_contract.dart';
+import 'pet_backup_codec.dart';
 
-// 持久化层返回结果（已自动合并离线背屏动作并完成时间戳结算）
+// 持久化层返回结果（已自动合并离线背屏/手环动作并完成时间戳结算）
 class HydratedPetState {
   const HydratedPetState({
     required this.snapshot,
     required this.history,
     required this.mergedRearActionCount,
     this.resolvedRearDecisions = const [],
+    this.hasBandResolvedDecision = false,
   });
 
   final PocketPetSnapshot snapshot;
   final List<DecisionHistoryEntry> history;
   final int mergedRearActionCount;
   final List<DecisionResolution> resolvedRearDecisions;
+  final bool hasBandResolvedDecision;
 }
 
 // 统一本地持久化仓储
@@ -35,13 +42,20 @@ class PetRepository {
 
   static const String dbFileName = 'pocket_pet.db';
   static const String notificationPreferencesKey = 'notification_preferences';
+  static const String soundPreferencesKey = 'sound_preferences';
   static const String macBridgeConfigKey = 'mac_bridge_config';
+  static const String voiceTimelineKey = 'voice_timeline';
+  static const String bandSnapshotLiteKey = 'band_snapshot_lite_json';
   final bool useMemoryOnly;
 
   Database? _db;
   PocketPetSnapshot? _memorySnapshot;
+  String? _lastSavedSnapshotJson;
+  String? _memoryBandSnapshotLiteJson;
   final List<DecisionHistoryEntry> _memoryHistory = [];
+  List<VoiceTimelineEntry> _memoryVoiceTimeline = const [];
   NotificationPreferences? _memoryNotificationPrefs;
+  SoundPreferences? _memorySoundPrefs;
   MacBridgeConfig? _memoryMacBridgeConfig;
   bool _appPreferencesEnsured = false;
 
@@ -88,7 +102,9 @@ class PetRepository {
               decision_json TEXT NOT NULL,
               outcome TEXT NOT NULL,
               selected_option_label TEXT,
-              resolved_at INTEGER NOT NULL
+              resolved_at INTEGER NOT NULL,
+              resolved_from TEXT,
+              voice_note TEXT
             )
           ''');
           await db.execute('''
@@ -120,6 +136,17 @@ class PetRepository {
         updated_at INTEGER NOT NULL
       )
     ''');
+    // 向后兼容老版本安装：幂等补齐决策历史来源设备与附注列
+    for (final columnSql in const [
+      'ALTER TABLE decision_history ADD COLUMN resolved_from TEXT',
+      'ALTER TABLE decision_history ADD COLUMN voice_note TEXT',
+    ]) {
+      try {
+        await db.execute(columnSql);
+      } catch (_) {
+        // 列已存在时忽略
+      }
+    }
     _appPreferencesEnsured = true;
   }
 
@@ -160,6 +187,47 @@ class PetRepository {
       'app_preferences',
       {
         'pref_key': notificationPreferencesKey,
+        'pref_value': jsonEncode(prefs.toJson()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机音效偏好；内存模式或字段损坏时回落到方向 A 默认值
+  Future<SoundPreferences> loadSoundPreferences() async {
+    final db = await _openDb();
+    if (db == null) {
+      return _memorySoundPrefs ?? const SoundPreferences();
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [soundPreferencesKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const SoundPreferences();
+    final raw = rows.first['pref_value'] as String?;
+    if (raw == null || raw.isEmpty) return const SoundPreferences();
+    try {
+      return SoundPreferences.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return const SoundPreferences();
+    }
+  }
+
+  /// 持久化本机音效偏好（键值表 upsert，不修改跨端快照契约）
+  Future<void> saveSoundPreferences(SoundPreferences prefs) async {
+    _memorySoundPrefs = prefs;
+    final db = await _openDb();
+    if (db == null) return;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': soundPreferencesKey,
         'pref_value': jsonEncode(prefs.toJson()),
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
@@ -212,10 +280,124 @@ class PetRepository {
     );
   }
 
-  /// 读取最新快照、合并小米背屏离线动作队列并按 nowMs 执行纯函数结算
+  /// 读取本机持久化的双路语音互动时间轴（最多 30 条）
+  Future<List<VoiceTimelineEntry>> loadVoiceTimeline() async {
+    final db = await _openDb();
+    if (db == null) {
+      return List<VoiceTimelineEntry>.unmodifiable(_memoryVoiceTimeline);
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [voiceTimelineKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const [];
+    final raw = rows.first['pref_value'] as String?;
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(VoiceTimelineEntry.fromJson)
+          .take(kMaxVoiceTimelineEntries)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 持久化双路语音互动时间轴
+  Future<void> saveVoiceTimeline(List<VoiceTimelineEntry> entries) async {
+    final trimmed = entries.take(kMaxVoiceTimelineEntries).toList(growable: false);
+    _memoryVoiceTimeline = trimmed;
+    final db = await _openDb();
+    if (db == null) return;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': voiceTimelineKey,
+        'pref_value': jsonEncode(trimmed.map((e) => e.toJson()).toList()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 从已校验的存档备份全量恢复宠物快照、决策历史与语音时间轴
+  Future<void> replaceAllFromBackup(PetBackupPayload backup) async {
+    final encodedSnapshotJson = jsonEncode(backup.snapshot.toJson());
+    final bandLiteJson = jsonEncode(
+      projectBandSnapshot(backup.snapshot, backup.snapshot.events.lastTickAt)
+          .toJson(),
+    );
+    _memorySnapshot = backup.snapshot;
+    // 同步刷新去重缓存与手环精简快照，防止后续保存同旧状态被误跳过
+    _lastSavedSnapshotJson = encodedSnapshotJson;
+    _memoryBandSnapshotLiteJson = bandLiteJson;
+    _memoryHistory
+      ..clear()
+      ..addAll(backup.history);
+    _memoryVoiceTimeline = List<VoiceTimelineEntry>.from(backup.voiceTimeline);
+
+    final db = await _openDb();
+    if (db != null) {
+      await db.transaction((txn) async {
+        await txn.insert(
+          'rearscreen_snapshot',
+          {
+            'id': 1,
+            'snapshot_json': encodedSnapshotJson,
+            'updated_at': backup.snapshot.events.lastTickAt,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        await txn.insert(
+          'app_preferences',
+          {
+            'pref_key': bandSnapshotLiteKey,
+            'pref_value': bandLiteJson,
+            'updated_at': backup.snapshot.events.lastTickAt,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        await txn.delete('decision_history');
+        for (final entry in backup.history.reversed) {
+          await txn.insert('decision_history', {
+            'decision_json': jsonEncode(entry.decision.toJson()),
+            'outcome': entry.outcome,
+            'selected_option_label': entry.selectedOptionLabel,
+            'resolved_at': entry.resolvedAt,
+            'resolved_from': entry.resolvedFrom,
+            'voice_note': entry.voiceNote,
+          });
+        }
+        await txn.insert(
+          'app_preferences',
+          {
+            'pref_key': voiceTimelineKey,
+            'pref_value': jsonEncode(
+              backup.voiceTimeline.map((e) => e.toJson()).toList(),
+            ),
+            'updated_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      });
+    }
+    await NativeBridge.instance.notifySnapshotChanged(
+      backup.snapshot,
+      preEncodedJson: encodedSnapshotJson,
+      alreadyPersistedInDb: db != null,
+    );
+  }
+
+  /// 读取最新快照、合并小米背屏/小米手环离线动作队列并按 nowMs 执行纯函数结算
   Future<HydratedPetState> hydrate(
     int nowMs, {
     required PocketPetSnapshot Function(int nowMs) fallbackBuilder,
+    List<PendingRearActionRecord>? queuedRearActionsOverride,
   }) async {
     PocketPetSnapshot? loaded;
     List<DecisionHistoryEntry> history = const [];
@@ -247,6 +429,8 @@ class PetRepository {
           outcome: row['outcome'] as String,
           resolvedAt: (row['resolved_at'] as num).toInt(),
           selectedOptionLabel: row['selected_option_label'] as String?,
+          resolvedFrom: row['resolved_from'] as String?,
+          voiceNote: row['voice_note'] as String?,
         );
       }).toList();
     } else {
@@ -256,16 +440,21 @@ class PetRepository {
 
     var snapshot = loaded ?? fallbackBuilder(nowMs);
 
-    // 拉取并合并背屏在 App 后台/息屏期间提交的动作
-    final queuedRearActions =
+    // 拉取并合并背屏/手环在 App 后台/息屏期间提交的动作
+    final queuedRearActions = queuedRearActionsOverride ??
         await NativeBridge.instance.drainPendingRearActions();
+    final mergedHistory = List<DecisionHistoryEntry>.from(history);
     var mergedCount = 0;
+    var hasBandResolved = false;
     final resolvedRearDecisions = <DecisionResolution>[];
     for (final item in queuedRearActions) {
       final action = item.tryParseAction();
       if (action != null) {
         if (action is ResolveDecisionAction) {
           final res = action.resolution;
+          if (res.resolvedFrom == 'band') {
+            hasBandResolved = true;
+          }
           PendingDecision? target;
           for (final d in snapshot.pendingDecisions) {
             if (d.decisionId == res.decisionId) {
@@ -273,14 +462,50 @@ class PetRepository {
               break;
             }
           }
-          // 安全红线双保险：极高危决策严禁接受来自背屏的 approved 回执
+          // 安全红线双保险：极高危决策严禁接受来自背屏或小米手环的 approved 回执
+          final isSecondaryHardware =
+              res.resolvedFrom == 'rearscreen' || res.resolvedFrom == 'band';
           if (target != null &&
               target.riskLevel == DecisionRiskLevel.critical &&
-              res.resolvedFrom == 'rearscreen' &&
+              isSecondaryHardware &&
               res.outcome == 'approved') {
             continue;
           }
           resolvedRearDecisions.add(res);
+
+          // 背屏或手环选择「稍后回主屏审阅（deferred）」：保留主屏待办，绝不从待办队列误删
+          if (isSecondaryHardware && res.outcome == 'deferred') {
+            mergedCount++;
+            continue;
+          }
+
+          // 非 deferred 拍板同步补记到本地决策归档，确保离线/断网拍板在信箱归档可见
+          if (target != null && res.outcome != 'deferred') {
+            final alreadyArchived = mergedHistory.any(
+              (entry) => entry.decision.decisionId == target!.decisionId,
+            );
+            if (!alreadyArchived) {
+              String? optionLabel;
+              if (res.selectedOptionId != null && target.options != null) {
+                for (final opt in target.options!) {
+                  if (opt.id == res.selectedOptionId) {
+                    optionLabel = opt.label;
+                    break;
+                  }
+                }
+              }
+              final archivedEntry = DecisionHistoryEntry(
+                decision: target,
+                outcome: res.outcome,
+                resolvedAt: res.resolvedAt > 0 ? res.resolvedAt : item.createdAt,
+                selectedOptionLabel: optionLabel,
+                resolvedFrom: res.resolvedFrom,
+                voiceNote: res.voiceNote,
+              );
+              await appendDecisionHistory(archivedEntry);
+              mergedHistory.insert(0, archivedEntry);
+            }
+          }
         }
         snapshot = applyAction(snapshot, action, item.createdAt);
         mergedCount++;
@@ -293,28 +518,69 @@ class PetRepository {
 
     return HydratedPetState(
       snapshot: snapshot,
-      history: history,
+      history: mergedHistory,
       mergedRearActionCount: mergedCount,
       resolvedRearDecisions: resolvedRearDecisions,
+      hasBandResolvedDecision: hasBandResolved,
     );
   }
 
   /// 持久化权威快照并即时广播通知小米背屏 ContentProvider 与 iOS App Group
   Future<void> saveSnapshot(PocketPetSnapshot snapshot) async {
     _memorySnapshot = snapshot;
+    final encodedJson = jsonEncode(snapshot.toJson());
+    if (encodedJson == _lastSavedSnapshotJson) {
+      return;
+    }
+    _lastSavedSnapshotJson = encodedJson;
+    final bandLiteJson = jsonEncode(
+      projectBandSnapshot(snapshot, snapshot.events.lastTickAt).toJson(),
+    );
+    _memoryBandSnapshotLiteJson = bandLiteJson;
     final db = await _openDb();
+    var persistedInDb = false;
     if (db != null) {
       await db.insert(
         'rearscreen_snapshot',
         {
           'id': 1,
-          'snapshot_json': jsonEncode(snapshot.toJson()),
+          'snapshot_json': encodedJson,
           'updated_at': snapshot.events.lastTickAt,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      // 同步落盘小米手环精简快照投影（≤ 1.2 KB），供 Android 原生 Interconnect 零引擎唤醒直读
+      await db.insert(
+        'app_preferences',
+        {
+          'pref_key': bandSnapshotLiteKey,
+          'pref_value': bandLiteJson,
+          'updated_at': snapshot.events.lastTickAt,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      persistedInDb = true;
     }
-    await NativeBridge.instance.notifySnapshotChanged(snapshot);
+    await NativeBridge.instance.notifySnapshotChanged(
+      snapshot,
+      preEncodedJson: encodedJson,
+      alreadyPersistedInDb: persistedInDb,
+    );
+  }
+
+  /// 读取最新预序列化的小米手环精简快照 JSON（供调试或原生同步兜底）
+  Future<String?> loadLatestBandSnapshotLiteJson() async {
+    final db = await _openDb();
+    if (db == null) return _memoryBandSnapshotLiteJson;
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [bandSnapshotLiteKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return _memoryBandSnapshotLiteJson;
+    return rows.first['pref_value'] as String?;
   }
 
   /// 追加一条已拍板决策历史
@@ -327,11 +593,13 @@ class PetRepository {
         'outcome': entry.outcome,
         'selected_option_label': entry.selectedOptionLabel,
         'resolved_at': entry.resolvedAt,
+        'resolved_from': entry.resolvedFrom,
+        'voice_note': entry.voiceNote,
       });
     }
   }
 
-  /// 读取内置 MAML 模板并注入当前机型校准参数
+  /// 读取内置 MAML 模板并注入当前机型画布尺寸（孔位安全区与偏移由前端运行时读取快照 calibration）
   Future<String> renderRearScreenManifest(
     RearScreenCalibration calibration,
   ) async {
@@ -340,14 +608,10 @@ class PetRepository {
     );
     return template
         .replaceAll('{{CANVAS_WIDTH}}', '${calibration.canvasWidth}')
-        .replaceAll('{{CANVAS_HEIGHT}}', '${calibration.canvasHeight}')
-        .replaceAll('{{CUTOUT_WIDTH}}', '${calibration.cutoutWidth}')
-        .replaceAll('{{CORNER_RADIUS}}', '${calibration.cornerRadius}')
-        .replaceAll('{{OFFSET_X}}', '${calibration.offsetX}')
-        .replaceAll('{{OFFSET_Y}}', '${calibration.offsetY}');
+        .replaceAll('{{CANVAS_HEIGHT}}', '${calibration.canvasHeight}');
   }
 
-  /// 生成并导出小米 17 Pro 妙享背屏静态包（Download 默认通道或 Shizuku 自动直写）
+  /// 生成并导出小米 17 Pro 妙享背屏静态包（Download 默认通道或 Shizuku 自动直写；已导入终稿 pet.riv 时自动一并打包）
   Future<RearScreenExportResult> exportRearScreenPackage(
     RearScreenCalibration calibration, {
     bool preferShizuku = false,
@@ -356,11 +620,43 @@ class PetRepository {
     final indexHtml = await rootBundle.loadString(
       'assets/rearscreen/index.html',
     );
+    Uint8List? rivBytes;
+    final rivManifest = await PetRivAssetManifest.loadFromBundle();
+    if (rivManifest.hasRivAsset) {
+      try {
+        final data = await rootBundle.load(rivManifest.assetPath);
+        rivBytes = data.buffer.asUint8List();
+      } catch (_) {
+        rivBytes = null;
+      }
+    }
     return NativeBridge.instance.exportRearScreenBundle(
       calibration: calibration,
       preferShizuku: preferShizuku,
       manifestXml: manifestXml,
       indexHtml: indexHtml,
+      rivAssetBytes: rivBytes,
+    );
+  }
+
+  /// 导出小米手环 9 / 9 Pro / 10 侧载指引与清单（若本地资产包含已构建 .rpk 则一并导出）
+  Future<BandSideloadExportResult> exportBandSideloadPackage() async {
+    final manifestJson = await rootBundle.loadString(
+      'assets/band/manifest.json',
+    );
+    Uint8List? rpkBytes;
+    try {
+      final rpkData = await rootBundle.load('assets/band/pocket-pet-band.rpk');
+      if (rpkData.lengthInBytes > 0) {
+        rpkBytes = rpkData.buffer.asUint8List();
+      }
+    } catch (_) {
+      // 未预置已签名 .rpk 时仅导出 manifest.json 与 AstroBox / Debug 侧载指引
+      rpkBytes = null;
+    }
+    return NativeBridge.instance.exportBandSideloadBundle(
+      manifestJson: manifestJson,
+      rpkBytes: rpkBytes,
     );
   }
 }

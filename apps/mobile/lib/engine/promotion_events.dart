@@ -9,6 +9,7 @@ class PetPromotionEvent {
     required this.fromTier,
     required this.toTier,
     required this.evolutionPath,
+    this.fromEvolutionPath = 0,
     this.isReplay = false,
   });
 
@@ -16,7 +17,12 @@ class PetPromotionEvent {
   final PetStage toStage;
   final int fromTier;
   final int toTier;
+
+  /// 晋升后的窑变路径（回放时用于渲染新形态）
   final int evolutionPath;
+
+  /// 晋升前的窑变路径（阶段跃迁时通常沿用同一路径）
+  final int fromEvolutionPath;
 
   /// 由成长档案「重温晋升演出」触发的回放，不改变任何状态
   final bool isReplay;
@@ -25,7 +31,10 @@ class PetPromotionEvent {
   bool get isAscensionOnly => !isStageChange;
 
   String get headline {
-    if (isReplay && !isStageChange) {
+    if (isReplay) {
+      if (toStage == PetStage.adult && toTier > 0) {
+        return '重温 · ${GrowthCatalog.tierName(toTier)}';
+      }
       return toStage == PetStage.adult
           ? '重温 · ${GrowthCatalog.pathName(evolutionPath)}'
           : '重温 · ${GrowthCatalog.stageName(toStage.riveIndex)}';
@@ -86,15 +95,28 @@ PetPromotionEvent? detectPetPromotion(PetProfile previous, PetProfile next) {
     fromTier: previous.ascensionTier,
     toTier: next.ascensionTier,
     evolutionPath: next.evolutionPath,
+    fromEvolutionPath: previous.evolutionPath,
   );
 }
 
-/// 构造当前阶段的回放事件（成长档案「重温晋升演出」）
-PetPromotionEvent buildReplayPromotion(PetProfile current) => PetPromotionEvent(
-      fromStage: current.stage,
-      toStage: current.stage,
-      fromTier: current.ascensionTier,
-      toTier: current.ascensionTier,
-      evolutionPath: current.evolutionPath,
-      isReplay: true,
-    );
+/// 构造「重温晋升演出」事件：回放到当前形态的前一个形态，
+/// 让成长档案能精准重放对应阶位的那一套专属分镜。
+PetPromotionEvent buildReplayPromotion(PetProfile current) {
+  final (fromStage, fromTier) = switch (current.stage) {
+    PetStage.egg => (PetStage.egg, current.ascensionTier),
+    PetStage.baby => (PetStage.egg, current.ascensionTier),
+    PetStage.teen => (PetStage.baby, current.ascensionTier),
+    PetStage.adult => current.ascensionTier == 0
+        ? (PetStage.teen, 0)
+        : (PetStage.adult, current.ascensionTier - 1),
+  };
+  return PetPromotionEvent(
+    fromStage: fromStage,
+    toStage: current.stage,
+    fromTier: fromTier,
+    toTier: current.ascensionTier,
+    evolutionPath: current.evolutionPath,
+    fromEvolutionPath: current.evolutionPath,
+    isReplay: true,
+  );
+}

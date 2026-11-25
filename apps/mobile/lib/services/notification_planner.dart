@@ -1,3 +1,4 @@
+import '../engine/band_projection.dart';
 import '../engine/pet_engine.dart';
 import '../protocol/models.dart';
 import 'notification_models.dart';
@@ -104,13 +105,15 @@ abstract final class NotificationPlanner {
       return null;
     }
 
-    // 文案只包含来源、风险提示与精简标题，绝不泄露命令预览 / Diff / Token
+    // 文案只包含来源、风险提示与精简标题，绝不泄露命令预览 / Diff / Token；
+    // 对超长标题按手环窄屏首屏可读上限温和截断
+    final compactDecisionTitle = _truncateForWearable(decision.title, 28);
     final title = isHighRisk
         ? '${decision.source} · 高危操作需主屏确认'
         : '${decision.source} 等待你拍板';
     final body = isHighRisk
-        ? '$petName替你收好了待办：${decision.title}。请回主屏审阅后长按确认'
-        : '$petName替你收好了待办：${decision.title}';
+        ? '$petName替你收好了待办：$compactDecisionTitle。请回主屏审阅后长按确认'
+        : '$petName替你收好了待办：$compactDecisionTitle';
 
     return ImmediateNotificationItem(
       id: 'decision_${decision.decisionId}',
@@ -269,4 +272,8 @@ abstract final class NotificationPlanner {
     if (hoursToThreshold <= 0) return nowMs + lowStatGraceMs;
     return nowMs + (hoursToThreshold * _msPerHour).round();
   }
+
+  /// 按 Unicode 码点温和截断超长文本（复用 band_projection 跨端单源实现）
+  static String _truncateForWearable(String text, int maxRunes) =>
+      truncateCodePoints(text, maxRunes);
 }

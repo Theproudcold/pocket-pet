@@ -1,18 +1,28 @@
-import 'dart:math' as math;
-
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
 import '../services/haptic_director.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
+import '../services/sound_models.dart';
 import '../theme/direction_a_theme.dart';
-import '../widgets/frosted_surface.dart';
+import '../widgets/pet_rive_contract.dart';
 import '../widgets/pet_stage_view.dart';
+import 'settings/diagnostics_lab_page.dart';
+import 'settings/mac_bridge_settings_page.dart';
+import 'settings/notification_settings_page.dart';
+import 'settings/rear_screen_settings_page.dart';
+import 'settings/settings_widgets.dart';
+import 'settings/sound_settings_page.dart';
+import 'settings/xiaomi_band_settings_page.dart';
 
-// 设置与设备联动中心（支持嵌入「设置」一级 Tab 页或作为抽屉弹出）
-// 分组：硬件延伸 / Mac 协同与语音 AI / 通知与提醒 / 体验与宠物档案 / 本地演练（默认折叠）
+// 精简设置页（方向 A · 温润极简）
+// 一级页仅保留 3 组高频项：宠物与互动 / 设备与协同 / 通知与数据，加底部低权重「诊断与演练」入口；
+// 低频配置与硬件校准通过嵌套右滑子页按需展开，不遮挡全局轻语胶囊与成就横幅。
 class DeviceSyncSheet extends StatefulWidget {
   const DeviceSyncSheet({
     super.key,
@@ -27,6 +37,8 @@ class DeviceSyncSheet extends StatefulWidget {
     required this.onUpdateCalibration,
     required this.onToggleIosLiveActivity,
     required this.onToggleHaptics,
+    this.soundPreferences = const SoundPreferences(),
+    this.onUpdateSoundPreferences,
     required this.onToggleMacBridge,
     required this.onExportRearScreen,
     this.macBridgeConfig,
@@ -34,17 +46,25 @@ class DeviceSyncSheet extends StatefulWidget {
     this.macBridgeError,
     this.onSaveMacBridgeConfig,
     this.onProbeMacBridge,
+    this.onFetchMacBridgeDiagnostics,
+    this.onRotateMacBridgeToken,
     this.onDisconnectMacBridge,
     this.onSwitchSttProvider,
     this.onRequestNotificationPermission,
     this.onSendTestNotification,
+    this.onSendBandTestNotification,
     this.onToggleSilentSubtitle,
     this.onRenamePet,
+    this.rivAssetManifest = PetRivAssetManifest.empty,
+    this.onExportBackupJson,
+    this.onRestoreBackupJson,
     this.onPetTap,
     this.petFxTrigger,
     this.onFastForwardHours,
     this.onInjectDemoDecision,
+    this.onSubpageActiveChanged,
     this.embedded = false,
+    this.isActive = true,
   });
 
   final PocketPetSnapshot snapshot;
@@ -58,6 +78,8 @@ class DeviceSyncSheet extends StatefulWidget {
   final ValueChanged<RearScreenCalibration> onUpdateCalibration;
   final ValueChanged<bool> onToggleIosLiveActivity;
   final ValueChanged<bool> onToggleHaptics;
+  final SoundPreferences soundPreferences;
+  final ValueChanged<SoundPreferences>? onUpdateSoundPreferences;
   final VoidCallback onToggleMacBridge;
   final Future<RearScreenExportResult> Function(
     RearScreenCalibration calibration, {
@@ -69,68 +91,133 @@ class DeviceSyncSheet extends StatefulWidget {
   final Future<void> Function(MacBridgeConfig config)? onSaveMacBridgeConfig;
   final Future<MacBridgeProbeResult> Function(MacBridgeConfig config)?
       onProbeMacBridge;
+  final Future<MacBridgeDiagnostics?> Function()? onFetchMacBridgeDiagnostics;
+  final Future<({bool ok, String message})> Function()? onRotateMacBridgeToken;
   final Future<void> Function()? onDisconnectMacBridge;
   final ValueChanged<String>? onSwitchSttProvider;
   final Future<void> Function()? onRequestNotificationPermission;
   final Future<bool> Function()? onSendTestNotification;
+  final Future<bool> Function()? onSendBandTestNotification;
   final ValueChanged<bool>? onToggleSilentSubtitle;
   final ValueChanged<String>? onRenamePet;
+  final PetRivAssetManifest rivAssetManifest;
+  final String Function()? onExportBackupJson;
+  final Future<({bool ok, String message})> Function(String rawJson)?
+      onRestoreBackupJson;
   final VoidCallback? onPetTap;
   final PetFxTrigger? petFxTrigger;
   final ValueChanged<int>? onFastForwardHours;
   final ValueChanged<String>? onInjectDemoDecision;
+  final ValueChanged<bool>? onSubpageActiveChanged;
   final bool embedded;
+  final bool isActive;
 
   @override
   State<DeviceSyncSheet> createState() => _DeviceSyncSheetState();
 }
 
 class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
-  late RearScreenCalibration _cal;
-  late bool _iosLiveActivity;
-  late bool _haptics;
-  late bool _macConnected;
-  late bool _silentSubtitle;
-  bool _exporting = false;
-  bool _devToolsExpanded = false;
-  RearScreenExportResult? _lastExport;
+  final GlobalKey<NavigatorState> _nestedNavKey = GlobalKey<NavigatorState>();
+  late final ValueNotifier<SettingsViewData> _viewDataNotifier;
+  late final _SettingsSubpageObserver _navObserver;
+  bool _inSubpage = false;
+
+  SettingsViewData _buildViewData() => SettingsViewData(
+        snapshot: widget.snapshot,
+        iosLiveActivityEnabled: widget.iosLiveActivityEnabled,
+        hapticsEnabled: widget.hapticsEnabled,
+        capabilities: widget.capabilities,
+        notificationPreferences: widget.notificationPreferences,
+        notificationPermission: widget.notificationPermission,
+        scheduledNotifications: widget.scheduledNotifications,
+        onUpdateNotificationPreferences: widget.onUpdateNotificationPreferences,
+        onUpdateCalibration: widget.onUpdateCalibration,
+        onToggleIosLiveActivity: widget.onToggleIosLiveActivity,
+        onToggleHaptics: widget.onToggleHaptics,
+        soundPreferences: widget.soundPreferences,
+        onUpdateSoundPreferences: widget.onUpdateSoundPreferences,
+        onToggleMacBridge: widget.onToggleMacBridge,
+        onExportRearScreen: widget.onExportRearScreen,
+        macBridgeConfig: widget.macBridgeConfig,
+        macBridgeConnectionState: widget.macBridgeConnectionState,
+        macBridgeError: widget.macBridgeError,
+        onSaveMacBridgeConfig: widget.onSaveMacBridgeConfig,
+        onProbeMacBridge: widget.onProbeMacBridge,
+        onFetchMacBridgeDiagnostics: widget.onFetchMacBridgeDiagnostics,
+        onRotateMacBridgeToken: widget.onRotateMacBridgeToken,
+        onDisconnectMacBridge: widget.onDisconnectMacBridge,
+        onSwitchSttProvider: widget.onSwitchSttProvider,
+        onRequestNotificationPermission: widget.onRequestNotificationPermission,
+        onSendTestNotification: widget.onSendTestNotification,
+        onSendBandTestNotification: widget.onSendBandTestNotification,
+        onToggleSilentSubtitle: widget.onToggleSilentSubtitle,
+        onRenamePet: widget.onRenamePet,
+        rivAssetManifest: widget.rivAssetManifest,
+        onExportBackupJson: widget.onExportBackupJson,
+        onRestoreBackupJson: widget.onRestoreBackupJson,
+        onPetTap: widget.onPetTap,
+        petFxTrigger: widget.petFxTrigger,
+        onFastForwardHours: widget.onFastForwardHours,
+        onInjectDemoDecision: widget.onInjectDemoDecision,
+        isActive: widget.isActive,
+      );
 
   @override
   void initState() {
     super.initState();
-    _cal = widget.snapshot.calibration;
-    _iosLiveActivity = widget.iosLiveActivityEnabled;
-    _haptics = widget.hapticsEnabled;
-    _macConnected = widget.snapshot.agentBridge.connected;
-    _silentSubtitle = widget.snapshot.voice.silentSubtitleOnly;
+    _viewDataNotifier = ValueNotifier<SettingsViewData>(_buildViewData());
+    _navObserver = _SettingsSubpageObserver(
+      onDepthChanged: _handleSubpageDepthChanged,
+    );
   }
 
   @override
   void didUpdateWidget(covariant DeviceSyncSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.snapshot.calibration != widget.snapshot.calibration) {
-      _cal = widget.snapshot.calibration;
-    }
-    if (oldWidget.iosLiveActivityEnabled != widget.iosLiveActivityEnabled) {
-      _iosLiveActivity = widget.iosLiveActivityEnabled;
-    }
-    if (oldWidget.hapticsEnabled != widget.hapticsEnabled) {
-      _haptics = widget.hapticsEnabled;
-    }
-    if (oldWidget.snapshot.agentBridge.connected !=
-        widget.snapshot.agentBridge.connected) {
-      _macConnected = widget.snapshot.agentBridge.connected;
-    }
-    if (oldWidget.snapshot.voice.silentSubtitleOnly !=
-        widget.snapshot.voice.silentSubtitleOnly) {
-      _silentSubtitle = widget.snapshot.voice.silentSubtitleOnly;
+    _viewDataNotifier.value = _buildViewData();
+    // 切离设置 Tab 时自动收起二级子页，确保下次回到设置始终呈现干净一级页
+    if (oldWidget.isActive && !widget.isActive && _inSubpage) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.isActive) return;
+        _nestedNavKey.currentState?.popUntil((route) => route.isFirst);
+      });
     }
   }
 
-  Future<void> _showRenameDialog() async {
-    final onRename = widget.onRenamePet;
+  @override
+  void dispose() {
+    _viewDataNotifier.dispose();
+    super.dispose();
+  }
+
+  void _handleSubpageDepthChanged(int depth) {
+    final nextInSubpage = depth > 1;
+    if (nextInSubpage == _inSubpage) return;
+    void apply() {
+      if (!mounted || _inSubpage == nextInSubpage) return;
+      setState(() => _inSubpage = nextInSubpage);
+      widget.onSubpageActiveChanged?.call(nextInSubpage);
+    }
+
+    // 仅在建树阶段延后至帧末，交互触发的推入/返回立即同步，让底部 Dock 与转场同帧衔接
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
+  }
+
+  void _pushSubpage(Widget page) {
+    _nestedNavKey.currentState?.push(
+      CupertinoPageRoute<void>(builder: (_) => page),
+    );
+  }
+
+  Future<void> _showRenameDialog(SettingsViewData data) async {
+    final onRename = data.onRenamePet;
     if (onRename == null) return;
-    final controller = TextEditingController(text: widget.snapshot.pet.name);
+    final controller = TextEditingController(text: data.snapshot.pet.name);
     final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) {
@@ -157,15 +244,18 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
               fillColor: Colors.white,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
-                borderSide: const BorderSide(color: DirectionATokens.subtleLine),
+                borderSide:
+                    const BorderSide(color: DirectionATokens.subtleLine),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
-                borderSide: const BorderSide(color: DirectionATokens.subtleLine),
+                borderSide:
+                    const BorderSide(color: DirectionATokens.subtleLine),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
-                borderSide: const BorderSide(color: DirectionATokens.graphiteInk),
+                borderSide:
+                    const BorderSide(color: DirectionATokens.graphiteInk),
               ),
             ),
           ),
@@ -196,56 +286,28 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
     }
   }
 
-  Future<void> _showMacPairingDialog() async {
-    final onSave = widget.onSaveMacBridgeConfig;
-    if (onSave == null) return;
-    final current = widget.macBridgeConfig;
-    final pairCtrl = TextEditingController();
-    final urlCtrl = TextEditingController(text: current?.baseUrl ?? '');
-    final tsCtrl = TextEditingController(text: current?.tailscaleUrl ?? '');
-    final tokenCtrl = TextEditingController(text: current?.bearerToken ?? '');
-    String? probeFeedback;
-    bool probing = false;
+  /// 宠物存档备份导出（自动剥离敏感 Token）与校验恢复对话框
+  Future<void> _showBackupRestoreDialog(SettingsViewData data) async {
+    final exporter = data.onExportBackupJson;
+    final restorer = data.onRestoreBackupJson;
+    if (exporter == null && restorer == null) return;
 
-    final saved = await showDialog<MacBridgeConfig>(
+    final pasteCtrl = TextEditingController();
+    String? feedback;
+    bool busy = false;
+
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            void applyPairingCode(String raw) {
-              final parsed = MacBridgeConfig.tryParsePairingInput(raw);
-              if (parsed == null) {
-                setDialogState(() {
-                  probeFeedback = '未识别配对码，请粘贴 pocketpet://pair?... 或 JSON';
-                });
-                return;
-              }
-              urlCtrl.text = parsed.baseUrl;
-              tsCtrl.text = parsed.tailscaleUrl ?? '';
-              tokenCtrl.text = parsed.bearerToken;
-              setDialogState(() {
-                probeFeedback = '已解析 Mac 配对信息，点击「保存并连线」即可建立连接';
-              });
-            }
-
-            MacBridgeConfig buildDraft() => MacBridgeConfig(
-                  baseUrl: urlCtrl.text.trim(),
-                  tailscaleUrl: tsCtrl.text.trim().isEmpty
-                      ? null
-                      : tsCtrl.text.trim(),
-                  bearerToken: tokenCtrl.text.trim(),
-                  bridgeId: current?.bridgeId,
-                  sttProvider: current?.sttProvider ?? 'cloud',
-                  enabled: true,
-                );
-
             return AlertDialog(
               backgroundColor: DirectionATokens.canvasPorcelain,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
               title: const Text(
-                '配对 Mac 协同桥接',
+                '存档备份与恢复',
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
@@ -258,88 +320,61 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      '在 Mac 终端运行 pnpm dev:bridge 后，粘贴配对链接即可自动填充局域网与 Tailscale 私网凭据。',
+                      '包含宠物成长档案、明信片相册、决策历史与语音记录；自动剥离 Mac 密钥，可安心跨机迁移。',
                       style: TextStyle(
                         fontSize: 12,
                         color: DirectionATokens.mutedStone,
-                        height: 1.4,
+                        height: 1.45,
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      key: const ValueKey('mac_pair_code_input'),
-                      controller: pairCtrl,
-                      decoration: InputDecoration(
-                        hintText: '粘贴 pocketpet://pair?... 或配对 JSON',
-                        hintStyle: const TextStyle(fontSize: 12),
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        suffixIcon: TextButton(
-                          onPressed: () => applyPairingCode(pairCtrl.text),
-                          child: const Text(
-                            '解析',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: DirectionATokens.warmAmber,
+                    if (exporter != null) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const ValueKey('backup_copy_json_button'),
+                        onPressed: () async {
+                          final jsonText = exporter();
+                          await Clipboard.setData(
+                            ClipboardData(text: jsonText),
+                          );
+                          setDialogState(() {
+                            feedback =
+                                '已复制完整存档备份（${(jsonText.length / 1024).toStringAsFixed(1)} KB）到剪贴板';
+                          });
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 15),
+                        label: const Text('复制存档备份'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: DirectionATokens.graphiteInk,
+                          side: const BorderSide(
+                            color: DirectionATokens.subtleLine,
+                          ),
+                          shape: const StadiumBorder(),
+                          minimumSize: const Size(0, 42),
+                        ),
+                      ),
+                    ],
+                    if (restorer != null) ...[
+                      const SizedBox(height: 14),
+                      TextField(
+                        key: const ValueKey('backup_restore_input'),
+                        controller: pasteCtrl,
+                        minLines: 3,
+                        maxLines: 5,
+                        decoration: InputDecoration(
+                          hintText: '粘贴先前复制的 Pocket Pet 存档内容…',
+                          hintStyle: const TextStyle(fontSize: 12),
+                          filled: true,
+                          fillColor: Colors.white,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(
+                              color: DirectionATokens.subtleLine,
                             ),
                           ),
                         ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: DirectionATokens.subtleLine,
-                          ),
-                        ),
                       ),
-                      onSubmitted: applyPairingCode,
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      key: const ValueKey('mac_base_url_input'),
-                      controller: urlCtrl,
-                      decoration: InputDecoration(
-                        labelText: '局域网地址 (LAN URL)',
-                        hintText: 'http://192.168.1.x:18765',
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: tsCtrl,
-                      decoration: InputDecoration(
-                        labelText: 'Tailscale 备用地址（可选）',
-                        hintText: 'http://100.x.x.x:18765',
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      key: const ValueKey('mac_token_input'),
-                      controller: tokenCtrl,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: 'Bearer Token',
-                        hintText: 'pp_...',
-                        filled: true,
-                        fillColor: Colors.white,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                    ),
-                    if (probeFeedback != null) ...[
+                    ],
+                    if (feedback != null) ...[
                       const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.all(10),
@@ -348,11 +383,11 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          probeFeedback!,
+                          feedback!,
                           style: const TextStyle(
                             fontSize: 11.5,
                             color: DirectionATokens.graphiteInk,
-                            height: 1.35,
+                            height: 1.4,
                           ),
                         ),
                       ),
@@ -361,1369 +396,379 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                 ),
               ),
               actions: [
-                if (current != null &&
-                    current.isConfigured &&
-                    widget.onDisconnectMacBridge != null)
-                  TextButton(
-                    onPressed: () async {
-                      Navigator.of(dialogContext).pop();
-                      await widget.onDisconnectMacBridge?.call();
-                    },
-                    child: const Text(
-                      '解除配对',
-                      style: TextStyle(color: DirectionATokens.dangerCrimson),
-                    ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text(
+                    '关闭',
+                    style: TextStyle(color: DirectionATokens.mutedStone),
                   ),
-                if (widget.onProbeMacBridge != null)
-                  TextButton(
-                    onPressed: probing
+                ),
+                if (restorer != null)
+                  FilledButton(
+                    key: const ValueKey('backup_restore_confirm_button'),
+                    onPressed: busy
                         ? null
                         : () async {
                             setDialogState(() {
-                              probing = true;
-                              probeFeedback = '正在检测 Mac 桥接连通性…';
+                              busy = true;
+                              feedback = '正在校验并恢复存档…';
                             });
-                            final res = await widget.onProbeMacBridge!(
-                              buildDraft(),
-                            );
-                            setDialogState(() {
-                              probing = false;
-                              probeFeedback = res.message;
-                            });
+                            final res = await restorer(pasteCtrl.text);
+                            if (!dialogContext.mounted) return;
+                            if (res.ok) {
+                              Navigator.of(dialogContext).pop();
+                            } else {
+                              setDialogState(() {
+                                busy = false;
+                                feedback = res.message;
+                              });
+                            }
                           },
-                    child: const Text(
-                      '测试连通',
-                      style: TextStyle(color: DirectionATokens.charcoalSub),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: DirectionATokens.graphiteInk,
+                      shape: const StadiumBorder(),
                     ),
+                    child: Text(busy ? '恢复中…' : '校验并恢复'),
                   ),
-                FilledButton(
-                  key: const ValueKey('mac_pair_save_button'),
-                  onPressed: () {
-                    final draft = buildDraft();
-                    if (!draft.isConfigured) {
-                      setDialogState(() {
-                        probeFeedback = '请先填写局域网地址与 Bearer Token';
-                      });
-                      return;
-                    }
-                    Navigator.of(dialogContext).pop(draft);
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: DirectionATokens.graphiteInk,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text('保存并连线'),
-                ),
               ],
             );
           },
         );
       },
     );
+    pasteCtrl.dispose();
+  }
 
-    pairCtrl.dispose();
-    urlCtrl.dispose();
-    tsCtrl.dispose();
-    tokenCtrl.dispose();
-    if (saved != null) {
-      await onSave(saved);
+  String _rearScreenSummary(RearScreenCalibration cal) {
+    final model = cal.preset == 'mi17promax' ? '17 Pro Max' : '17 Pro';
+    return cal.aodEnabled ? '$model · AOD' : model;
+  }
+
+  String _bandSummary(NativeDeviceCapabilities caps) {
+    if (caps.bandConnectionStatus == 'connected') {
+      return caps.bandNodeName ?? '已连接';
     }
+    if (caps.bandInterconnectSdkAvailable) {
+      return caps.bandConnectionStatus == 'unauthorized'
+          ? '手环 9 · 待授权'
+          : '手环 9 · 待连接';
+    }
+    return caps.hasMiFitnessInstalled ? '手环 9 · 提醒就绪' : '手环 9 · 提醒引导';
   }
 
-  Future<void> _triggerExport({required bool preferShizuku}) async {
-    if (_exporting) return;
-    setState(() => _exporting = true);
-    final res = await widget.onExportRearScreen(
-      _cal,
-      preferShizuku: preferShizuku,
+  ({String text, Color? dotColor, Color? textColor}) _macBridgeSummary(
+    SettingsViewData data,
+  ) {
+    final cfg = data.macBridgeConfig;
+    if (cfg == null || !cfg.isConfigured) {
+      return (text: '未配对', dotColor: null, textColor: null);
+    }
+    if (!cfg.enabled) {
+      return (text: '已暂停', dotColor: DirectionATokens.mutedStone, textColor: null);
+    }
+    final connected =
+        data.macBridgeConnectionState == MacBridgeConnectionState.connected;
+    return (
+      text: data.macBridgeConnectionState.label,
+      dotColor:
+          connected ? DirectionATokens.warmAmber : DirectionATokens.mutedStone,
+      textColor: connected ? DirectionATokens.warmAmber : null,
     );
-    if (!mounted) return;
-    setState(() {
-      _exporting = false;
-      _lastExport = res;
-    });
-    HapticDirector.instance.play(
-      res.success ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
-    );
   }
 
-  void _applyCalibration(RearScreenCalibration next) {
-    setState(() => _cal = next);
-    widget.onUpdateCalibration(next);
+  String _notificationSummary(SettingsViewData data) {
+    final perm = data.notificationPermission;
+    if (perm == NotificationPermissionStatus.denied ||
+        perm == NotificationPermissionStatus.notDetermined) {
+      return '未授权';
+    }
+    final prefs = data.notificationPreferences;
+    if (!prefs.enabled) return '已关闭';
+    return prefs.quietHoursEnabled ? '已开启 · 免打扰' : '已开启';
   }
 
-  String _clockNow() {
-    final now = DateTime.now();
-    return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-  }
+  Widget _buildRootPage(BuildContext rootContext) {
+    return ValueListenableBuilder<SettingsViewData>(
+      valueListenable: _viewDataNotifier,
+      builder: (context, data, _) {
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        final isIosPlatform = data.capabilities.platform == 'ios' ||
+            data.capabilities.iosLiveActivitySupported;
+        final permission = data.notificationPermission;
+        final needsNotificationPermission =
+            permission == NotificationPermissionStatus.denied ||
+                permission == NotificationPermissionStatus.notDetermined;
+        final macSummary = _macBridgeSummary(data);
 
-  void _updateNotificationPrefs(NotificationPreferences next) {
-    widget.onUpdateNotificationPreferences(next);
-  }
-
-  String _scheduleSummaryText() {
-    final scheduled = widget.scheduledNotifications;
-    if (scheduled.isEmpty) return '当前状态饱满，暂无待发提醒';
-    final next = scheduled.reduce(
-      (a, b) => a.triggerAtMs <= b.triggerAtMs ? a : b,
-    );
-    final time = DateTime.fromMillisecondsSinceEpoch(next.triggerAtMs);
-    final hh = time.hour.toString().padLeft(2, '0');
-    final mm = time.minute.toString().padLeft(2, '0');
-    final label = switch (next.channel) {
-      NotificationChannelKind.decisions => '待拍板决策',
-      NotificationChannelKind.activity => '挂机日程',
-      NotificationChannelKind.care => '温和照料',
-    };
-    return '已预约 ${scheduled.length} 条 · 下次：$label $hh:$mm';
-  }
-
-  Widget _buildNotificationGroup() {
-    final prefs = widget.notificationPreferences;
-    final permission = widget.notificationPermission;
-    final granted = permission == NotificationPermissionStatus.granted;
-    final unsupported =
-        permission == NotificationPermissionStatus.unsupported;
-    final statusLabel = switch (permission) {
-      NotificationPermissionStatus.granted => '已开启权限',
-      NotificationPermissionStatus.denied ||
-      NotificationPermissionStatus.notDetermined =>
-        '未授权',
-      NotificationPermissionStatus.unsupported => 'Web 预览',
-    };
-    final statusColor =
-        granted ? DirectionATokens.warmAmber : DirectionATokens.mutedStone;
-
-    final needsPermission = !granted && !unsupported;
-    final actionLabel =
-        permission == NotificationPermissionStatus.denied ? '去系统设置' : '申请权限';
-
-    return FrostedSurface(
-      borderRadius: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      opacity: 0.92,
-      child: Column(
-        children: [
-          if (needsPermission)
-            Container(
-              key: const ValueKey('notification_permission_banner'),
-              margin: const EdgeInsets.only(top: 6, bottom: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: DirectionATokens.warmAmberSoft,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '尚未开启系统通知权限',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: DirectionATokens.graphiteInk,
-                          ),
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          '开启后才能在锁屏与通知栏收到提醒',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: DirectionATokens.charcoalSub,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    key: const ValueKey('button_request_notification_permission'),
-                    onTap: () =>
-                        widget.onRequestNotificationPermission?.call(),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: DirectionATokens.graphiteInk,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        actionLabel,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: DirectionATokens.canvasTop,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 2),
-              child: Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: statusColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '系统通知 · $statusLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: statusColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          SwitchListTile.adaptive(
-            key: const ValueKey('switch_notifications_enabled'),
-            contentPadding: EdgeInsets.zero,
-            activeTrackColor: DirectionATokens.warmAmber,
-            title: const Text(
-              '开启通知提醒',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-            ),
-            subtitle: const Text(
-              '只在决策到达、日程完成与照料偏低时轻声提醒',
-              style: TextStyle(fontSize: 11.5),
-            ),
-            value: prefs.enabled,
-            onChanged: (v) => _updateNotificationPrefs(
-              prefs.copyWith(enabled: v),
-            ),
+        final header = Padding(
+          padding: EdgeInsets.fromLTRB(22, widget.embedded ? 14 : 18, 22, 12),
+          child: Text(
+            widget.embedded ? '设置' : '设备联动与校准',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: widget.embedded ? 24 : 21,
+                ),
           ),
-          if (prefs.enabled) ...[
-            const Divider(color: DirectionATokens.subtleLine, height: 8),
-            _NotificationToggleTile(
-              tileKey: const ValueKey('switch_decision_alerts'),
-              title: '待拍板决策提醒',
-              subtitle: '新待办即时提醒，高危仍需主屏长按确认',
-              value: prefs.decisionAlertsEnabled,
-              onChanged: (v) => _updateNotificationPrefs(
-                prefs.copyWith(decisionAlertsEnabled: v),
-              ),
-            ),
-            _NotificationToggleTile(
-              tileKey: const ValueKey('switch_activity_alerts'),
-              title: '挂机日程完成提醒',
-              subtitle: '打工、学习、出游结束时通知',
-              value: prefs.activityAlertsEnabled,
-              onChanged: (v) => _updateNotificationPrefs(
-                prefs.copyWith(activityAlertsEnabled: v),
-              ),
-            ),
-            _NotificationToggleTile(
-              tileKey: const ValueKey('switch_care_alerts'),
-              title: '温和照料关怀提醒',
-              subtitle: '饱食或清洁偏低时轻声提醒，不频繁打扰',
-              value: prefs.careAlertsEnabled,
-              onChanged: (v) => _updateNotificationPrefs(
-                prefs.copyWith(careAlertsEnabled: v),
-              ),
-            ),
-            _NotificationToggleTile(
-              tileKey: const ValueKey('switch_quiet_hours'),
-              title: '夜间免打扰（23:00 – 08:00）',
-              subtitle: '免打扰期间顺延关怀与日程提醒',
-              value: prefs.quietHoursEnabled,
-              onChanged: (v) => _updateNotificationPrefs(
-                prefs.copyWith(quietHoursEnabled: v),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: DirectionATokens.warmMist.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  _scheduleSummaryText(),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: DirectionATokens.mutedStone,
-                    height: 1.4,
+        );
+
+        final scrollBody = SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            4,
+            20,
+            widget.embedded ? 108 + bottomInset : 28 + bottomInset,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (needsNotificationPermission) ...[
+                SettingsNotificationBanner(
+                  key: const ValueKey('settings_notification_banner'),
+                  permission: permission,
+                  actionKey: const ValueKey(
+                    'settings_request_notification_permission',
+                  ),
+                  onRequestPermission: () =>
+                      data.onRequestNotificationPermission?.call(),
+                  onTapCard: () => _pushSubpage(
+                    NotificationSettingsPage(
+                      dataListenable: _viewDataNotifier,
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  key: const ValueKey('button_test_notification'),
-                  onPressed: () => widget.onSendTestNotification?.call(),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: DirectionATokens.charcoalSub,
-                    side: const BorderSide(color: DirectionATokens.subtleLine),
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
+                const SizedBox(height: 16),
+              ],
+
+              // 分组 1 · 宠物与互动
+              const SettingsGroupHeader('宠物与互动'),
+              const SizedBox(height: 8),
+              SettingsCard(
+                child: Column(
+                  children: [
+                    SettingsNavRow(
+                      key: const ValueKey('settings_rename_pet_tile'),
+                      title: '宠物昵称',
+                      trailingText: data.snapshot.pet.name,
+                      trailingColor: DirectionATokens.graphiteInk,
+                      onTap: () => _showRenameDialog(data),
                     ),
-                    minimumSize: const Size(0, 42),
+                    const SettingsDivider(),
+                    SettingsSwitchRow(
+                      key: const ValueKey('switch_silent_subtitle'),
+                      title: '语音静音仅字幕',
+                      subtitle: '语音互动仅显示字幕，不外放声音',
+                      value: data.snapshot.voice.silentSubtitleOnly,
+                      onChanged: (v) => data.onToggleSilentSubtitle?.call(v),
+                    ),
+                    const SettingsDivider(),
+                    SettingsSwitchRow(
+                      key: const ValueKey('switch_haptics_enabled'),
+                      title: '触觉反馈',
+                      subtitle: '抚摸、连击与高危确认时提供线性马达震感',
+                      value: data.hapticsEnabled,
+                      onChanged: (v) {
+                        data.onToggleHaptics(v);
+                        if (v) {
+                          HapticDirector.instance.play(PetHapticPattern.petTap);
+                        }
+                      },
+                    ),
+                    const SettingsDivider(),
+                    SettingsNavRow(
+                      key: const ValueKey('settings_sound_entry'),
+                      title: '音效反馈',
+                      subtitle: '温润窑瓷微声、音量强度与静音免打扰边界',
+                      trailingText: data.soundPreferences.summaryLabel,
+                      trailingColor: data.soundPreferences.enabled
+                          ? DirectionATokens.warmAmber
+                          : null,
+                      onTap: () => _pushSubpage(
+                        SoundSettingsPage(dataListenable: _viewDataNotifier),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              // 分组 2 · 设备与协同（按平台自动裁剪，只显示当前平台相关延伸）
+              const SettingsGroupHeader('设备与协同'),
+              const SizedBox(height: 8),
+              SettingsCard(
+                child: Column(
+                  children: [
+                    if (isIosPlatform)
+                      SettingsSwitchRow(
+                        key: const ValueKey('switch_ios_live_activity'),
+                        title: '灵动岛与小组件',
+                        subtitle: '锁屏展示宠物伴工态与待拍板提醒',
+                        value: data.iosLiveActivityEnabled,
+                        onChanged: data.onToggleIosLiveActivity,
+                      )
+                    else
+                      SettingsNavRow(
+                        key: const ValueKey('settings_rear_screen_entry'),
+                        title: '小米妙享背屏',
+                        trailingText:
+                            _rearScreenSummary(data.snapshot.calibration),
+                        onTap: () => _pushSubpage(
+                          RearScreenSettingsPage(
+                            dataListenable: _viewDataNotifier,
+                          ),
+                        ),
+                      ),
+                    const SettingsDivider(),
+                    SettingsNavRow(
+                      key: const ValueKey('settings_xiaomi_band_entry'),
+                      title: '小米手环',
+                      trailingText: _bandSummary(data.capabilities),
+                      trailingColor:
+                          data.capabilities.bandConnectionStatus == 'connected'
+                              ? DirectionATokens.warmAmber
+                              : null,
+                      dotColor:
+                          data.capabilities.bandConnectionStatus == 'connected'
+                              ? DirectionATokens.warmAmber
+                              : null,
+                      onTap: () => _pushSubpage(
+                        XiaomiBandSettingsPage(
+                          dataListenable: _viewDataNotifier,
+                        ),
+                      ),
+                    ),
+                    const SettingsDivider(),
+                    SettingsNavRow(
+                      key: const ValueKey('settings_mac_bridge_entry'),
+                      title: 'Mac 协同',
+                      trailingText: macSummary.text,
+                      trailingColor: macSummary.textColor,
+                      dotColor: macSummary.dotColor,
+                      onTap: () => _pushSubpage(
+                        MacBridgeSettingsPage(
+                          dataListenable: _viewDataNotifier,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              // 分组 3 · 通知与数据
+              const SettingsGroupHeader('通知与数据'),
+              const SizedBox(height: 8),
+              SettingsCard(
+                child: Column(
+                  children: [
+                    SettingsNavRow(
+                      key: const ValueKey('settings_notifications_entry'),
+                      title: '通知与提醒',
+                      trailingText: _notificationSummary(data),
+                      trailingColor: needsNotificationPermission
+                          ? DirectionATokens.warmAmber
+                          : null,
+                      onTap: () => _pushSubpage(
+                        NotificationSettingsPage(
+                          dataListenable: _viewDataNotifier,
+                        ),
+                      ),
+                    ),
+                    if (data.onExportBackupJson != null ||
+                        data.onRestoreBackupJson != null) ...[
+                      const SettingsDivider(),
+                      SettingsNavRow(
+                        key: const ValueKey('settings_backup_restore_tile'),
+                        title: '存档备份与恢复',
+                        onTap: () => _showBackupRestoreDialog(data),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              // 底部低视觉权重入口：诊断与演练（收纳 Rive 引擎状态、URI 与本地演练工具）
+              Center(
+                child: TextButton(
+                  key: const ValueKey('settings_diagnostics_entry'),
+                  onPressed: () => _pushSubpage(
+                    DiagnosticsLabPage(dataListenable: _viewDataNotifier),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: DirectionATokens.mutedStone,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: Text(
-                    needsPermission ? '授权并发送测试通知' : '发送测试通知',
-                    style: const TextStyle(fontSize: 12.5),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '诊断与演练',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      SizedBox(width: 2),
+                      Icon(Icons.chevron_right_rounded, size: 15),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ],
-        ],
-      ),
+            ],
+          ),
+        );
+
+        return SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              Expanded(child: scrollBody),
+            ],
+          ),
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final header = Padding(
-      padding: EdgeInsets.fromLTRB(22, widget.embedded ? 14 : 18, 22, 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              widget.embedded ? '设置' : '设备联动与校准',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontSize: widget.embedded ? 24 : 21,
-                  ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            '${_cal.canvasWidth} × ${_cal.canvasHeight}',
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 12,
-              color: DirectionATokens.mutedStone,
-            ),
-          ),
-        ],
+    final nestedNavigator = PopScope(
+      canPop: !(widget.isActive && _inSubpage),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && widget.isActive && _inSubpage) {
+          _nestedNavKey.currentState?.maybePop();
+        }
+      },
+      child: Navigator(
+        key: _nestedNavKey,
+        observers: [_navObserver],
+        onGenerateRoute: (_) => CupertinoPageRoute<void>(
+          builder: _buildRootPage,
+        ),
       ),
-    );
-
-    final scrollBody = SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        widget.embedded ? 108 + bottomInset : 28 + bottomInset,
-      ),
-      child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _SettingsGroupHeader('硬件延伸 · 背屏与灵动岛'),
-                  const SizedBox(height: 8),
-                  // 1:1 比例小米 17 Pro 妙享背屏实时微缩预览
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(34),
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF323130), Color(0xFF171615), Color(0xFF0A0A0A)],
-                      ),
-                      boxShadow: DirectionATokens.softCardShadow,
-                    ),
-                    child: AspectRatio(
-                      aspectRatio: _cal.canvasWidth / _cal.canvasHeight,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(28),
-                        child: ColoredBox(
-                          color: Colors.black,
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final w = constraints.maxWidth;
-                              final h = constraints.maxHeight;
-                              final cutoutW = w * (_cal.cutoutWidth / _cal.canvasWidth);
-                              final safeLeft =
-                                  (cutoutW + _cal.offsetX * 0.6).clamp(cutoutW * 0.85, w * 0.52);
-                              final availableRightW = math.max(80.0, w - safeLeft - 12);
-                              final petSize = math.min(h * 0.72, availableRightW * 0.56);
-                              return Stack(
-                                children: [
-                                  // 左侧双摄哑光隐形示意
-                                  Positioned(
-                                    left: cutoutW * 0.17,
-                                    top: h * 0.12,
-                                    child: _MiniLens(size: h * 0.32),
-                                  ),
-                                  Positioned(
-                                    left: cutoutW * 0.17,
-                                    bottom: h * 0.12,
-                                    child: _MiniLens(size: h * 0.32),
-                                  ),
-                                  // 右侧安全区实时宠物与时钟
-                                  Positioned(
-                                    left: safeLeft,
-                                    top: _cal.offsetY * 0.6,
-                                    right: 12,
-                                    bottom: 8,
-                                    child: Row(
-                                      children: [
-                                        PetStageView(
-                                          expression: widget.snapshot.expression,
-                                          stage: widget.snapshot.pet.stage,
-                                          evolutionPath:
-                                              widget.snapshot.pet.evolutionPath,
-                                          ascensionTier:
-                                              widget.snapshot.pet.ascensionTier,
-                                          accessories:
-                                              widget.snapshot.pet.accessories,
-                                          fxTrigger: widget.petFxTrigger,
-                                          isDarkCanvas: true,
-                                          size: petSize,
-                                          onTap: () => widget.onPetTap?.call(),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.end,
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment:
-                                                    Alignment.centerRight,
-                                                child: Text(
-                                                  _clockNow(),
-                                                  maxLines: 1,
-                                                  softWrap: false,
-                                                  style: TextStyle(
-                                                    color:
-                                                        const Color(0xFFF5F3EF),
-                                                    fontSize: (h * 0.22)
-                                                        .clamp(22.0, 56.0),
-                                                    fontWeight: FontWeight.w300,
-                                                    letterSpacing: -1.5,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                widget.snapshot.pet.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Color(0xFF8B857E),
-                                                  fontSize: 11,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.all(16),
-                    opacity: 0.92,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '小米 17 Pro 妙享背屏校准',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: DirectionATokens.graphiteInk,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          '机型、偏移微调与 AOD 开关调整后自动实时同步至背屏',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: DirectionATokens.mutedStone,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _PresetChip(
-                                label: '17 Pro (904×572)',
-                                selected: _cal.preset == 'mi17pro',
-                                onTap: () => _applyCalibration(
-                                  RearScreenCalibration.mi17Pro,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _PresetChip(
-                                label: '17 Pro Max (976×596)',
-                                selected: _cal.preset == 'mi17promax',
-                                onTap: () => _applyCalibration(
-                                  const RearScreenCalibration(
-                                    preset: 'mi17promax',
-                                    canvasWidth: 976,
-                                    canvasHeight: 596,
-                                    cutoutWidth: 296,
-                                    cornerRadius: 96,
-                                    offsetX: 0,
-                                    offsetY: 0,
-                                    aodEnabled: true,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        _OffsetSlider(
-                          label: '水平避让微调 (offsetX)',
-                          value: _cal.offsetX,
-                          onChanged: (v) => _applyCalibration(
-                            RearScreenCalibration(
-                              preset: _cal.preset,
-                              canvasWidth: _cal.canvasWidth,
-                              canvasHeight: _cal.canvasHeight,
-                              cutoutWidth: _cal.cutoutWidth,
-                              cornerRadius: _cal.cornerRadius,
-                              offsetX: v,
-                              offsetY: _cal.offsetY,
-                              aodEnabled: _cal.aodEnabled,
-                            ),
-                          ),
-                        ),
-                        _OffsetSlider(
-                          label: '垂直避让微调 (offsetY)',
-                          value: _cal.offsetY,
-                          onChanged: (v) => _applyCalibration(
-                            RearScreenCalibration(
-                              preset: _cal.preset,
-                              canvasWidth: _cal.canvasWidth,
-                              canvasHeight: _cal.canvasHeight,
-                              cutoutWidth: _cal.cutoutWidth,
-                              cornerRadius: _cal.cornerRadius,
-                              offsetX: _cal.offsetX,
-                              offsetY: v,
-                              aodEnabled: _cal.aodEnabled,
-                            ),
-                          ),
-                        ),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          activeTrackColor: DirectionATokens.graphiteInk,
-                          title: const Text(
-                            'AOD 息屏低亮线稿与 ±6px 防烧屏',
-                            style: TextStyle(fontSize: 13.5),
-                          ),
-                          value: _cal.aodEnabled,
-                          onChanged: (enabled) => _applyCalibration(
-                            RearScreenCalibration(
-                              preset: _cal.preset,
-                              canvasWidth: _cal.canvasWidth,
-                              canvasHeight: _cal.canvasHeight,
-                              cutoutWidth: _cal.cutoutWidth,
-                              cornerRadius: _cal.cornerRadius,
-                              offsetX: _cal.offsetX,
-                              offsetY: _cal.offsetY,
-                              aodEnabled: enabled,
-                            ),
-                          ),
-                        ),
-                        const Divider(color: DirectionATokens.subtleLine, height: 16),
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                '供数通道',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: DirectionATokens.charcoalSub,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              widget.capabilities.hasShizukuInstalled
-                                  ? 'Shizuku 已安装'
-                                  : '免 Root 导出就绪',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: DirectionATokens.warmAmber,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.capabilities.providerAuthority,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                            color: DirectionATokens.mutedStone,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: _exporting
-                                    ? null
-                                    : () => _triggerExport(preferShizuku: false),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: DirectionATokens.graphiteInk,
-                                  side: const BorderSide(
-                                    color: DirectionATokens.subtleLine,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                  minimumSize: const Size(0, 42),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    _exporting ? '打包中…' : '导出 MAML 包',
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: const TextStyle(fontSize: 12.5),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FilledButton(
-                                onPressed: _exporting
-                                    ? null
-                                    : () => _triggerExport(preferShizuku: true),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: DirectionATokens.graphiteInk,
-                                  shape: const StadiumBorder(),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                  minimumSize: const Size(0, 42),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    widget.capabilities.hasShizukuInstalled
-                                        ? 'Shizuku 直写'
-                                        : 'Shizuku 检测写入',
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: const TextStyle(fontSize: 12.5),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              final ok = await NativeBridge.instance
-                                  .openRearScreenSettings();
-                              if (!context.mounted) return;
-                              if (!ok) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('请在小米 17 Pro 真机使用直达妙享背屏设置'),
-                                    duration: Duration(seconds: 2),
-                                  ),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                            label: const Text(
-                              '直达小米妙享背屏设置页',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12.5),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: DirectionATokens.charcoalSub,
-                              side: const BorderSide(
-                                color: DirectionATokens.subtleLine,
-                              ),
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(0, 42),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                        ),
-                        if (_lastExport != null) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: _lastExport!.success
-                                  ? DirectionATokens.warmAmberSoft
-                                  : DirectionATokens.dangerSoft,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _lastExport!.message,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: DirectionATokens.graphiteInk,
-                                    height: 1.45,
-                                  ),
-                                ),
-                                if (_lastExport!.outputPath.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '输出目录：${_lastExport!.outputPath}',
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 11,
-                                      color: DirectionATokens.mutedStone,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    opacity: 0.92,
-                    child: SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      activeTrackColor: DirectionATokens.graphiteInk,
-                      title: const Text(
-                        'iOS 灵动岛与 WidgetKit 伴工同步',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-                      ),
-                      subtitle: const Text(
-                        '锁屏实时展示宠物伴工态与待拍板徽标',
-                        style: TextStyle(fontSize: 11.5),
-                      ),
-                      value: _iosLiveActivity,
-                      onChanged: (v) {
-                        setState(() => _iosLiveActivity = v);
-                        widget.onToggleIosLiveActivity(v);
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-                  const _SettingsGroupHeader('Mac 协同与语音 AI'),
-                  const SizedBox(height: 8),
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    opacity: 0.92,
-                    child: Column(
-                      children: [
-                        InkWell(
-                          key: const ValueKey('mac_bridge_pairing_tile'),
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: _showMacPairingDialog,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'Mac 桥接配对（局域网 / Tailscale）',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: DirectionATokens.graphiteInk,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        widget.macBridgeConfig?.isConfigured == true
-                                            ? '${widget.macBridgeConnectionState.label} · ${widget.macBridgeConfig!.normalizedBaseUrl}'
-                                            : '未配对 · 点击粘贴配对码接入真实 Agent',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: widget.macBridgeConnectionState ==
-                                                  MacBridgeConnectionState.connected
-                                              ? DirectionATokens.warmAmber
-                                              : DirectionATokens.mutedStone,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                const Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 18,
-                                  color: DirectionATokens.mutedStone,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (widget.macBridgeError != null &&
-                            widget.macBridgeConnectionState ==
-                                MacBridgeConnectionState.reconnecting)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                widget.macBridgeError!,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: DirectionATokens.warmAmber,
-                                ),
-                              ),
-                            ),
-                          ),
-                        const Divider(color: DirectionATokens.subtleLine, height: 8),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          activeTrackColor: DirectionATokens.warmAmber,
-                          title: const Text(
-                            'Mac 协同桥接（伴工连线状态）',
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-                          ),
-                          subtitle: Text(
-                            _macConnected
-                                ? '已连线 · 桌边优先 Mac 麦与实时决策同步'
-                                : '未连接 · 当前离线独立养宠模式',
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                          value: _macConnected,
-                          onChanged: (_) {
-                            setState(() => _macConnected = !_macConnected);
-                            widget.onToggleMacBridge();
-                          },
-                        ),
-                        const Divider(color: DirectionATokens.subtleLine, height: 8),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          activeTrackColor: DirectionATokens.graphiteInk,
-                          title: const Text(
-                            '办公静音仅字幕',
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-                          ),
-                          subtitle: const Text(
-                            '语音互动仅弹出实时字幕，不外放播报',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          value: _silentSubtitle,
-                          onChanged: (v) {
-                            setState(() => _silentSubtitle = v);
-                            widget.onToggleSilentSubtitle?.call(v);
-                          },
-                        ),
-                        const Divider(color: DirectionATokens.subtleLine, height: 8),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                '语音转写引擎（可插拔 STT）',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: DirectionATokens.graphiteInk,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _PresetChip(
-                                      label: '云端 Whisper API',
-                                      selected:
-                                          (widget.macBridgeConfig?.sttProvider ??
-                                                  'cloud') ==
-                                              'cloud',
-                                      onTap: () =>
-                                          widget.onSwitchSttProvider?.call('cloud'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _PresetChip(
-                                      label: 'Mac 本地 mlx-whisper',
-                                      selected:
-                                          widget.macBridgeConfig?.sttProvider ==
-                                              'mlx_whisper',
-                                      onTap: () => widget.onSwitchSttProvider
-                                          ?.call('mlx_whisper'),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-                  const _SettingsGroupHeader('通知与提醒'),
-                  const SizedBox(height: 8),
-                  _buildNotificationGroup(),
-
-                  const SizedBox(height: 20),
-                  const _SettingsGroupHeader('体验与宠物档案'),
-                  const SizedBox(height: 8),
-                  FrostedSurface(
-                    borderRadius: 22,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    opacity: 0.92,
-                    child: Column(
-                      children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: _showRenameDialog,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              children: [
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '宠物昵称',
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: DirectionATokens.graphiteInk,
-                                        ),
-                                      ),
-                                      SizedBox(height: 2),
-                                      Text(
-                                        '同步显示在主屏客厅与小米背屏表盘',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: DirectionATokens.mutedStone,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 110),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          widget.snapshot.pet.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: DirectionATokens.graphiteInk,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      const Icon(
-                                        Icons.chevron_right_rounded,
-                                        size: 18,
-                                        color: DirectionATokens.mutedStone,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const Divider(color: DirectionATokens.subtleLine, height: 8),
-                        SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          activeTrackColor: DirectionATokens.graphiteInk,
-                          title: const Text(
-                            '触觉线性马达反馈（分级节奏）',
-                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-                          ),
-                          subtitle: const Text(
-                            '抚摸轻弹 / 连戳双跳 / 高危蓄力渐强刻度',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          value: _haptics,
-                          onChanged: (v) {
-                            setState(() => _haptics = v);
-                            widget.onToggleHaptics(v);
-                          },
-                        ),
-                        if (_haptics)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () => HapticDirector.instance
-                                        .play(PetHapticPattern.petCombo),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: DirectionATokens.charcoalSub,
-                                      side: const BorderSide(
-                                        color: DirectionATokens.subtleLine,
-                                      ),
-                                      shape: const StadiumBorder(),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 10,
-                                      ),
-                                      minimumSize: const Size(0, 40),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        '试震：连戳撒娇',
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () => HapticDirector.instance
-                                        .play(PetHapticPattern.holdConfirm),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: DirectionATokens.charcoalSub,
-                                      side: const BorderSide(
-                                        color: DirectionATokens.subtleLine,
-                                      ),
-                                      shape: const StadiumBorder(),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 10,
-                                      ),
-                                      minimumSize: const Size(0, 40),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        '试震：高危锁定',
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-
-                  if (widget.onFastForwardHours != null ||
-                      widget.onInjectDemoDecision != null) ...[
-                    const SizedBox(height: 20),
-                    FrostedSurface(
-                      borderRadius: 22,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      opacity: 0.88,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(
-                              () => _devToolsExpanded = !_devToolsExpanded,
-                            ),
-                            child: Row(
-                              children: [
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '本地演练',
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: DirectionATokens.graphiteInk,
-                                        ),
-                                      ),
-                                      SizedBox(height: 2),
-                                      Text(
-                                        '离线时间快进与模拟 Mac Agent 待拍板推送',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: DirectionATokens.mutedStone,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Icon(
-                                  _devToolsExpanded
-                                      ? Icons.keyboard_arrow_up_rounded
-                                      : Icons.keyboard_arrow_down_rounded,
-                                  color: DirectionATokens.mutedStone,
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_devToolsExpanded) ...[
-                            if (widget.onFastForwardHours != null) ...[
-                              const Divider(
-                                color: DirectionATokens.subtleLine,
-                                height: 22,
-                              ),
-                              const Text(
-                                '离线时间戳快进',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: DirectionATokens.mutedStone,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  for (final hrs in const [4, 12, 48]) ...[
-                                    Expanded(
-                                      child: OutlinedButton(
-                                        onPressed: () =>
-                                            widget.onFastForwardHours!(hrs),
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor:
-                                              DirectionATokens.charcoalSub,
-                                          side: const BorderSide(
-                                            color: DirectionATokens.subtleLine,
-                                          ),
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 10,
-                                          ),
-                                          minimumSize: const Size(0, 40),
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Text(
-                                            hrs == 48 ? '+48h 虚弱' : '+${hrs}h',
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            style:
-                                                const TextStyle(fontSize: 12),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    if (hrs != 48) const SizedBox(width: 8),
-                                  ],
-                                ],
-                              ),
-                            ],
-                            if (widget.onInjectDemoDecision != null) ...[
-                              const SizedBox(height: 14),
-                              const Text(
-                                '模拟 Mac Agent 待拍板推送',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: DirectionATokens.mutedStone,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: OutlinedButton(
-                                      onPressed: () =>
-                                          widget.onInjectDemoDecision!(
-                                        'high_diff',
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor:
-                                            DirectionATokens.graphiteInk,
-                                        side: const BorderSide(
-                                          color: DirectionATokens.subtleLine,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 10,
-                                        ),
-                                        minimumSize: const Size(0, 40),
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      child: const FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          '高危 Diff 审批',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: OutlinedButton(
-                                      onPressed: () =>
-                                          widget.onInjectDemoDecision!(
-                                        'choice',
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor:
-                                            DirectionATokens.graphiteInk,
-                                        side: const BorderSide(
-                                          color: DirectionATokens.subtleLine,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 10,
-                                        ),
-                                        minimumSize: const Size(0, 40),
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      child: const FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          '3 选 1 方案',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
     );
 
     if (widget.embedded) {
-      return SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header,
-            Expanded(child: scrollBody),
-          ],
-        ),
-      );
+      return nestedNavigator;
     }
 
     final maxHeight = MediaQuery.of(context).size.height * 0.86;
-
     return Container(
-      constraints: BoxConstraints(maxHeight: maxHeight),
+      height: maxHeight,
       decoration: const BoxDecoration(
         color: DirectionATokens.canvasPorcelain,
         borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(height: 10),
           Container(
@@ -1734,189 +779,37 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          header,
-          Flexible(child: scrollBody),
+          Expanded(child: nestedNavigator),
         ],
       ),
     );
   }
 }
 
-class _SettingsGroupHeader extends StatelessWidget {
-  const _SettingsGroupHeader(this.text);
+class _SettingsSubpageObserver extends NavigatorObserver {
+  _SettingsSubpageObserver({required this.onDepthChanged});
 
-  final String text;
+  final ValueChanged<int> onDepthChanged;
+  int _depth = 0;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: DirectionATokens.mutedStone,
-          letterSpacing: 0.2,
-        ),
-      ),
-    );
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! PageRoute) return;
+    _depth++;
+    onDepthChanged(_depth);
   }
-}
-
-class _NotificationToggleTile extends StatelessWidget {
-  const _NotificationToggleTile({
-    required this.tileKey,
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final Key tileKey;
-  final String title;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    return SwitchListTile.adaptive(
-      key: tileKey,
-      contentPadding: EdgeInsets.zero,
-      activeTrackColor: DirectionATokens.warmAmber,
-      title: Text(
-        title,
-        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-      ),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 11.5)),
-      value: value,
-      onChanged: onChanged,
-    );
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! PageRoute) return;
+    _depth = (_depth - 1).clamp(0, 999);
+    onDepthChanged(_depth);
   }
-}
-
-class _MiniLens extends StatelessWidget {
-  const _MiniLens({required this.size});
-
-  final double size;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: const Color(0xFF0A0A0A),
-        border: Border.all(color: const Color(0xFF1F1E1D), width: 1.5),
-      ),
-      child: Center(
-        child: Container(
-          width: size * 0.56,
-          height: size * 0.56,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              center: Alignment(-0.3, -0.3),
-              colors: [Color(0xFF232120), Color(0xFF080808)],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PresetChip extends StatelessWidget {
-  const _PresetChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
-        decoration: BoxDecoration(
-          color: selected ? DirectionATokens.graphiteInk : DirectionATokens.warmMist,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        alignment: Alignment.center,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            maxLines: 1,
-            softWrap: false,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: selected ? Colors.white : DirectionATokens.charcoalSub,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _OffsetSlider extends StatelessWidget {
-  const _OffsetSlider({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: DirectionATokens.mutedStone,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '${value >= 0 ? '+' : ''}$value px',
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 12,
-                color: DirectionATokens.graphiteInk,
-              ),
-            ),
-          ],
-        ),
-        Slider(
-          value: value.toDouble(),
-          min: -16,
-          max: 16,
-          divisions: 32,
-          activeColor: DirectionATokens.graphiteInk,
-          inactiveColor: DirectionATokens.warmMist,
-          onChanged: (v) => onChanged(v.round()),
-        ),
-      ],
-    );
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! PageRoute) return;
+    _depth = (_depth - 1).clamp(0, 999);
+    onDepthChanged(_depth);
   }
 }

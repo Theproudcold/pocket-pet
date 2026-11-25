@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../engine/achievements.dart';
+import '../engine/pet_engine.dart';
 import '../protocol/growth_catalog.dart';
 import '../protocol/models.dart';
 import '../theme/direction_a_theme.dart';
+import '../widgets/glaze_coin_icon.dart';
 import '../widgets/level_crest_badge.dart';
+import '../widgets/pet_3d_body_layer.dart';
+import '../widgets/pet_studio_preview_sheet.dart';
+import '../widgets/postcard_card.dart';
 
 // 成长与窑变档案：7 节点时间线、4 条窑变图鉴、模块化微配饰换装与晋升演出回放
 class GrowthArchiveSheet extends StatelessWidget {
@@ -13,6 +19,7 @@ class GrowthArchiveSheet extends StatelessWidget {
     required this.onEquipAccessories,
     required this.onSwitchEvolutionPath,
     required this.onReplayCeremony,
+    this.onEarlySwitchEvolutionPath,
   });
 
   final PocketPetSnapshot snapshot;
@@ -21,6 +28,9 @@ class GrowthArchiveSheet extends StatelessWidget {
   final void Function(int? head, int? face, int? neck) onEquipAccessories;
 
   final ValueChanged<int> onSwitchEvolutionPath;
+
+  /// 成年 LV.10~19 消耗青釉窑晶提前窑变重塑回调
+  final ValueChanged<int>? onEarlySwitchEvolutionPath;
   final VoidCallback onReplayCeremony;
 
   static const int _evolutionSwitchMinTier = 2;
@@ -35,58 +45,87 @@ class GrowthArchiveSheet extends StatelessWidget {
     return ConstrainedBox(
       key: const ValueKey('growth_archive_sheet'),
       constraints: BoxConstraints(maxHeight: maxHeight),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: ColoredBox(
           color: DirectionATokens.canvasPorcelain,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+          child: SafeArea(
+            top: false,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: DirectionATokens.subtleLine,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
+                // 固定顶部抓手与标题栏，避免内容滚动时直接顶到圆角上沿被硬切
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: DirectionATokens.subtleLine,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _buildHeader(context, pet),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                _buildHeader(context, pet),
-                const SizedBox(height: 20),
-                _buildTimeline(context, pet, currentNode, nextMilestone),
-                const SizedBox(height: 22),
-                _buildPaths(context, pet),
-                const SizedBox(height: 22),
-                _buildAccessories(context, pet),
-                const SizedBox(height: 22),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    key: const ValueKey('growth_replay_button'),
-                    onPressed: onReplayCeremony,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                      side: BorderSide(
-                        color: DirectionATokens.warmAmber.withValues(alpha: 0.4),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                    child: const Text(
-                      '重温晋升演出',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: DirectionATokens.warmAmber,
-                      ),
+                Divider(
+                  height: 1,
+                  thickness: 0.6,
+                  color: DirectionATokens.subtleLine.withValues(alpha: 0.75),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildTimeline(context, pet, currentNode, nextMilestone),
+                        const SizedBox(height: 22),
+                        _buildPaths(context, pet),
+                        const SizedBox(height: 22),
+                        _buildAccessories(context, pet),
+                        const SizedBox(height: 22),
+                        _buildCompanionSummary(context, pet),
+                        const SizedBox(height: 22),
+                        _buildPostcardAlbum(context),
+                        const SizedBox(height: 22),
+                        _buildAchievements(context, pet),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton(
+                            key: const ValueKey('growth_replay_button'),
+                            onPressed: onReplayCeremony,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(48),
+                              side: BorderSide(
+                                color: DirectionATokens.warmAmber
+                                    .withValues(alpha: 0.4),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                            child: const Text(
+                              '重温晋升演出',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: DirectionATokens.warmAmber,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -111,7 +150,7 @@ class GrowthArchiveSheet extends StatelessWidget {
             stage: pet.stage,
             evolutionPath: pet.evolutionPath,
             ascensionTier: pet.ascensionTier,
-            size: 34,
+            size: 40,
           ),
         ),
         const SizedBox(width: 12),
@@ -151,23 +190,63 @@ class GrowthArchiveSheet extends StatelessWidget {
             ],
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: DirectionATokens.warmAmberSoft,
-            borderRadius: BorderRadius.circular(99),
-          ),
-          child: Text(
-            'LV.${pet.level.toString().padLeft(2, '0')}',
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: DirectionATokens.warmAmber,
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: DirectionATokens.warmAmberSoft,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                'LV.${pet.level.toString().padLeft(2, '0')}',
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: DirectionATokens.warmAmber,
+                ),
+              ),
             ),
-          ),
+            const SizedBox(height: 6),
+            GestureDetector(
+              key: const ValueKey('growth_open_studio_preview'),
+              onTap: () => _openStudioPreview(context),
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: DirectionATokens.subtleLine),
+                ),
+                child: const Text(
+                  '3D 试妆',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: DirectionATokens.charcoalSub,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
+    );
+  }
+
+  void _openStudioPreview(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PetStudioPreviewSheet(
+        initialPet: snapshot.pet,
+        initialExpression: snapshot.expression,
+      ),
     );
   }
 
@@ -178,6 +257,14 @@ class GrowthArchiveSheet extends StatelessWidget {
     _Milestone nextMilestone,
   ) {
     final progress = nextMilestone.progress(pet.level);
+    final expProg = resolveProgression(pet.exp);
+    final vitalityPct = resolveExpMultiplierPercent(snapshot.stats);
+    final vitalityText = switch (vitalityPct) {
+      >= 125 => '温润元气 ×1.25',
+      <= 50 => '虚弱减缓 ×0.5',
+      < 100 => '略疲惫 ×0.85',
+      _ => '元气平稳 ×1.0',
+    };
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
@@ -198,14 +285,48 @@ class GrowthArchiveSheet extends StatelessWidget {
                   color: DirectionATokens.graphiteInk,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  nextMilestone.isMax
+                      ? '已抵达传世'
+                      : '距 LV.${nextMilestone.level} 还差 ${nextMilestone.level - pet.level} 级',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: DirectionATokens.mutedStone,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '本级经验 ${expProg.levelExp}/${expProg.nextLevelExp}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: DirectionATokens.mutedStone,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
               Text(
-                nextMilestone.isMax
-                    ? '已抵达传世'
-                    : '距 LV.${nextMilestone.level} 还差 ${nextMilestone.level - pet.level} 级',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: DirectionATokens.mutedStone,
+                vitalityText,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: vitalityPct >= 125
+                      ? DirectionATokens.warmAmber
+                      : (vitalityPct <= 50
+                          ? DirectionATokens.dangerCrimson
+                          : DirectionATokens.mutedStone),
                 ),
               ),
             ],
@@ -274,8 +395,54 @@ class GrowthArchiveSheet extends StatelessWidget {
     );
   }
 
+  /// 陪伴与伴工总览（纯快照实时统计，方向 A 克制四格数据卡）
+  Widget _buildCompanionSummary(BuildContext context, PetProfile pet) {
+    final badges = evaluateAchievements(snapshot);
+    final unlockedCount = badges.where((b) => b.unlocked).length;
+    final uniqueCards = snapshot.postcards.map((e) => e.destinationId).toSet().length;
+
+    return Container(
+      key: const ValueKey('growth_companion_summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: DirectionATokens.subtleLine),
+      ),
+      child: Row(
+        children: [
+          _SummaryMetric(
+            label: '累计照料',
+            value: '${pet.growthTraits.careCount}',
+          ),
+          _SummaryMetric(
+            label: '伴工拍板',
+            value: '${pet.growthTraits.workCount}',
+          ),
+          _SummaryMetric(
+            label: '旅途明信片',
+            value: '$uniqueCards/${travelPostcardCatalog.length}',
+          ),
+          _SummaryMetric(
+            label: '轻成就',
+            value: '$unlockedCount/${badges.length}',
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPaths(BuildContext context, PetProfile pet) {
-    final canSwitch = pet.ascensionTier >= _evolutionSwitchMinTier;
+    final canFreeSwitch = pet.ascensionTier >= _evolutionSwitchMinTier;
+    final canShardSwitch = !canFreeSwitch &&
+        pet.stage == PetStage.adult &&
+        onEarlySwitchEvolutionPath != null;
+    final hasEnoughShards = pet.kilnShards >= earlyEvolutionSwitchShards;
+    final headerHint = canFreeSwitch
+        ? '轻触卡片即可免费重塑'
+        : canShardSwitch
+            ? '$earlyEvolutionSwitchShards 窑晶可提前重塑 · LV.20 免费'
+            : 'LV.20 器灵后可窑变重塑';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -289,14 +456,21 @@ class GrowthArchiveSheet extends StatelessWidget {
                 color: DirectionATokens.graphiteInk,
               ),
             ),
-            const Spacer(),
-            Text(
-              canSwitch ? '轻触卡片即可窑变重塑' : 'LV.20 器灵后可窑变重塑',
-              style: TextStyle(
-                fontSize: 10.5,
-                color: canSwitch
-                    ? DirectionATokens.warmAmber
-                    : DirectionATokens.mutedStone,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                headerHint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: canFreeSwitch
+                      ? DirectionATokens.warmAmber
+                      : (canShardSwitch
+                          ? kKilnShardCeladonInk
+                          : DirectionATokens.mutedStone),
+                ),
               ),
             ),
           ],
@@ -306,9 +480,19 @@ class GrowthArchiveSheet extends StatelessWidget {
           _PathCard(
             path: path,
             isCurrent: pet.evolutionPath == path,
-            unlocked: canSwitch || pet.unlockedPaths.contains(path),
+            unlocked: canFreeSwitch || pet.unlockedPaths.contains(path),
             isReached: pet.unlockedPaths.contains(path),
-            onTap: canSwitch ? () => onSwitchEvolutionPath(path) : null,
+            earlyShardTag: canShardSwitch && pet.evolutionPath != path
+                ? (hasEnoughShards
+                    ? '$earlyEvolutionSwitchShards 窑晶重塑'
+                    : '差 ${earlyEvolutionSwitchShards - pet.kilnShards} 窑晶')
+                : null,
+            earlyShardReady: hasEnoughShards,
+            onTap: canFreeSwitch
+                ? () => onSwitchEvolutionPath(path)
+                : (canShardSwitch && pet.evolutionPath != path
+                    ? () => onEarlySwitchEvolutionPath!(path)
+                    : null),
           ),
           if (path != 3) const SizedBox(height: 8),
         ],
@@ -359,7 +543,7 @@ class GrowthArchiveSheet extends StatelessWidget {
         if (tier < 3) ...[
           const SizedBox(height: 10),
           Text(
-            '更多配饰将在 LV.15 釉华 / LV.20 器灵 / LV.30 传世后逐步开放。',
+            '更多配饰将在 LV.15 釉华 / LV.20 器灵 / LV.30 传世免费开放，也可在商场用釉币提前购入。',
             style: TextStyle(
               fontSize: 10.5,
               color: DirectionATokens.warmAmber.withValues(alpha: 0.9),
@@ -382,11 +566,7 @@ class GrowthArchiveSheet extends StatelessWidget {
       1 => equipped.face,
       _ => equipped.neck,
     };
-    final maxValue = switch (slot) {
-      0 => 2,
-      1 => 1,
-      _ => 3,
-    };
+    final maxValue = GrowthCatalog.accessoryMaxForSlot(slot);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -407,9 +587,10 @@ class GrowthArchiveSheet extends StatelessWidget {
               _AccessoryChip(
                 key: ValueKey('growth_accessory_${slot}_$value'),
                 label: GrowthCatalog.accessoryName(slot, value),
+                assetPath: GrowthCatalog.accessoryAsset(slot, value),
                 selected: current == value,
-                requiredTier: _requiredTierFor(slot, value),
-                currentTier: tier,
+                unlocked: pet.isAccessoryUnlocked(slot, value),
+                requiredTier: GrowthCatalog.accessoryRequiredTier(slot, value),
                 onTap: () {
                   switch (slot) {
                     case 0:
@@ -425,15 +606,6 @@ class GrowthArchiveSheet extends StatelessWidget {
         ),
       ],
     );
-  }
-
-  static int _requiredTierFor(int slot, int value) {
-    if (value == 0) return 0;
-    return switch (slot) {
-      0 => value == 1 ? 1 : 2,
-      1 => 2,
-      _ => value,
-    };
   }
 
   /// 按等级与 [GrowthCatalog.timelineNodeLevels] 对齐，保证时间线高亮与节点顺序一致
@@ -460,6 +632,206 @@ class GrowthArchiveSheet extends StatelessWidget {
       }
     }
     return const _Milestone(level: 30, previous: 30, isMax: true);
+  }
+
+  /// 旅途明信片相册：12 处目的地全图鉴（已收集展示微缩陶瓷宣纸画片 + 骑缝邮戳，轻触大图 3D 翻面）
+  Widget _buildPostcardAlbum(BuildContext context) {
+    final cards = snapshot.postcards;
+    final latestByDest = <String, TravelPostcard>{};
+    final countByDest = <String, int>{};
+    for (final card in cards) {
+      latestByDest[card.destinationId] = card;
+      countByDest[card.destinationId] =
+          (countByDest[card.destinationId] ?? 0) + 1;
+    }
+    final uniqueDestinations = latestByDest.length;
+
+    return Column(
+      key: const ValueKey('growth_postcard_album'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                '旅途明信片相册',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: DirectionATokens.graphiteInk,
+                ),
+              ),
+            ),
+            Text(
+              '已收集 $uniqueDestinations/${travelPostcardCatalog.length}',
+              key: const ValueKey('postcard_album_progress'),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: DirectionATokens.mutedStone,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          cards.isEmpty
+              ? '前往「商场 -> 外出日程」安排 4h 标准出游（常规 6 地）或 6h 深度出游（稀有 6 地），归来即赠纪念明信片与邮戳。'
+              : '轻触已收集明信片查看高清画片，并可翻面阅读寄语与骑缝邮戳。',
+          style: const TextStyle(
+            fontSize: 10.5,
+            height: 1.45,
+            color: DirectionATokens.mutedStone,
+          ),
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const gap = 10.0;
+            final tileWidth = (constraints.maxWidth - gap) / 2;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final tpl in travelPostcardCatalog)
+                  SizedBox(
+                    width: tileWidth,
+                    child: latestByDest[tpl.destinationId] != null
+                        ? PostcardAlbumTile(
+                            key: ValueKey('postcard_item_${tpl.destinationId}'),
+                            card: latestByDest[tpl.destinationId]!,
+                            collectedCount: countByDest[tpl.destinationId] ?? 1,
+                            onTap: () => PostcardViewerDialog.show(
+                              context,
+                              card: latestByDest[tpl.destinationId]!,
+                              petName: snapshot.pet.name,
+                            ),
+                          )
+                        : PostcardLockedTile(
+                            key: ValueKey(
+                              'postcard_locked_${tpl.destinationId}',
+                            ),
+                            destinationId: tpl.destinationId,
+                            title: tpl.title,
+                            minHours: tpl.minHours,
+                          ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  /// 日常轻成就徽章（复用 achievements.dart 唯一真相源）
+  Widget _buildAchievements(BuildContext context, PetProfile pet) {
+    final badges = evaluateAchievements(snapshot);
+    final unlockedCount = badges.where((b) => b.unlocked).length;
+
+    return Column(
+      key: const ValueKey('growth_achievements'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                '日常轻成就',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: DirectionATokens.graphiteInk,
+                ),
+              ),
+            ),
+            Text(
+              '$unlockedCount/${badges.length}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: DirectionATokens.mutedStone,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final badge in badges)
+              Container(
+                key: ValueKey('achievement_${badge.id}'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: badge.unlocked
+                      ? DirectionATokens.warmAmberSoft
+                      : DirectionATokens.warmMist.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: badge.unlocked
+                        ? DirectionATokens.warmAmber.withValues(alpha: 0.45)
+                        : DirectionATokens.subtleLine,
+                  ),
+                ),
+                child: Text(
+                  badge.unlocked ? '● ${badge.title}' : '○ ${badge.title}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight:
+                        badge.unlocked ? FontWeight.w600 : FontWeight.w400,
+                    color: badge.unlocked
+                        ? DirectionATokens.warmAmber
+                        : DirectionATokens.mutedStone,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SummaryMetric extends StatelessWidget {
+  const _SummaryMetric({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: DirectionATokens.graphiteInk,
+              ),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: DirectionATokens.mutedStone,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -489,6 +861,8 @@ class _PathCard extends StatelessWidget {
     required this.isCurrent,
     required this.unlocked,
     required this.isReached,
+    this.earlyShardTag,
+    this.earlyShardReady = false,
     this.onTap,
   });
 
@@ -496,16 +870,19 @@ class _PathCard extends StatelessWidget {
   final bool isCurrent;
   final bool unlocked;
   final bool isReached;
+  final String? earlyShardTag;
+  final bool earlyShardReady;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final spec = Pet3dBodySpec.of(stage: PetStage.adult, evolutionPath: path);
     return GestureDetector(
       key: ValueKey('growth_path_card_$path'),
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        padding: const EdgeInsets.fromLTRB(12, 11, 14, 11),
         decoration: BoxDecoration(
           color: isCurrent
               ? DirectionATokens.warmAmberSoft
@@ -517,55 +894,94 @@ class _PathCard extends StatelessWidget {
                 : DirectionATokens.subtleLine,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Row(
-              children: [
-                // 窄屏大字号下按比例压缩标题与触发条件，避免 RenderFlex 溢出
-                Flexible(
-                  flex: 3,
-                  child: Text(
-                    GrowthCatalog.pathName(path),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: DirectionATokens.graphiteInk,
-                    ),
-                  ),
+            Container(
+              width: 46,
+              height: 46,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: isCurrent
+                    ? Colors.white.withValues(alpha: 0.88)
+                    : DirectionATokens.warmMist.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isCurrent
+                      ? DirectionATokens.warmAmber.withValues(alpha: 0.3)
+                      : DirectionATokens.subtleLine.withValues(alpha: 0.6),
                 ),
-                const SizedBox(width: 8),
-                if (isCurrent)
-                  const _Tag(text: '当前', highlight: true)
-                else if (isReached)
-                  const _Tag(text: '已解锁')
-                else if (!unlocked)
-                  const _Tag(text: '待解锁'),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    GrowthCatalog.pathTrigger(path),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
+              ),
+              child: Opacity(
+                opacity: unlocked || isCurrent ? 1.0 : 0.48,
+                child: Image.asset(
+                  spec.asset,
+                  key: ValueKey('growth_path_thumb_$path'),
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      // 窄屏大字号下按比例压缩标题与触发条件，避免 RenderFlex 溢出
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          GrowthCatalog.pathName(path),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      if (isCurrent)
+                        const _Tag(text: '当前', highlight: true)
+                      else if (earlyShardTag != null)
+                        _Tag(
+                          text: earlyShardTag!,
+                          celadon: earlyShardReady,
+                        )
+                      else if (isReached)
+                        const _Tag(text: '已解锁')
+                      else if (!unlocked)
+                        const _Tag(text: '待解锁'),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          GrowthCatalog.pathTrigger(path),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    GrowthCatalog.pathDescription(path),
                     style: const TextStyle(
-                      fontSize: 9.5,
+                      fontSize: 10.5,
+                      height: 1.45,
                       color: DirectionATokens.mutedStone,
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              GrowthCatalog.pathDescription(path),
-              style: const TextStyle(
-                fontSize: 10.5,
-                height: 1.45,
-                color: DirectionATokens.mutedStone,
+                ],
               ),
             ),
           ],
@@ -576,10 +992,15 @@ class _PathCard extends StatelessWidget {
 }
 
 class _Tag extends StatelessWidget {
-  const _Tag({required this.text, this.highlight = false});
+  const _Tag({
+    required this.text,
+    this.highlight = false,
+    this.celadon = false,
+  });
 
   final String text;
   final bool highlight;
+  final bool celadon;
 
   @override
   Widget build(BuildContext context) {
@@ -588,7 +1009,7 @@ class _Tag extends StatelessWidget {
       decoration: BoxDecoration(
         color: highlight
             ? DirectionATokens.warmAmber.withValues(alpha: 0.16)
-            : DirectionATokens.warmMist,
+            : (celadon ? kKilnShardCeladonSoft : DirectionATokens.warmMist),
         borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
@@ -598,7 +1019,7 @@ class _Tag extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: highlight
               ? DirectionATokens.warmAmber
-              : DirectionATokens.mutedStone,
+              : (celadon ? kKilnShardCeladonInk : DirectionATokens.mutedStone),
         ),
       ),
     );
@@ -609,21 +1030,25 @@ class _AccessoryChip extends StatelessWidget {
   const _AccessoryChip({
     super.key,
     required this.label,
+    required this.assetPath,
     required this.selected,
+    required this.unlocked,
     required this.requiredTier,
-    required this.currentTier,
     required this.onTap,
   });
 
   final String label;
+
+  /// 3D 棚拍配饰缩略图；null 表示「不佩戴」
+  final String? assetPath;
   final bool selected;
+  final bool unlocked;
   final int requiredTier;
-  final int currentTier;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final locked = currentTier < requiredTier;
+    final locked = !unlocked;
     return GestureDetector(
       onTap: locked ? null : onTap,
       behavior: HitTestBehavior.opaque,
@@ -645,6 +1070,26 @@ class _AccessoryChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (assetPath != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: ColoredBox(
+                    color: DirectionATokens.warmMist.withValues(alpha: 0.7),
+                    child: Image.asset(
+                      assetPath!,
+                      key: ValueKey('growth_accessory_thumb_$assetPath'),
+                      width: 32,
+                      height: 32,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.high,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stackTrace) =>
+                          const SizedBox.square(dimension: 32),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
               if (locked) ...[
                 const Icon(
                   Icons.lock_outline_rounded,

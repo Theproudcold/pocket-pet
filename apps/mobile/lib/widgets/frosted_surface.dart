@@ -4,9 +4,13 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../services/haptic_director.dart';
+import '../services/sound_director.dart';
+import '../services/sound_models.dart';
 import '../theme/direction_a_theme.dart';
 
 // 方向 A 通用毛玻璃表面容器（无杂乱边框，依靠极细高光描边与柔和暖影分层）
+// 对悬浮在动态内容之上的浮层（Dock / Toast / 预览条）启用实时 BackdropFilter 并加 RepaintBoundary 隔离；
+// 对滚动列表内位于柔和单色渐变背景上的静态卡片，可设 useBackdropBlur: false 跳过离屏高斯模糊以保障 120Hz 滚动流畅度。
 class FrostedSurface extends StatelessWidget {
   const FrostedSurface({
     super.key,
@@ -15,6 +19,7 @@ class FrostedSurface extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
     this.opacity = 0.86,
     this.blur = 18,
+    this.useBackdropBlur = true,
   });
 
   final Widget child;
@@ -22,29 +27,49 @@ class FrostedSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double opacity;
   final double blur;
+  final bool useBackdropBlur;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final surfaceContent = Container(
+      padding: padding,
       decoration: BoxDecoration(
+        color: Colors.white.withValues(
+          alpha: useBackdropBlur ? opacity : (opacity + 0.04).clamp(0.0, 0.96),
+        ),
         borderRadius: BorderRadius.circular(borderRadius),
-        boxShadow: DirectionATokens.softCardShadow,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.78),
+          width: 1,
+        ),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: opacity),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.78),
-                width: 1,
-              ),
-            ),
-            child: child,
+      child: child,
+    );
+
+    if (!useBackdropBlur || blur <= 0) {
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(borderRadius),
+          boxShadow: DirectionATokens.softCardShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: surfaceContent,
+        ),
+      );
+    }
+
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(borderRadius),
+          boxShadow: DirectionATokens.softCardShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+            child: surfaceContent,
           ),
         ),
       ),
@@ -87,6 +112,7 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
         if (status == AnimationStatus.completed && !_completed) {
           _completed = true;
           HapticDirector.instance.play(PetHapticPattern.holdConfirm);
+          SoundDirector.instance.play(PetSoundCue.holdConfirm);
           widget.onConfirmed();
         }
       });
@@ -98,12 +124,15 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
     if (v >= 0.75 && _lastMilestone < 3) {
       _lastMilestone = 3;
       HapticDirector.instance.play(PetHapticPattern.holdTickStrong);
+      SoundDirector.instance.play(PetSoundCue.holdTickStrong);
     } else if (v >= 0.50 && _lastMilestone < 2) {
       _lastMilestone = 2;
       HapticDirector.instance.play(PetHapticPattern.holdTickMedium);
+      SoundDirector.instance.play(PetSoundCue.holdTickMedium);
     } else if (v >= 0.25 && _lastMilestone < 1) {
       _lastMilestone = 1;
       HapticDirector.instance.play(PetHapticPattern.holdTickLight);
+      SoundDirector.instance.play(PetSoundCue.holdTickLight);
     }
   }
 
@@ -117,6 +146,7 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
     _completed = false;
     _lastMilestone = 0;
     HapticDirector.instance.play(PetHapticPattern.holdTickLight);
+    SoundDirector.instance.play(PetSoundCue.holdTickLight);
     _controller.forward(from: 0);
   }
 
@@ -124,6 +154,7 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
     if (!_completed) {
       if (_controller.value > 0.12) {
         HapticDirector.instance.play(PetHapticPattern.decisionDeny);
+        SoundDirector.instance.play(PetSoundCue.decisionDeny);
       }
       _lastMilestone = 0;
       _controller.animateBack(

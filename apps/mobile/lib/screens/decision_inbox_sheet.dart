@@ -1,25 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
+import '../services/mac_bridge_client.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/frosted_surface.dart';
+import '../widgets/glaze_coin_icon.dart';
 
-// 已归档决策历史记录
-class DecisionHistoryEntry {
-  const DecisionHistoryEntry({
-    required this.decision,
-    required this.outcome,
-    required this.resolvedAt,
-    this.selectedOptionLabel,
-  });
+export '../protocol/decision_history.dart';
 
-  final PendingDecision decision;
-  final String outcome;
-  final int resolvedAt;
-  final String? selectedOptionLabel;
-}
-
-// 完整决策与审批中心（支持嵌入一级 Tab 页或作为抽屉弹出：命令预览、Diff 增删行、多方案对比与历史归档）
+// 完整决策与审批中心（支持嵌入一级 Tab 页或作为抽屉弹出：多 Agent 透视、命令预览、Diff 增删行、附注拍板与历史归档）
 class DecisionInboxSheet extends StatefulWidget {
   const DecisionInboxSheet({
     super.key,
@@ -27,13 +17,17 @@ class DecisionInboxSheet extends StatefulWidget {
     required this.history,
     required this.onResolve,
     required this.onInjectDemo,
+    this.onDismiss,
+    this.activeAgents = const [],
     this.embedded = false,
   });
 
   final List<PendingDecision> pendingDecisions;
   final List<DecisionHistoryEntry> history;
+  final List<ActiveAgentInfo> activeAgents;
   final void Function(PendingDecision decision, DecisionResolution resolution)
       onResolve;
+  final ValueChanged<PendingDecision>? onDismiss;
   final void Function(String kind) onInjectDemo;
   final bool embedded;
 
@@ -43,12 +37,50 @@ class DecisionInboxSheet extends StatefulWidget {
 
 class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
   int _tabIndex = 0;
+  String _historyFilter = 'all';
   final Map<String, bool> _criticalUnlocked = {};
+  final Map<String, bool> _noteExpanded = {};
+  final Map<String, TextEditingController> _noteControllers = {};
+
+  static const List<String> _quickNotes = [
+    '先跑测试再合入',
+    '保留备份再执行',
+    '完成后通知我',
+  ];
+
+  @override
+  void dispose() {
+    for (final ctrl in _noteControllers.values) {
+      ctrl.dispose();
+    }
+    _noteControllers.clear();
+    super.dispose();
+  }
+
+  TextEditingController _controllerForNote(String decisionId) =>
+      _noteControllers.putIfAbsent(decisionId, TextEditingController.new);
+
+  String? _trimmedNoteFor(String decisionId) {
+    final text = _noteControllers[decisionId]?.text.trim();
+    if (text == null || text.isEmpty) return null;
+    return text;
+  }
 
   void _maybeClose() {
     if (!widget.embedded) {
       Navigator.of(context).pop();
     }
+  }
+
+  String _expiryLabel(int expiresAtMs) {
+    final remainingMs = expiresAtMs - DateTime.now().millisecondsSinceEpoch;
+    if (remainingMs <= 0) return '已超时';
+    final minutes = (remainingMs / 60000).ceil();
+    if (minutes <= 1) return '不足 1 分钟';
+    if (minutes < 60) return '剩余 $minutes 分钟';
+    final hours = minutes ~/ 60;
+    final remMin = minutes % 60;
+    return remMin == 0 ? '剩余 ${hours}h' : '剩余 ${hours}h ${remMin}m';
   }
 
   String _riskLabel(DecisionRiskLevel risk) => switch (risk) {
@@ -85,13 +117,17 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
           const SizedBox(width: 8),
           Flexible(
             flex: 0,
-            child: _SegmentedToggle(
-              selectedIndex: _tabIndex,
-              labels: [
-                '待拍板 (${widget.pendingDecisions.length})',
-                '已归档 (${widget.history.length})',
-              ],
-              onChanged: (idx) => setState(() => _tabIndex = idx),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: _SegmentedToggle(
+                selectedIndex: _tabIndex,
+                labels: [
+                  '待拍板 (${widget.pendingDecisions.length})',
+                  '已归档 (${widget.history.length})',
+                ],
+                onChanged: (idx) => setState(() => _tabIndex = idx),
+              ),
             ),
           ),
         ],
@@ -150,10 +186,113 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
     );
   }
 
+  Widget _buildActiveAgentsSection() {
+    if (widget.activeAgents.isEmpty) return const SizedBox.shrink();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: FrostedSurface(
+        key: const ValueKey('inbox_active_agents_card'),
+        borderRadius: 22,
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        opacity: 0.9,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: DirectionATokens.warmAmber,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '正在伴工的 Agent (${widget.activeAgents.length})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: DirectionATokens.graphiteInk,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < widget.activeAgents.length; i++) ...[
+              if (i > 0)
+                const Divider(color: DirectionATokens.subtleLine, height: 12),
+              Builder(
+                builder: (context) {
+                  final agent = widget.activeAgents[i];
+                  final elapsedMin = agent.startedAt > 0
+                      ? ((nowMs - agent.startedAt) ~/ 60000).clamp(0, 999)
+                      : 0;
+                  final elapsedLabel =
+                      elapsedMin <= 0 ? '刚刚启动' : '伴工 $elapsedMin 分钟';
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              agent.source,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: DirectionATokens.graphiteInk,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              agent.taskSummary?.trim().isNotEmpty == true
+                                  ? agent.taskSummary!
+                                  : '正在安静执行任务',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: DirectionATokens.mutedStone,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        elapsedLabel,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: DirectionATokens.warmAmber,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildPendingList(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _buildActiveAgentsSection(),
         if (widget.pendingDecisions.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 36),
@@ -298,6 +437,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
         borderRadius: 24,
         padding: const EdgeInsets.all(18),
         opacity: 0.94,
+        useBackdropBlur: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -314,7 +454,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                           shape: BoxShape.circle,
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Flexible(
                         child: Text(
                           decision.source,
@@ -330,22 +470,60 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: riskColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
+                const SizedBox(width: 6),
+                Flexible(
+                  flex: 0,
                   child: Text(
-                    _riskLabel(decision.riskLevel),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: riskColor,
+                    _expiryLabel(decision.expiresAt),
+                    key: ValueKey('decision_expiry_${decision.decisionId}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: DirectionATokens.mutedStone,
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
+                Flexible(
+                  flex: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: riskColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      _riskLabel(decision.riskLevel),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: riskColor,
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.onDismiss != null) ...[
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    key: ValueKey('decision_dismiss_${decision.decisionId}'),
+                    onTap: () => widget.onDismiss?.call(decision),
+                    behavior: HitTestBehavior.opaque,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: DirectionATokens.mutedStone,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 10),
@@ -391,7 +569,104 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
               const SizedBox(height: 10),
               _DiffBlock(diffText: decision.diffPreview!),
             ],
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                key: ValueKey('decision_note_toggle_${decision.decisionId}'),
+                onTap: () => setState(() {
+                  _noteExpanded[decision.decisionId] =
+                      !(_noteExpanded[decision.decisionId] ?? false);
+                }),
+                child: Text(
+                  (_noteExpanded[decision.decisionId] ?? false)
+                      ? '收起附注'
+                      : '+ 附注一句给 Agent（可选）',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: DirectionATokens.mutedStone,
+                  ),
+                ),
+              ),
+            ),
+            if (_noteExpanded[decision.decisionId] ?? false) ...[
+              const SizedBox(height: 8),
+              TextField(
+                key: ValueKey('decision_note_input_${decision.decisionId}'),
+                controller: _controllerForNote(decision.decisionId),
+                maxLines: 2,
+                minLines: 1,
+                maxLength: 120,
+                decoration: InputDecoration(
+                  hintText: '补充要求或拒绝原因，将随回执同步回传…',
+                  hintStyle: const TextStyle(
+                    fontSize: 12,
+                    color: DirectionATokens.mutedStone,
+                  ),
+                  counterText: '',
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: DirectionATokens.subtleLine,
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: DirectionATokens.subtleLine,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _quickNotes)
+                    GestureDetector(
+                      key: ValueKey(
+                        'decision_quick_note_${decision.decisionId}_$preset',
+                      ),
+                      onTap: () {
+                        final ctrl = _controllerForNote(decision.decisionId);
+                        ctrl.text = preset;
+                        ctrl.selection = TextSelection.collapsed(
+                          offset: preset.length,
+                        );
+                        setState(() {});
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DirectionATokens.warmMist.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: DirectionATokens.subtleLine),
+                        ),
+                        child: Text(
+                          preset,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: DirectionATokens.charcoalSub,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
             if (decision.kind == DecisionKind.choice &&
                 decision.options != null &&
                 decision.options!.isNotEmpty)
@@ -440,6 +715,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                             DecisionResolution(
                               decisionId: decision.decisionId,
                               outcome: 'denied',
+                              voiceNote: _trimmedNoteFor(decision.decisionId),
                               resolvedFrom: 'mobile_app',
                               resolvedAt: DateTime.now().millisecondsSinceEpoch,
                             ),
@@ -477,6 +753,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                     DecisionResolution(
                                       decisionId: decision.decisionId,
                                       outcome: 'approved',
+                                      voiceNote:
+                                          _trimmedNoteFor(decision.decisionId),
                                       resolvedFrom: 'mobile_app',
                                       resolvedAt:
                                           DateTime.now().millisecondsSinceEpoch,
@@ -496,6 +774,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                   DecisionResolution(
                                     decisionId: decision.decisionId,
                                     outcome: 'approved',
+                                    voiceNote:
+                                        _trimmedNoteFor(decision.decisionId),
                                     resolvedFrom: 'mobile_app',
                                     resolvedAt:
                                         DateTime.now().millisecondsSinceEpoch,
@@ -535,6 +815,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                   decisionId: decision.decisionId,
                   outcome: 'selected',
                   selectedOptionId: opt.id,
+                  voiceNote: _trimmedNoteFor(decision.decisionId),
                   resolvedFrom: 'mobile_app',
                   resolvedAt: DateTime.now().millisecondsSinceEpoch,
                 ),
@@ -615,8 +896,75 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
       );
     }
 
+    const filters = [
+      ('all', '全部'),
+      ('approved', '已批准'),
+      ('denied', '已拒绝'),
+      ('selected', '已选方案'),
+    ];
+    final filtered = _historyFilter == 'all'
+        ? widget.history
+        : widget.history.where((e) => e.outcome == _historyFilter).toList();
+
     return Column(
-      children: widget.history.map((item) {
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Wrap(
+            key: const ValueKey('inbox_history_filters'),
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final (code, label) in filters)
+                GestureDetector(
+                  key: ValueKey('inbox_history_filter_$code'),
+                  onTap: () => setState(() => _historyFilter = code),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _historyFilter == code
+                          ? DirectionATokens.warmAmberSoft
+                          : Colors.white.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: _historyFilter == code
+                            ? DirectionATokens.warmAmber.withValues(alpha: 0.48)
+                            : DirectionATokens.subtleLine,
+                      ),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: _historyFilter == code
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: _historyFilter == code
+                            ? DirectionATokens.warmAmber
+                            : DirectionATokens.charcoalSub,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(
+              child: Text(
+                '该筛选下暂无归档记录',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          )
+        else
+          ...filtered.map((item) {
         final outcomeText = switch (item.outcome) {
           'approved' => '已批准',
           'denied' => '已拒绝',
@@ -629,6 +977,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
             borderRadius: 18,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
             opacity: 0.85,
+            useBackdropBlur: false,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -646,23 +995,44 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${item.decision.source} · $outcomeText',
+                        [
+                          item.decision.source,
+                          outcomeText,
+                          if (item.sourceDeviceLabel.isNotEmpty)
+                            item.sourceDeviceLabel,
+                        ].join(' · '),
                         style: const TextStyle(
                           fontSize: 12,
                           color: DirectionATokens.mutedStone,
                         ),
                       ),
+                      if (item.voiceNote != null &&
+                          item.voiceNote!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '附注：${item.voiceNote!.trim()}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.charcoalSub,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
                 if (item.outcome != 'deferred') ...[
                   const SizedBox(width: 10),
-                  const Text(
-                    '+20 金币',
-                    style: TextStyle(
+                  const GlazeCoinAmount(
+                    label: '+20 金币',
+                    iconSize: 13,
+                    spacing: 4,
+                    textStyle: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: DirectionATokens.warmAmber,
+                      fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -670,7 +1040,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
             ),
           ),
         );
-      }).toList(),
+      }),
+      ],
     );
   }
 }

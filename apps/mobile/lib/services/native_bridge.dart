@@ -14,6 +14,10 @@ class NativeDeviceCapabilities {
     required this.providerAuthority,
     required this.iosLiveActivitySupported,
     required this.macBridgeConfigured,
+    this.hasMiFitnessInstalled = false,
+    this.bandInterconnectSdkAvailable = false,
+    this.bandConnectionStatus = 'sdk_unavailable',
+    this.bandNodeName,
   });
 
   final String platform;
@@ -21,6 +25,10 @@ class NativeDeviceCapabilities {
   final String providerAuthority;
   final bool iosLiveActivitySupported;
   final bool macBridgeConfigured;
+  final bool hasMiFitnessInstalled;
+  final bool bandInterconnectSdkAvailable;
+  final String bandConnectionStatus;
+  final String? bandNodeName;
 
   static const fallbackWeb = NativeDeviceCapabilities(
     platform: 'web_preview',
@@ -28,7 +36,69 @@ class NativeDeviceCapabilities {
     providerAuthority: 'content://com.pocketpet.provider/state',
     iosLiveActivitySupported: false,
     macBridgeConfigured: false,
+    hasMiFitnessInstalled: false,
+    bandInterconnectSdkAvailable: false,
+    bandConnectionStatus: 'sdk_unavailable',
   );
+}
+
+// 小米手环 Interconnect 实时连接状态
+class BandBridgeStatus {
+  const BandBridgeStatus({
+    required this.status,
+    required this.sdkAvailable,
+    required this.connected,
+    this.nodeId,
+    this.nodeName,
+    this.lastSyncAt = 0,
+    this.lastError,
+    this.sent = false,
+  });
+
+  final String status;
+  final bool sdkAvailable;
+  final bool connected;
+  final String? nodeId;
+  final String? nodeName;
+  final int lastSyncAt;
+  final String? lastError;
+  final bool sent;
+
+  factory BandBridgeStatus.fromMap(Map<String, dynamic> map) {
+    final status = (map['status'] as String?) ?? 'sdk_unavailable';
+    return BandBridgeStatus(
+      status: status,
+      sdkAvailable: (map['sdkAvailable'] as bool?) ?? false,
+      connected: (map['connected'] as bool?) ?? (status == 'connected'),
+      nodeId: map['nodeId'] as String?,
+      nodeName: map['nodeName'] as String?,
+      lastSyncAt: (map['lastSyncAt'] as num?)?.toInt() ?? 0,
+      lastError: map['lastError'] as String?,
+      sent: (map['sent'] as bool?) ?? false,
+    );
+  }
+
+  static const sdkUnavailable = BandBridgeStatus(
+    status: 'sdk_unavailable',
+    sdkAvailable: false,
+    connected: false,
+    lastError: '当前构建未内置小米穿戴互联 SDK（xms-wearable-lib AAR），已自动降级为 L0 腕上通知模式。',
+  );
+}
+
+// 小米手环 .rpk / AstroBox 侧载指引导出结果
+class BandSideloadExportResult {
+  const BandSideloadExportResult({
+    required this.success,
+    required this.hasRpk,
+    required this.outputPath,
+    required this.message,
+  });
+
+  final bool success;
+  final bool hasRpk;
+  final String outputPath;
+  final String message;
 }
 
 // 背屏 MAML 资源包双通道导出结果
@@ -68,6 +138,21 @@ class PendingRearActionRecord {
       return null;
     }
   }
+}
+
+// 离桌本机原生语音识别结果
+class PhoneVoiceCaptureResult {
+  const PhoneVoiceCaptureResult({
+    required this.ok,
+    this.transcript = '',
+    this.errorCode,
+    this.message = '',
+  });
+
+  final bool ok;
+  final String transcript;
+  final String? errorCode;
+  final String message;
 }
 
 // 跨端原生硬件通道（Android Kotlin / iOS Swift 统一对接，Web 与单测自动安全降级）
@@ -254,6 +339,13 @@ class NativeBridge {
         iosLiveActivitySupported:
             (result['iosLiveActivitySupported'] as bool?) ?? false,
         macBridgeConfigured: (result['macBridgeConfigured'] as bool?) ?? false,
+        hasMiFitnessInstalled:
+            (result['hasMiFitnessInstalled'] as bool?) ?? false,
+        bandInterconnectSdkAvailable:
+            (result['bandInterconnectSdkAvailable'] as bool?) ?? false,
+        bandConnectionStatus:
+            (result['bandConnectionStatus'] as String?) ?? 'sdk_unavailable',
+        bandNodeName: result['bandNodeName'] as String?,
       );
     } on MissingPluginException {
       return NativeDeviceCapabilities.fallbackWeb;
@@ -263,13 +355,24 @@ class NativeBridge {
   }
 
   /// 通知 Android ContentProvider 刷新背屏，或通知 iOS App Group / WidgetKit 同步快照
-  Future<void> notifySnapshotChanged(PocketPetSnapshot snapshot) async {
+  Future<void> notifySnapshotChanged(
+    PocketPetSnapshot snapshot, {
+    String? preEncodedJson,
+    bool alreadyPersistedInDb = false,
+  }) async {
     if (!_supportsNative) return;
     try {
-      await _channel.invokeMethod<void>('notifySnapshotChanged', {
-        'snapshotJson': jsonEncode(snapshot.toJson()),
+      // Android 侧若 Dart sqflite 已落盘同库，则仅需通知 ContentProvider，避免冗余跨桥拷贝与重复写盘
+      final skipPayloadForAndroid =
+          alreadyPersistedInDb && defaultTargetPlatform == TargetPlatform.android;
+      final args = <String, dynamic>{
         'updatedAt': snapshot.events.lastTickAt,
-      });
+        'alreadyPersistedInDb': alreadyPersistedInDb,
+      };
+      if (!skipPayloadForAndroid) {
+        args['snapshotJson'] = preEncodedJson ?? jsonEncode(snapshot.toJson());
+      }
+      await _channel.invokeMethod<void>('notifySnapshotChanged', args);
     } on MissingPluginException {
       // 单元测试与非宿主平台安全忽略
     } on PlatformException {
@@ -322,20 +425,56 @@ class NativeBridge {
     }
   }
 
+  /// 调用 Android SoundPool / iOS AVAudioPlayer 播放方向 A 窑瓷微声；返回 true 表示原生已受理
+  Future<bool> playSoundCue({
+    required String cueKey,
+    required double volume,
+    required bool respectSilentMode,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final handled = await _channel.invokeMethod<bool>('playSoundCue', {
+        'cueKey': cueKey,
+        'volume': volume.clamp(0.0, 1.0),
+        'respectSilentMode': respectSilentMode,
+      });
+      return handled ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 预热高频窑瓷音频至原生低延迟播放池（冷启动或开启音效时调用一次）
+  Future<void> preloadSoundCues(List<String> cueKeys) async {
+    if (!_supportsNative || cueKeys.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('preloadSoundCues', {
+        'cueKeys': cueKeys,
+      });
+    } on MissingPluginException {
+      // 单元测试与非宿主平台安全忽略
+    } on PlatformException {
+      // 保持主流程稳定，不因预热异常影响养宠交互
+    }
+  }
+
   /// 导出小米 17 Pro 妙享背屏 MAML 包（Download 默认通道 / Shizuku 免 Root 直写）
   Future<RearScreenExportResult> exportRearScreenBundle({
     required RearScreenCalibration calibration,
     required bool preferShizuku,
     required String manifestXml,
     required String indexHtml,
+    Uint8List? rivAssetBytes,
   }) async {
     if (!_supportsNative) {
       return RearScreenExportResult(
         success: true,
         channel: preferShizuku ? 'shizuku_preview' : 'download_preview',
-        outputPath: 'Download/PocketPet/rearscreen/',
+        outputPath: 'Download/PocketPet/rearscreen/rearscreen.zip',
         message:
-            '当前为 Web 预览环境：已按 ${calibration.canvasWidth}×${calibration.canvasHeight} 校验生成 manifest.xml（${manifestXml.length} B）与内联 index.html（${(indexHtml.length / 1024).toStringAsFixed(1)} KB），请在 Android 真机执行实际落盘。',
+            '当前为 Web 预览环境：已按 ${calibration.canvasWidth}×${calibration.canvasHeight} 校验生成 manifest.xml（${manifestXml.length} B）与内联 index.html（${(indexHtml.length / 1024).toStringAsFixed(1)} KB）${rivAssetBytes != null ? ' 及 pet.riv（${(rivAssetBytes.length / 1024).toStringAsFixed(1)} KB）' : ''}，请在 Android 真机执行实际落盘。',
       );
     }
 
@@ -347,6 +486,8 @@ class NativeBridge {
           'preferShizuku': preferShizuku,
           'manifestXml': manifestXml,
           'indexHtml': indexHtml,
+          if (rivAssetBytes != null && rivAssetBytes.isNotEmpty)
+            'rivAssetBytes': rivAssetBytes,
         },
       );
       if (result == null) {
@@ -426,6 +567,193 @@ class NativeBridge {
       // 忽略
     } on PlatformException {
       // 忽略
+    }
+  }
+
+  /// 调用系统原生 TTS 轻声播报（仅在关闭「办公静音仅字幕」时由上层触发）
+  Future<bool> speakText(String text) async {
+    final cleaned = text.trim();
+    if (cleaned.isEmpty || !_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('speakText', {
+        'text': cleaned,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 调用 Android / iOS 本机原生语音识别（离桌独立语音通道，零第三方插件依赖）
+  Future<PhoneVoiceCaptureResult> capturePhoneVoice({
+    String? prompt,
+    int maxDurationSec = 4,
+  }) async {
+    if (!_supportsNative) {
+      return const PhoneVoiceCaptureResult(
+        ok: false,
+        errorCode: 'unsupported',
+        message: '当前为 Web 预览环境，请在 Android / iOS 真机使用本机麦克风，或直接输入文字。',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'capturePhoneVoice',
+        {
+          if (prompt != null && prompt.trim().isNotEmpty) 'prompt': prompt,
+          'maxDurationSec': maxDurationSec,
+        },
+      );
+      if (raw == null) {
+        return const PhoneVoiceCaptureResult(
+          ok: false,
+          errorCode: 'empty',
+          message: '未获取到本机语音识别结果。',
+        );
+      }
+      return PhoneVoiceCaptureResult(
+        ok: (raw['ok'] as bool?) ?? false,
+        transcript: (raw['transcript'] as String?)?.trim() ?? '',
+        errorCode: raw['errorCode'] as String?,
+        message: (raw['message'] as String?) ?? '',
+      );
+    } on MissingPluginException {
+      return const PhoneVoiceCaptureResult(
+        ok: false,
+        errorCode: 'unsupported',
+        message: '当前运行环境未挂载本机语音识别通道。',
+      );
+    } on PlatformException catch (e) {
+      return PhoneVoiceCaptureResult(
+        ok: false,
+        errorCode: e.code,
+        message: e.message ?? '本机语音收音失败',
+      );
+    }
+  }
+
+  /// 查询并刷新 Android 小米手环 Interconnect 状态（无 AAR 或非 Android 时优雅降级）
+  Future<BandBridgeStatus> getBandBridgeStatus() async {
+    if (!_supportsNative) return BandBridgeStatus.sdkUnavailable;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getBandBridgeStatus',
+      );
+      if (raw == null) return BandBridgeStatus.sdkUnavailable;
+      return BandBridgeStatus.fromMap(raw);
+    } on MissingPluginException {
+      return BandBridgeStatus.sdkUnavailable;
+    } on PlatformException {
+      return BandBridgeStatus.sdkUnavailable;
+    }
+  }
+
+  /// 发起小米手环 Interconnect 互联权限申请（Permission.DEVICE_MANAGER）
+  Future<BandBridgeStatus> requestBandAuth() async {
+    if (!_supportsNative) return BandBridgeStatus.sdkUnavailable;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'requestBandAuth',
+      );
+      if (raw == null) return BandBridgeStatus.sdkUnavailable;
+      return BandBridgeStatus.fromMap(raw);
+    } on MissingPluginException {
+      return BandBridgeStatus.sdkUnavailable;
+    } on PlatformException catch (e) {
+      return BandBridgeStatus(
+        status: 'disconnected',
+        sdkAvailable: false,
+        connected: false,
+        lastError: e.message ?? '申请手环互联授权失败',
+      );
+    }
+  }
+
+  /// 立即将最新预序列化的精简快照推送到已连接小米手环
+  Future<BandBridgeStatus> syncBandSnapshotNow() async {
+    if (!_supportsNative) return BandBridgeStatus.sdkUnavailable;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'syncBandSnapshotNow',
+      );
+      if (raw == null) return BandBridgeStatus.sdkUnavailable;
+      return BandBridgeStatus.fromMap(raw);
+    } on MissingPluginException {
+      return BandBridgeStatus.sdkUnavailable;
+    } on PlatformException catch (e) {
+      return BandBridgeStatus(
+        status: 'disconnected',
+        sdkAvailable: false,
+        connected: false,
+        lastError: e.message ?? '同步精简快照失败',
+      );
+    }
+  }
+
+  /// 导出小米手环侧载包（manifest.json + AstroBox 安装指引 + 可选同源签名 .rpk）至 Download/PocketPet/band/
+  Future<BandSideloadExportResult> exportBandSideloadBundle({
+    required String manifestJson,
+    Uint8List? rpkBytes,
+  }) async {
+    if (!_supportsNative) {
+      return const BandSideloadExportResult(
+        success: true,
+        hasRpk: false,
+        outputPath: 'Download/PocketPet/band/BAND_INSTALL_STEPS.txt',
+        message: '当前为 Web 预览环境：已校验小米手环 9 manifest.json，请在 Android 真机执行导出并用 AstroBox 侧载。',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'exportBandSideloadBundle',
+        {
+          'manifestJson': manifestJson,
+          if (rpkBytes != null && rpkBytes.isNotEmpty) 'rpkBytes': rpkBytes,
+        },
+      );
+      if (raw == null) {
+        return const BandSideloadExportResult(
+          success: false,
+          hasRpk: false,
+          outputPath: '',
+          message: '原生导出未返回结果',
+        );
+      }
+      return BandSideloadExportResult(
+        success: (raw['success'] as bool?) ?? false,
+        hasRpk: (raw['hasRpk'] as bool?) ?? false,
+        outputPath: (raw['outputPath'] as String?) ?? '',
+        message: (raw['message'] as String?) ?? '',
+      );
+    } on MissingPluginException {
+      return const BandSideloadExportResult(
+        success: false,
+        hasRpk: false,
+        outputPath: '',
+        message: '当前平台未挂载小米手环侧载导出通道',
+      );
+    } on PlatformException catch (e) {
+      return BandSideloadExportResult(
+        success: false,
+        hasRpk: false,
+        outputPath: '',
+        message: e.message ?? '导出手环侧载指引失败',
+      );
+    }
+  }
+
+  /// 一键拉起「小米运动健康」App（仅 Android 真机且已安装时有效）
+  Future<bool> openMiFitnessApp() async {
+    if (!_supportsNative) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openMiFitnessApp');
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 }

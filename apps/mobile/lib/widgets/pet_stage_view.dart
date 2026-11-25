@@ -5,19 +5,68 @@ import 'package:flutter/material.dart';
 
 import '../protocol/models.dart';
 import '../services/haptic_director.dart';
+import '../services/sound_director.dart';
+import '../services/sound_models.dart';
 import '../theme/direction_a_theme.dart';
 import 'combo_badge_overlay.dart';
+import 'pet_3d_body_layer.dart';
+import 'pet_accessory_layer.dart';
 import 'pet_ceramic_painter.dart';
+import 'pet_coaster_layer.dart';
 
-// 宠物舞台专属克制光效事件类型（全部遵循方向 A 暖琥珀 + 象牙柔光色系）
-enum PetFxKind { tap, comboTap, feed, clean, heal, coinReward, levelUp }
+// 宠物舞台专属克制光效事件类型（全部遵循方向 A 暖琥珀 + 象牙柔光 + 仅高危朱红色系）
+enum PetFxKind {
+  tap,
+  comboTap,
+  feed,
+  clean,
+  heal,
+  coinReward,
+  levelUp,
+  alert,
+  highRiskAlert,
+  syncPulse,
+  dressUp,
+}
+
+/// 宠物舞台可演绎的物理互动动作（与背屏 PetReactionKind 对齐）
+enum PetReactionKind {
+  none,
+  headpat,
+  cheekLeft,
+  cheekRight,
+  belly,
+  hop,
+  spin,
+  purr,
+  toss,
+  feed,
+  clean,
+  coin,
+  stretch,
+  dance,
+  roll,
+  bow,
+  fluff,
+  peek,
+}
 
 class PetFxTrigger {
-  const PetFxTrigger({required this.kind, required this.id, this.caption});
+  const PetFxTrigger({
+    required this.kind,
+    required this.id,
+    this.caption,
+    this.reaction,
+    this.faceOverride,
+    this.faceDurationMs = 1050,
+  });
 
   final PetFxKind kind;
   final int id;
   final String? caption;
+  final PetReactionKind? reaction;
+  final PetFaceOverride? faceOverride;
+  final int faceDurationMs;
 }
 
 // 方向 A 磨砂微立体宠物舞台组件（含呼吸、眨眼、连戳物理弹性、虚弱微颤与专属光效粒子层）
@@ -38,6 +87,7 @@ class PetStageView extends StatefulWidget {
     this.evolutionPath = 0,
     this.ascensionTier = 0,
     this.accessories = const PetAccessories(),
+    this.equippedCoaster = 'none',
   });
 
   final PetMoodExpression expression;
@@ -70,6 +120,9 @@ class PetStageView extends StatefulWidget {
 
   /// 模块化微配饰佩戴槽位
   final PetAccessories accessories;
+
+  /// 当前客厅陈列的陶瓷茶托底座（none / celadon_mat / walnut_tray / kintsugi_disc）
+  final String equippedCoaster;
 
   @override
   State<PetStageView> createState() => _PetStageViewState();
@@ -109,21 +162,6 @@ class _FloatingCaptionEntry {
   final AnimationController controller;
 }
 
-enum _PetReactionKind {
-  none,
-  headpat,
-  cheekLeft,
-  cheekRight,
-  belly,
-  hop,
-  spin,
-  purr,
-  toss,
-  feed,
-  clean,
-  coin,
-}
-
 class _ReactionTransform {
   const _ReactionTransform({
     this.dx = 0,
@@ -146,6 +184,7 @@ class _PetStageViewState extends State<PetStageView>
   late final AnimationController _squishController;
   late final AnimationController _fxController;
   Timer? _blinkTimer;
+  Timer? _blinkEndTimer;
   Timer? _comboResetTimer;
   Timer? _faceOverrideTimer;
   Timer? _lookResetTimer;
@@ -154,8 +193,10 @@ class _PetStageViewState extends State<PetStageView>
   int _tapComboCount = 0;
   int _comboPulseSeed = 0;
   int _activeComboBurst = 0;
+  int _playfulGestureSeq = 0;
+  ComboAnchorPlacement? _comboAnchor;
   PetFxKind _activeFxKind = PetFxKind.tap;
-  _PetReactionKind _activeReaction = _PetReactionKind.none;
+  PetReactionKind _activeReaction = PetReactionKind.none;
   PetFaceOverride? _faceOverride;
   Offset _lookOffset = Offset.zero;
   Offset? _panStartLocal;
@@ -171,7 +212,7 @@ class _PetStageViewState extends State<PetStageView>
     _breatheController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3400),
-    )..repeat(reverse: true);
+    );
 
     _squishController = AnimationController(
       vsync: this,
@@ -183,50 +224,88 @@ class _PetStageViewState extends State<PetStageView>
       duration: const Duration(milliseconds: 820),
     );
 
-    _scheduleBlink();
+    _syncActiveAnimations(widget.isActive);
+  }
+
+  /// 仅在舞台处于当前可见前台时运行呼吸 Ticker 与眨眼定时器，杜绝后台 Tab 空转耗电
+  void _syncActiveAnimations(bool active) {
+    if (active) {
+      if (!_breatheController.isAnimating) {
+        _breatheController.repeat(reverse: true);
+      }
+      if (_blinkTimer == null) {
+        _scheduleBlink();
+      }
+    } else {
+      if (_breatheController.isAnimating) {
+        _breatheController.stop(canceled: false);
+      }
+      _blinkTimer?.cancel();
+      _blinkTimer = null;
+      _blinkEndTimer?.cancel();
+      _blinkEndTimer = null;
+      _isBlinking = false;
+    }
   }
 
   @override
   void didUpdateWidget(covariant PetStageView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isActive != oldWidget.isActive) {
+      _syncActiveAnimations(widget.isActive);
+    }
     if (widget.fxTrigger != null &&
         widget.fxTrigger?.id != oldWidget.fxTrigger?.id) {
-      final kind = widget.fxTrigger!.kind;
-      final (reaction, face) = switch (kind) {
-        PetFxKind.feed => (_PetReactionKind.feed, PetFaceOverride.chomp),
+      final trigger = widget.fxTrigger!;
+      final kind = trigger.kind;
+      final (defaultReaction, defaultFace) = switch (kind) {
+        PetFxKind.feed => (PetReactionKind.feed, PetFaceOverride.chomp),
         PetFxKind.clean => (
-          _PetReactionKind.clean,
-          PetFaceOverride.happySquint,
+          PetReactionKind.fluff,
+          PetFaceOverride.cozy,
         ),
         PetFxKind.heal => (
-          _PetReactionKind.headpat,
-          PetFaceOverride.happySquint,
+          PetReactionKind.headpat,
+          PetFaceOverride.cozy,
         ),
         PetFxKind.coinReward => (
-          _PetReactionKind.coin,
-          PetFaceOverride.happySquint,
+          PetReactionKind.coin,
+          PetFaceOverride.sparkle,
         ),
         PetFxKind.levelUp => (
-          _PetReactionKind.spin,
-          PetFaceOverride.happySquint,
+          PetReactionKind.spin,
+          PetFaceOverride.proud,
         ),
         PetFxKind.comboTap => (
-          _PetReactionKind.hop,
+          PetReactionKind.hop,
           PetFaceOverride.happySquint,
         ),
-        PetFxKind.tap => (_PetReactionKind.belly, PetFaceOverride.happySquint),
+        PetFxKind.alert || PetFxKind.highRiskAlert => (
+          PetReactionKind.peek,
+          PetFaceOverride.wow,
+        ),
+        PetFxKind.syncPulse => (
+          PetReactionKind.bow,
+          PetFaceOverride.happySquint,
+        ),
+        PetFxKind.dressUp => (
+          PetReactionKind.dance,
+          PetFaceOverride.sparkle,
+        ),
+        PetFxKind.tap => (PetReactionKind.belly, PetFaceOverride.happySquint),
       };
       _playReaction(
-        reaction: reaction,
+        reaction: trigger.reaction ?? defaultReaction,
         fxKind: kind,
-        face: face,
-        faceDurationMs: 1000,
-        caption: widget.fxTrigger!.caption,
+        face: trigger.faceOverride ?? defaultFace,
+        faceDurationMs: trigger.faceDurationMs,
+        caption: trigger.caption,
       );
     }
     if (widget.expression == PetMoodExpression.sick &&
         oldWidget.expression != PetMoodExpression.sick) {
       HapticDirector.instance.play(PetHapticPattern.sickShiver);
+      SoundDirector.instance.play(PetSoundCue.sickShiver);
     }
     // 切换 Tab / 离开客厅时立刻干净复位连击，避免角标与倒计时残留
     if (oldWidget.isActive && !widget.isActive && _tapComboCount > 0) {
@@ -235,7 +314,7 @@ class _PetStageViewState extends State<PetStageView>
   }
 
   void _playReaction({
-    required _PetReactionKind reaction,
+    required PetReactionKind reaction,
     required PetFxKind fxKind,
     PetFaceOverride? face,
     int faceDurationMs = 950,
@@ -308,10 +387,12 @@ class _PetStageViewState extends State<PetStageView>
 
   void _scheduleBlink() {
     _blinkTimer?.cancel();
+    _blinkEndTimer?.cancel();
+    if (!widget.isActive) return;
     _blinkTimer = Timer(const Duration(milliseconds: 3600), () {
-      if (!mounted) return;
+      if (!mounted || !widget.isActive) return;
       setState(() => _isBlinking = true);
-      Timer(const Duration(milliseconds: 140), () {
+      _blinkEndTimer = Timer(const Duration(milliseconds: 140), () {
         if (!mounted) return;
         setState(() => _isBlinking = false);
         _scheduleBlink();
@@ -322,6 +403,7 @@ class _PetStageViewState extends State<PetStageView>
   @override
   void dispose() {
     _blinkTimer?.cancel();
+    _blinkEndTimer?.cancel();
     _comboResetTimer?.cancel();
     _faceOverrideTimer?.cancel();
     _lookResetTimer?.cancel();
@@ -432,22 +514,23 @@ class _PetStageViewState extends State<PetStageView>
     final relY = _tapOriginNorm.dy;
     // 仅在前 3 击（真实结算收益）飘出 EXP 文案，高频连点保持轻量涟漪不打断节奏
     final captionSuffix = isSettleTap ? ' +3 EXP' : '';
-    // 按连击档位逐级增强触觉脉冲（T1 → T5）
+    // 按连击档位逐级增强触觉脉冲与五声窑瓷音高（T1 → T5）
     HapticDirector.instance.play(comboTapHapticFor(comboCount));
+    SoundDirector.instance.play(comboTapSoundFor(comboCount));
     if (relY < 0.36) {
       _playReaction(
-        reaction: _PetReactionKind.headpat,
+        reaction: PetReactionKind.headpat,
         fxKind: comboCount >= 10 ? PetFxKind.comboTap : PetFxKind.tap,
-        face: PetFaceOverride.happySquint,
+        face: comboCount >= 6 ? PetFaceOverride.cozy : PetFaceOverride.happySquint,
         faceDurationMs: 950,
         caption: '摸摸头$captionSuffix',
         comboBurst: tierIndex,
       );
     } else if (relY > 0.68) {
       _playReaction(
-        reaction: _PetReactionKind.belly,
+        reaction: PetReactionKind.belly,
         fxKind: comboCount >= 10 ? PetFxKind.comboTap : PetFxKind.tap,
-        face: PetFaceOverride.wow,
+        face: comboCount >= 6 ? PetFaceOverride.wink : PetFaceOverride.wow,
         faceDurationMs: 900,
         caption: '痒痒的~$captionSuffix',
         comboBurst: tierIndex,
@@ -455,10 +538,10 @@ class _PetStageViewState extends State<PetStageView>
     } else {
       _playReaction(
         reaction: relX < 0.5
-            ? _PetReactionKind.cheekLeft
-            : _PetReactionKind.cheekRight,
+            ? PetReactionKind.cheekLeft
+            : PetReactionKind.cheekRight,
         fxKind: comboCount >= 10 ? PetFxKind.comboTap : PetFxKind.tap,
-        face: PetFaceOverride.shy,
+        face: comboCount >= 8 ? PetFaceOverride.dizzy : PetFaceOverride.shy,
         faceDurationMs: 900,
         caption: '别戳脸啦$captionSuffix',
         comboBurst: tierIndex,
@@ -466,7 +549,7 @@ class _PetStageViewState extends State<PetStageView>
     }
   }
 
-  /// 累加本轮连击并按当前击数重置动态窗口，返回最新击数。
+  /// 累加本轮连击并按当前击数重置动态窗口，同时更新点击附近的避让锚点。
   int _registerComboTap() {
     final count = _tapComboCount + 1;
     _comboPulseSeed += 1;
@@ -475,7 +558,11 @@ class _PetStageViewState extends State<PetStageView>
       Duration(milliseconds: comboWindowMsFor(count)),
       _resetCombo,
     );
-    setState(() => _tapComboCount = count);
+    final anchor = computeComboAnchorPlacement(_tapOriginNorm, widget.size);
+    setState(() {
+      _tapComboCount = count;
+      _comboAnchor = anchor;
+    });
     return count;
   }
 
@@ -496,42 +583,46 @@ class _PetStageViewState extends State<PetStageView>
     });
   }
 
-  /// 五档递进庆祝：跳跃 / 暖金微尘 / 环状光波 / 满格窑光，全程只用暖琥珀与象牙色。
+  /// 五档递进庆祝：小舞步 / 暖金微尘 / 环状光波 / 满格窑光，全程只用暖琥珀与象牙色。
   void _playComboCelebration(ComboCelebration celebration, int count) {
     switch (celebration) {
       case ComboCelebration.warmHop:
         HapticDirector.instance.play(PetHapticPattern.petCombo);
+        SoundDirector.instance.play(PetSoundCue.petCombo);
         _playReaction(
-          reaction: _PetReactionKind.hop,
+          reaction: PetReactionKind.dance,
           fxKind: PetFxKind.comboTap,
-          face: PetFaceOverride.happySquint,
-          faceDurationMs: 1100,
+          face: PetFaceOverride.wink,
+          faceDurationMs: 1150,
           comboBurst: 2,
         );
       case ComboCelebration.sparkBurst:
         HapticDirector.instance.play(PetHapticPattern.coinDrop);
+        SoundDirector.instance.play(PetSoundCue.coinDrop);
         _playReaction(
-          reaction: _PetReactionKind.hop,
+          reaction: PetReactionKind.fluff,
           fxKind: PetFxKind.comboTap,
-          face: PetFaceOverride.happySquint,
-          faceDurationMs: 1100,
+          face: PetFaceOverride.sparkle,
+          faceDurationMs: 1150,
           comboBurst: 3,
         );
       case ComboCelebration.ringSpin:
         HapticDirector.instance.play(PetHapticPattern.levelUp);
+        SoundDirector.instance.play(PetSoundCue.levelUp);
         _playReaction(
-          reaction: _PetReactionKind.spin,
+          reaction: PetReactionKind.spin,
           fxKind: PetFxKind.comboTap,
-          face: PetFaceOverride.happySquint,
+          face: PetFaceOverride.proud,
           faceDurationMs: 1300,
           comboBurst: 4,
         );
       case ComboCelebration.fullGlow:
         HapticDirector.instance.play(PetHapticPattern.levelUp);
+        SoundDirector.instance.play(PetSoundCue.levelUp);
         _playReaction(
-          reaction: _PetReactionKind.spin,
+          reaction: PetReactionKind.spin,
           fxKind: PetFxKind.comboTap,
-          face: PetFaceOverride.happySquint,
+          face: PetFaceOverride.sparkle,
           faceDurationMs: 1500,
           caption: '满格心动 ×$count',
           comboBurst: 5,
@@ -569,8 +660,9 @@ class _PetStageViewState extends State<PetStageView>
     // 水平轻抚 / 撸宠蹭蹭
     if (vx.abs() >= 140 && vx.abs() > vy.abs() * 1.1) {
       HapticDirector.instance.play(PetHapticPattern.careClean);
+      SoundDirector.instance.play(PetSoundCue.careClean);
       _playReaction(
-        reaction: _PetReactionKind.purr,
+        reaction: PetReactionKind.purr,
         fxKind: PetFxKind.comboTap,
         face: PetFaceOverride.purr,
         faceDurationMs: 1300,
@@ -584,12 +676,53 @@ class _PetStageViewState extends State<PetStageView>
     // 向上轻抛
     if (vy <= -160 && vy.abs() > vx.abs() * 1.1) {
       HapticDirector.instance.play(PetHapticPattern.coinDrop);
+      SoundDirector.instance.play(PetSoundCue.coinDrop);
       _playReaction(
-        reaction: _PetReactionKind.toss,
+        reaction: PetReactionKind.toss,
         fxKind: PetFxKind.coinReward,
         face: PetFaceOverride.wow,
         faceDurationMs: 1100,
         caption: '起飞啦!',
+      );
+      widget.onTapSettled?.call(1);
+      return;
+    }
+
+    // 向下顺毛轻抚 → 伸懒腰打哈欠
+    if (vy >= 160 && vy.abs() > vx.abs() * 1.1) {
+      HapticDirector.instance.play(PetHapticPattern.petTap);
+      SoundDirector.instance.play(PetSoundCue.petTap);
+      _playReaction(
+        reaction: PetReactionKind.stretch,
+        fxKind: PetFxKind.syncPulse,
+        face: PetFaceOverride.drowsy,
+        faceDurationMs: 1250,
+        caption: '伸个大懒腰~',
+      );
+      widget.onTapSettled?.call(1);
+      return;
+    }
+
+    // 斜向轻划 → 轮播俏皮互动动作（小舞步 / 抖羽毛 / 礼貌鞠躬 / 俏皮打滚 / 好奇探头）
+    if (velocity.distance >= 180) {
+      const playfulCycle = [
+        (PetReactionKind.dance, PetFaceOverride.wink, '哒哒哒~'),
+        (PetReactionKind.fluff, PetFaceOverride.cozy, '蓬松暖呼呼'),
+        (PetReactionKind.bow, PetFaceOverride.proud, '多谢款待~'),
+        (PetReactionKind.roll, PetFaceOverride.dizzy, '打个小滚~'),
+        (PetReactionKind.peek, PetFaceOverride.sparkle, '发现什么啦?'),
+      ];
+      final (reaction, face, note) =
+          playfulCycle[_playfulGestureSeq % playfulCycle.length];
+      _playfulGestureSeq++;
+      HapticDirector.instance.play(PetHapticPattern.petCombo);
+      SoundDirector.instance.play(PetSoundCue.petCombo);
+      _playReaction(
+        reaction: reaction,
+        fxKind: PetFxKind.dressUp,
+        face: face,
+        faceDurationMs: 1250,
+        caption: note,
       );
       widget.onTapSettled?.call(1);
     }
@@ -606,62 +739,110 @@ class _PetStageViewState extends State<PetStageView>
     if (t <= 0 || t >= 1) return const _ReactionTransform();
     final decay = 1.0 - t;
     return switch (_activeReaction) {
-      _PetReactionKind.headpat => _ReactionTransform(
+      PetReactionKind.headpat => _ReactionTransform(
         dy: math.sin(t * math.pi) * 9.0 * decay,
         sx: 1.0 + math.sin(t * math.pi * 2) * 0.10 * decay,
         sy: 1.0 - math.sin(t * math.pi * 2) * 0.12 * decay,
       ),
-      _PetReactionKind.cheekLeft => _ReactionTransform(
+      PetReactionKind.cheekLeft => _ReactionTransform(
         dx: math.sin(t * math.pi * 1.5) * 11.0 * decay,
         rotate: math.sin(t * math.pi * 1.5) * 0.19 * decay,
         sx: 1.0 - math.sin(t * math.pi) * 0.04 * decay,
         sy: 1.0 + math.sin(t * math.pi) * 0.04 * decay,
       ),
-      _PetReactionKind.cheekRight => _ReactionTransform(
+      PetReactionKind.cheekRight => _ReactionTransform(
         dx: -math.sin(t * math.pi * 1.5) * 11.0 * decay,
         rotate: -math.sin(t * math.pi * 1.5) * 0.19 * decay,
         sx: 1.0 - math.sin(t * math.pi) * 0.04 * decay,
         sy: 1.0 + math.sin(t * math.pi) * 0.04 * decay,
       ),
-      _PetReactionKind.belly => _ReactionTransform(
+      PetReactionKind.belly => _ReactionTransform(
         dy: -math.sin(t * math.pi) * 10.0 * decay,
         sx: 1.0 + math.sin(t * math.pi * 2.4) * 0.13 * decay,
         sy: 1.0 - math.sin(t * math.pi * 2.4) * 0.13 * decay,
       ),
-      _PetReactionKind.hop || _PetReactionKind.coin => _ReactionTransform(
+      PetReactionKind.hop || PetReactionKind.coin => _ReactionTransform(
         dy: -math.sin(t * math.pi) * 26.0,
         rotate: math.sin(t * math.pi * 2) * -0.09 * decay,
         sx: 1.0 - math.sin(t * math.pi) * 0.06,
         sy: 1.0 + math.sin(t * math.pi) * 0.08,
       ),
-      _PetReactionKind.spin => _ReactionTransform(
+      PetReactionKind.spin => _ReactionTransform(
         dy: -math.sin(t * math.pi) * 24.0,
         rotate: math.sin(t * math.pi * 3) * 0.24 * decay,
         sx: 1.0 + math.sin(t * math.pi) * 0.06,
         sy: 1.0 + math.sin(t * math.pi) * 0.06,
       ),
-      _PetReactionKind.purr => _ReactionTransform(
+      PetReactionKind.purr => _ReactionTransform(
         dx: math.sin(t * math.pi * 3) * 6.0 * decay,
         rotate: math.sin(t * math.pi * 3) * 0.13 * decay,
         sx: 1.0 + math.sin(t * math.pi) * 0.05,
         sy: 1.0 - math.sin(t * math.pi) * 0.04,
       ),
-      _PetReactionKind.toss => _ReactionTransform(
+      PetReactionKind.toss => _ReactionTransform(
         dy: -math.sin(t * math.pi) * 38.0,
         rotate: math.sin(t * math.pi * 2) * 0.11 * decay,
         sx: 1.0 - math.sin(t * math.pi) * 0.07,
         sy: 1.0 + math.sin(t * math.pi) * 0.10,
       ),
-      _PetReactionKind.feed => _ReactionTransform(
+      PetReactionKind.feed => _ReactionTransform(
         dy: math.sin(t * math.pi * 3) * 3.5 * decay,
         sx: 1.0 + math.sin(t * math.pi * 3) * 0.08 * decay,
         sy: 1.0 - math.sin(t * math.pi * 3) * 0.06 * decay,
       ),
-      _PetReactionKind.clean => _ReactionTransform(
+      PetReactionKind.clean => _ReactionTransform(
         dx: math.sin(t * math.pi * 4) * 6.5 * decay,
         rotate: math.sin(t * math.pi * 4) * 0.14 * decay,
       ),
-      _PetReactionKind.none => const _ReactionTransform(),
+      // 伸懒腰：先压扁蓄力再舒展拔高回落
+      PetReactionKind.stretch => _ReactionTransform(
+        dy: (t < 0.35 ? math.sin(t / 0.35 * math.pi) * 7.0 : -math.sin((t - 0.35) / 0.65 * math.pi) * 14.0),
+        sx: t < 0.35
+            ? 1.0 + math.sin(t / 0.35 * math.pi) * 0.12
+            : 1.0 - math.sin((t - 0.35) / 0.65 * math.pi) * 0.09,
+        sy: t < 0.35
+            ? 1.0 - math.sin(t / 0.35 * math.pi) * 0.11
+            : 1.0 + math.sin((t - 0.35) / 0.65 * math.pi) * 0.15,
+      ),
+      // 开心小舞步：三拍左右轻快摇摆配交替小弹跳
+      PetReactionKind.dance => _ReactionTransform(
+        dx: math.sin(t * math.pi * 3) * 10.5 * (0.4 + 0.6 * decay),
+        dy: -math.sin(t * math.pi * 3).abs() * 14.0,
+        rotate: math.sin(t * math.pi * 3) * 0.16 * (0.4 + 0.6 * decay),
+        sx: 1.0 + math.cos(t * math.pi * 6) * 0.05 * decay,
+        sy: 1.0 - math.cos(t * math.pi * 6) * 0.05 * decay,
+      ),
+      // 俏皮打滚：轻跃侧倾翻滚再Q弹回正
+      PetReactionKind.roll => _ReactionTransform(
+        dx: math.sin(t * math.pi * 2) * 15.0 * decay,
+        dy: -math.sin(t * math.pi) * 18.0,
+        rotate: math.sin(t * math.pi) * 0.56 * (t < 0.5 ? 1.0 : -0.45),
+        sx: 1.0 + math.sin(t * math.pi * 2) * 0.07 * decay,
+        sy: 1.0 - math.sin(t * math.pi * 2) * 0.06 * decay,
+      ),
+      // 礼貌鞠躬：优雅前倾顿首再轻快抬头
+      PetReactionKind.bow => _ReactionTransform(
+        dy: math.sin(t * math.pi) * 11.0,
+        rotate: math.sin(t * math.pi) * 0.22,
+        sx: 1.0 + math.sin(t * math.pi) * 0.06,
+        sy: 1.0 - math.sin(t * math.pi) * 0.09,
+      ),
+      // 蓬松抖羽毛：高频轻颤抖松，尾段嘭一下蓬开
+      PetReactionKind.fluff => _ReactionTransform(
+        dx: t < 0.65 ? math.sin(t * math.pi * 10) * 5.2 * (1.0 - t) : 0,
+        rotate: t < 0.65 ? math.sin(t * math.pi * 10) * 0.12 * (1.0 - t) : 0,
+        sx: t >= 0.65 ? 1.0 + math.sin((t - 0.65) / 0.35 * math.pi) * 0.13 : 1.0,
+        sy: t >= 0.65 ? 1.0 + math.sin((t - 0.65) / 0.35 * math.pi) * 0.11 : 1.0,
+      ),
+      // 好奇探头张望：左右微倾探看
+      PetReactionKind.peek => _ReactionTransform(
+        dx: math.sin(t * math.pi * 2) * 12.0,
+        dy: -math.sin(t * math.pi) * 7.0,
+        rotate: math.sin(t * math.pi * 2) * 0.15,
+        sx: 1.0 - math.sin(t * math.pi) * 0.03,
+        sy: 1.0 + math.sin(t * math.pi) * 0.05,
+      ),
+      PetReactionKind.none => const _ReactionTransform(),
     };
   }
 
@@ -674,132 +855,241 @@ class _PetStageViewState extends State<PetStageView>
       PetMoodExpression.listening => -0.10,
       _ => 0.0,
     };
+    final petDimension = widget.size * 0.84;
+    final comboTierIndex = comboTierFor(_tapComboCount).index;
+    final comboPalette = comboPaletteFor(comboTierFor(_tapComboCount));
+    final anchor =
+        _comboAnchor ??
+        computeComboAnchorPlacement(
+          const Offset(0.75, 0.35),
+          widget.size,
+        );
 
-    return GestureDetector(
-      onTapDown: _handleTapDown,
-      onTapCancel: _handleTapCancel,
-      onTap: _handleTap,
-      onPanStart: _handlePanStart,
-      onPanUpdate: _handlePanUpdate,
-      onPanEnd: _handlePanEnd,
-      onPanCancel: _handlePanCancel,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: AnimatedBuilder(
-          animation: Listenable.merge([
-            _breatheController,
-            _squishController,
-            _fxController,
-          ]),
-          builder: (context, _) {
-            final breathe = Curves.easeInOut.transform(
-              _breatheController.value,
-            );
-            final dy = (breathe - 0.5) * -7.0;
-
-            // 虚弱态间歇性克制轻颤（呼应 PRD 虚弱发抖状态）
-            final isSickShiverWindow =
-                widget.expression == PetMoodExpression.sick &&
-                breathe > 0.72 &&
-                breathe < 0.88;
-            final sickJitterX = isSickShiverWindow
-                ? math.sin(breathe * math.pi * 34) * 2.2
-                : 0.0;
-
-            final rt = _computeReactionTransform(_squishController.value);
-            final comboTierIndex = comboTierFor(_tapComboCount).index;
-            // 高连击时小幅增强 Q 弹形变幅度，越连越有弹性
-            final comboEnergy = _tapComboCount >= kComboBadgeMinCount
-                ? 1.0 + comboTierIndex * 0.07
-                : 1.0;
-            final reactSx = 1.0 + (rt.sx - 1.0) * comboEnergy;
-            final reactSy = 1.0 + (rt.sy - 1.0) * comboEnergy;
-            final reactDx = rt.dx * comboEnergy;
-            final reactDy = rt.dy * comboEnergy;
-            final reactRotate = rt.rotate * comboEnergy;
-            final pressSx = _isPressing ? 1.06 : 1.0;
-            final pressSy = _isPressing ? 0.925 : 1.0;
-            final pressDy = _isPressing ? 3.5 : 0.0;
-            final sx = reactSx * pressSx * stageScale;
-            final sy = reactSy * pressSy * stageScale;
-
-            final fxT = _fxController.value;
-            final fxVisible = fxT > 0 && fxT < 1;
-            // 高连击档位显著增亮舞台暖金光晕，瓷白与纯黑双底色下均清晰可感
-            final comboGlowBoost = _tapComboCount >= kComboBadgeMinCount
-                ? 0.06 + 0.055 * comboTierIndex +
-                      (comboTierIndex >= 4 ? breathe * 0.08 : 0)
-                : 0.0;
-
-            return Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                // 空气感柔光晕（触发光效与高连击时明显扩张增亮）
-                Container(
-                  width: widget.size * (0.96 + (fxVisible ? fxT * 0.12 : 0) + comboTierIndex * 0.03),
-                  height: widget.size * (0.96 + (fxVisible ? fxT * 0.12 : 0) + comboTierIndex * 0.03),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: widget.isDarkCanvas
-                          ? [
-                              const Color(
-                                0xFFF7CE9B,
-                              ).withValues(alpha: (0.19 + comboGlowBoost).clamp(0.0, 0.52)),
-                              DirectionATokens.warmAmber.withValues(
-                                alpha: (0.05 + comboGlowBoost * 0.65).clamp(0.0, 0.30),
-                              ),
-                              Colors.transparent,
-                            ]
-                          : [
-                              Colors.white.withValues(alpha: 0.94),
-                              // 连击 T2 起在瓷白画布上即呈现温润暖金呼吸光环
-                              _tapComboCount >= kComboBadgeMinCount
-                                  ? const Color(0xFFF3C38E).withValues(
-                                      alpha: (0.14 + comboGlowBoost * 0.85).clamp(0.0, 0.44),
-                                    )
-                                  : Colors.white.withValues(alpha: 0.36),
-                              Colors.transparent,
-                            ],
-                      stops: const [0.0, 0.58, 1.0],
-                    ),
-                  ),
+    // 静态 3D 棚拍陶瓷主体、活体动态五官与 3D 配饰层：包入 RepaintBoundary 并作为
+    // AnimatedBuilder.child 缓存，呼吸动画 60/120fps 运行期间完全不重建 Widget 树与贴图。
+    final staticPetOverlay = RepaintBoundary(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 1. 3D 棚拍透明底陶瓷主体（7 态全覆盖，缺失时自动降级矢量体）
+          Positioned.fill(
+            child: Pet3dBodyLayer(
+              stage: widget.stage,
+              expression: widget.expression,
+              size: petDimension,
+              evolutionPath: widget.evolutionPath,
+              isDarkCanvas: widget.isDarkCanvas,
+            ),
+          ),
+          // 2. 活体动态五官层（眼窝 AO + 黑曜石玻璃瞳 + 暖琥珀雕塑喙 + 9 表情 + 眨眼 + 视线视差）
+          if (widget.stage != PetStage.egg)
+            Positioned.fill(
+              child: CustomPaint(
+                painter: MatteCeramicPetPainter(
+                  expression: widget.expression,
+                  stage: widget.stage,
+                  isDarkCanvas: widget.isDarkCanvas,
+                  isBlinking: _isBlinking,
+                  pulsePhase: 0,
+                  faceOverride: _faceOverride,
+                  lookOffset: _lookOffset,
+                  evolutionPath: widget.evolutionPath,
+                  ascensionTier: widget.ascensionTier,
+                  layer: CeramicPetPaintLayer.faceOnly,
                 ),
+              ),
+            ),
+          // 3. 3D 透明配饰分件叠加层：与本体共享同一棵变换树，
+          //    呼吸 / 果冻挤压 / 头部微倾 / 注视视差全部自动同步。
+          PetAccessoryLayer(
+            accessories: widget.accessories,
+            stage: widget.stage,
+            size: petDimension,
+            evolutionPath: widget.evolutionPath,
+            lookOffset: _lookOffset,
+            isDarkCanvas: widget.isDarkCanvas,
+          ),
+        ],
+      ),
+    );
 
-                // 磨砂微立体主体
-                Transform.translate(
-                  offset: Offset(sickJitterX + reactDx, dy + reactDy + pressDy),
-                  child: Transform.rotate(
-                    angle: tiltRadians + reactRotate,
-                    child: Transform(
-                      alignment: Alignment.center,
-                      transform: Matrix4.diagonal3Values(sx, sy, 1),
-                      child: CustomPaint(
-                        size: Size.square(widget.size * 0.84),
-                        painter: MatteCeramicPetPainter(
-                          expression: widget.expression,
-                          stage: widget.stage,
-                          isDarkCanvas: widget.isDarkCanvas,
-                          isBlinking: _isBlinking,
-                          pulsePhase: breathe,
-                          faceOverride: _faceOverride,
-                          lookOffset: _lookOffset,
-                          evolutionPath: widget.evolutionPath,
-                          ascensionTier: widget.ascensionTier,
-                          accessories: widget.accessories,
+    return RepaintBoundary(
+      child: GestureDetector(
+        onTapDown: _handleTapDown,
+        onTapCancel: _handleTapCancel,
+        onTap: _handleTap,
+        onPanStart: _handlePanStart,
+        onPanUpdate: _handlePanUpdate,
+        onPanEnd: _handlePanEnd,
+        onPanCancel: _handlePanCancel,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              // 1. 空气感柔光晕 + 磨砂微立体主体（仅此子树响应呼吸与挤压动画）
+              AnimatedBuilder(
+                animation: Listenable.merge([
+                  _breatheController,
+                  _squishController,
+                  _fxController,
+                ]),
+                child: staticPetOverlay,
+                builder: (context, cachedStaticPet) {
+                  final breathe = Curves.easeInOut.transform(
+                    _breatheController.value,
+                  );
+                  final dy = (breathe - 0.5) * -7.0;
+
+                  // 虚弱态间歇性克制轻颤（呼应 PRD 虚弱发抖状态）
+                  final isSickShiverWindow =
+                      widget.expression == PetMoodExpression.sick &&
+                      breathe > 0.72 &&
+                      breathe < 0.88;
+                  final sickJitterX = isSickShiverWindow
+                      ? math.sin(breathe * math.pi * 34) * 2.2
+                      : 0.0;
+
+                  final rt = _computeReactionTransform(_squishController.value);
+                  // 高连击时小幅增强 Q 弹形变幅度，越连越有弹性
+                  final comboEnergy = _tapComboCount >= kComboBadgeMinCount
+                      ? 1.0 + comboTierIndex * 0.07
+                      : 1.0;
+                  final reactSx = 1.0 + (rt.sx - 1.0) * comboEnergy;
+                  final reactSy = 1.0 + (rt.sy - 1.0) * comboEnergy;
+                  final reactDx = rt.dx * comboEnergy;
+                  final reactDy = rt.dy * comboEnergy;
+                  final reactRotate = rt.rotate * comboEnergy;
+                  final pressSx = _isPressing ? 1.06 : 1.0;
+                  final pressSy = _isPressing ? 0.925 : 1.0;
+                  final pressDy = _isPressing ? 3.5 : 0.0;
+                  final sx = reactSx * pressSx * stageScale;
+                  final sy = reactSy * pressSy * stageScale;
+
+                  final fxT = _fxController.value;
+                  final fxVisible = fxT > 0 && fxT < 1;
+                  // 高连击档位同步切换窑火色系光晕（暖琥珀 → 赤陶 → 绯釉 → 曜紫 → 天青流金）
+                  final comboGlowBoost = _tapComboCount >= kComboBadgeMinCount
+                      ? 0.06 +
+                            0.055 * comboTierIndex +
+                            (comboTierIndex >= 4 ? breathe * 0.08 : 0)
+                      : 0.0;
+                  final haloDim =
+                      widget.size *
+                      (0.96 +
+                          (fxVisible ? fxT * 0.12 : 0) +
+                          comboTierIndex * 0.03);
+
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      // 空气感柔光晕（随连击档位切换色相并扩张增亮）
+                      Container(
+                        width: haloDim,
+                        height: haloDim,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: widget.isDarkCanvas
+                                ? [
+                                    (_tapComboCount >= kComboBadgeMinCount
+                                            ? comboPalette.haloColor
+                                            : const Color(0xFFF7CE9B))
+                                        .withValues(
+                                          alpha: (0.19 + comboGlowBoost)
+                                              .clamp(0.0, 0.54),
+                                        ),
+                                    (_tapComboCount >= kComboBadgeMinCount
+                                            ? comboPalette.primary
+                                            : DirectionATokens.warmAmber)
+                                        .withValues(
+                                          alpha: (0.05 + comboGlowBoost * 0.65)
+                                              .clamp(0.0, 0.32),
+                                        ),
+                                    Colors.transparent,
+                                  ]
+                                : [
+                                    Colors.white.withValues(alpha: 0.94),
+                                    // 连击时在瓷白画布上染出柔和对应窑火色光晕，层次分明
+                                    _tapComboCount >= kComboBadgeMinCount
+                                        ? comboPalette.haloColor.withValues(
+                                            alpha:
+                                                (0.16 + comboGlowBoost * 0.88)
+                                                    .clamp(0.0, 0.46),
+                                          )
+                                        : Colors.white.withValues(alpha: 0.36),
+                                    Colors.transparent,
+                                  ],
+                            stops: const [0.0, 0.58, 1.0],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
 
-                // 并发点击冲击波与暖金火花层（高速连点叠加飞散、互不掐断）
-                for (final burst in _tapBursts)
-                  IgnorePointer(
-                    key: ValueKey('tap_burst_${burst.id}'),
+                      // 客厅陶瓷茶托底座（安静承托于釉丸之下，不随呼吸上下抖动）
+                      if (widget.equippedCoaster != 'none')
+                        Positioned(
+                          bottom: widget.size * 0.03,
+                          child: PetCoasterLayer(
+                            coasterId: widget.equippedCoaster,
+                            stageSize: widget.size,
+                            isDarkCanvas: widget.isDarkCanvas,
+                          ),
+                        ),
+
+                      // 磨砂微立体主体：背后轻动态层 + 纹理缓存的静态前景与配饰层
+                      Transform.translate(
+                        offset: Offset(
+                          sickJitterX + reactDx,
+                          dy + reactDy + pressDy,
+                        ),
+                        child: Transform.rotate(
+                          angle: tiltRadians + reactRotate,
+                          child: Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.diagonal3Values(sx, sy, 1),
+                            child: SizedBox.square(
+                              dimension: petDimension,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: CustomPaint(
+                                      painter: MatteCeramicPetPainter(
+                                        expression: widget.expression,
+                                        stage: widget.stage,
+                                        isDarkCanvas: widget.isDarkCanvas,
+                                        isBlinking: _isBlinking,
+                                        pulsePhase: breathe,
+                                        faceOverride: _faceOverride,
+                                        lookOffset: _lookOffset,
+                                        evolutionPath: widget.evolutionPath,
+                                        ascensionTier: widget.ascensionTier,
+                                        layer: CeramicPetPaintLayer.dynamicBack,
+                                        use3dBodyBackdrop: true,
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned.fill(child: cachedStaticPet!),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
+              // 2. 并发点击冲击波与暖金火花层（独立动画，不随呼吸帧重建）
+              for (final burst in _tapBursts)
+                IgnorePointer(
+                  key: ValueKey('tap_burst_${burst.id}'),
+                  child: RepaintBoundary(
                     child: AnimatedBuilder(
                       animation: burst.controller,
                       builder: (context, _) => CustomPaint(
@@ -814,11 +1104,16 @@ class _PetStageViewState extends State<PetStageView>
                       ),
                     ),
                   ),
+                ),
 
-                // 方向 A 克制暖光微粒与光环特效层
-                if (fxVisible)
-                  IgnorePointer(
-                    child: CustomPaint(
+              // 3. 方向 A 克制暖光微粒与光环特效层（仅在 _fxController 运行时绘制）
+              IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _fxController,
+                  builder: (context, _) {
+                    final fxT = _fxController.value;
+                    if (fxT <= 0 || fxT >= 1) return const SizedBox.shrink();
+                    return CustomPaint(
                       size: Size.square(widget.size),
                       painter: _DirectionAFxPainter(
                         kind: _activeFxKind,
@@ -827,22 +1122,28 @@ class _PetStageViewState extends State<PetStageView>
                         isDarkCanvas: widget.isDarkCanvas,
                         comboBurst: _activeComboBurst,
                       ),
-                    ),
-                  ),
+                    );
+                  },
+                ),
+              ),
 
-                // 并发弧线弹性数值微浮标（如 +3 EXP / +15 心情 / +30 饱食，连点不打断）
-                for (final entry in _floatingCaptions)
-                  _FloatingCaptionBubble(
-                    key: ValueKey('pet_caption_${entry.id}'),
-                    entry: entry,
-                    stageSize: widget.size,
-                    isDarkCanvas: widget.isDarkCanvas,
-                  ),
+              // 4. 并发弧线弹性数值微浮标（脱离呼吸循环，独立动画）
+              for (final entry in _floatingCaptions)
+                _FloatingCaptionBubble(
+                  key: ValueKey('pet_caption_${entry.id}'),
+                  entry: entry,
+                  stageSize: widget.size,
+                  isDarkCanvas: widget.isDarkCanvas,
+                ),
 
-                // 连击角标：锚定舞台右上角外缘，与顶部正中飘字错开且不遮挡五官
-                Positioned(
-                  top: widget.size * 0.02,
-                  right: -2,
+              // 5. 连击角标：跟随点击位置并智能推离手指与五官，平滑滑动不遮挡主体
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 150),
+                curve: Curves.easeOutCubic,
+                left: anchor.x,
+                top: anchor.y,
+                child: FractionalTranslation(
+                  translation: Offset(anchor.alignRight ? -1.0 : 0.0, 0.0),
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
                     switchInCurve: Curves.easeOutCubic,
@@ -863,6 +1164,7 @@ class _PetStageViewState extends State<PetStageView>
                             count: _tapComboCount,
                             pulseSeed: _comboPulseSeed,
                             isDarkCanvas: widget.isDarkCanvas,
+                            alignRight: anchor.alignRight,
                             onExpired: _resetCombo,
                           )
                         : const SizedBox.shrink(
@@ -870,9 +1172,9 @@ class _PetStageViewState extends State<PetStageView>
                           ),
                   ),
                 ),
-              ],
-            );
-          },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -893,9 +1195,40 @@ class _FloatingCaptionBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accentColor = switch (entry.kind) {
+      PetFxKind.clean => DirectionATokens.mutedStone,
+      PetFxKind.highRiskAlert => DirectionATokens.dangerCrimson,
+      _ => DirectionATokens.warmAmber,
+    };
+    // 静态胶囊提为 AnimatedBuilder.child，避免飘字动画期间每帧重建 BoxDecoration 与 Text
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDarkCanvas
+            ? const Color(0xFF1F1D1B).withValues(alpha: 0.86)
+            : Colors.white.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.22),
+          width: 0.8,
+        ),
+        boxShadow: isDarkCanvas ? null : DirectionATokens.softCardShadow,
+      ),
+      child: Text(
+        entry.text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+          color: accentColor,
+        ),
+      ),
+    );
+
     return AnimatedBuilder(
       animation: entry.controller,
-      builder: (context, _) {
+      child: pill,
+      builder: (context, cachedPill) {
         final t = entry.controller.value;
         // 0%~22% 弹性弹出，22%~68% 舒缓上浮，68%~100% 柔和消散
         final fadeIn = (t / 0.18).clamp(0.0, 1.0);
@@ -912,10 +1245,6 @@ class _FloatingCaptionBubble extends StatelessWidget {
             math.sin(t * math.pi) * entry.driftX * 0.75 +
             entry.driftX * 0.25 * t;
 
-        final accentColor = entry.kind == PetFxKind.clean
-            ? DirectionATokens.mutedStone
-            : DirectionATokens.warmAmber;
-
         return Positioned(
           top: stageSize * 0.04 - rise,
           child: IgnorePointer(
@@ -923,37 +1252,7 @@ class _FloatingCaptionBubble extends StatelessWidget {
               offset: Offset(arcX, 0),
               child: Opacity(
                 opacity: opacity,
-                child: Transform.scale(
-                  scale: scale,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDarkCanvas
-                          ? const Color(0xFF1F1D1B).withValues(alpha: 0.86)
-                          : Colors.white.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(
-                        color: accentColor.withValues(alpha: 0.22),
-                        width: 0.8,
-                      ),
-                      boxShadow: isDarkCanvas
-                          ? null
-                          : DirectionATokens.softCardShadow,
-                    ),
-                    child: Text(
-                      entry.text,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.2,
-                        color: accentColor,
-                      ),
-                    ),
-                  ),
-                ),
+                child: Transform.scale(scale: scale, child: cachedPill),
               ),
             ),
           ),
@@ -1121,21 +1420,144 @@ class _DirectionAFxPainter extends CustomPainter {
         );
 
       case PetFxKind.coinReward:
+        // 抛物线轻盈跃起并沿纵轴翻转闪耀的迷你暖琥珀釉币（呼应专属釉币造型）
+        const coins = 5;
+        for (var i = 0; i < coins; i++) {
+          final spread = (i - (coins - 1) / 2) * 20.0;
+          final x = center.dx + spread * (0.58 + eased);
+          final y = center.dy - 12 - eased * 94 + math.pow(progress, 2) * 30;
+          final spinScale =
+              (0.32 + 0.68 * math.cos(progress * math.pi * 2.2 + i * 0.9).abs())
+                  .clamp(0.32, 1.0);
+          final r = 5.4 * (1.0 - progress * 0.22);
+          final rect = Rect.fromCenter(
+            center: Offset(x, y),
+            width: r * 2 * spinScale,
+            height: r * 2,
+          );
+          canvas.drawOval(
+            rect,
+            Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  const Color(0xFFFBE0B4).withValues(alpha: fade * 0.96),
+                  DirectionATokens.warmAmber.withValues(alpha: fade * 0.95),
+                  const Color(0xFFB3571E).withValues(alpha: fade * 0.92),
+                ],
+              ).createShader(rect),
+          );
+          canvas.drawOval(
+            rect.deflate(1.3),
+            Paint()
+              ..color = const Color(0xFFFFF8EC).withValues(alpha: fade * 0.62)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.8,
+          );
+        }
+
       case PetFxKind.levelUp:
         // 抛物线轻盈跃起的暖琥珀光点
-        final dots = kind == PetFxKind.levelUp ? 8 : 5;
+        const dots = 8;
         for (var i = 0; i < dots; i++) {
           final spread = (i - (dots - 1) / 2) * 18.0;
           final x = center.dx + spread * (0.6 + eased);
           final y = center.dy - 10 - eased * 92 + math.pow(progress, 2) * 28;
           canvas.drawCircle(
             Offset(x, y),
-            kind == PetFxKind.levelUp ? 3.8 : 3.2,
+            3.8,
             Paint()
               ..color = DirectionATokens.warmAmber.withValues(
                 alpha: fade * 0.9,
               ),
           );
+        }
+
+      case PetFxKind.alert:
+      case PetFxKind.highRiskAlert:
+        // 通知 / 待拍板到达：自舞台向外扩散的克制双圈提醒声波（高危用克制朱红）
+        final ringColor = kind == PetFxKind.highRiskAlert
+            ? DirectionATokens.dangerCrimson
+            : DirectionATokens.warmAmber;
+        canvas.drawCircle(
+          center,
+          size.width * (0.24 + eased * 0.28),
+          Paint()
+            ..color = ringColor.withValues(alpha: fade * 0.44)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = kind == PetFxKind.highRiskAlert ? 2.0 : 1.6,
+        );
+        if (progress > 0.14) {
+          final secondP = ((progress - 0.14) / 0.86).clamp(0.0, 1.0);
+          final secondEase = Curves.easeOutCubic.transform(secondP);
+          canvas.drawCircle(
+            center,
+            size.width * (0.20 + secondEase * 0.34),
+            Paint()
+              ..color = ringColor.withValues(
+                alpha: (1.0 - secondP) * 0.28,
+              )
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+        }
+
+      case PetFxKind.syncPulse:
+        // 双端连线 / 背屏动作回流：温润同心光晕与三点联动微尘
+        canvas.drawCircle(
+          center,
+          size.width * (0.22 + eased * 0.30),
+          Paint()
+            ..color = DirectionATokens.warmAmber.withValues(alpha: fade * 0.36)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+        for (var i = 0; i < 3; i++) {
+          final angle = -math.pi / 2 + (i - 1) * 0.65;
+          final dist = size.width * (0.24 + eased * 0.20);
+          canvas.drawCircle(
+            center + Offset(math.cos(angle) * dist, math.sin(angle) * dist),
+            2.6 * (1.0 - progress * 0.45),
+            Paint()
+              ..color = DirectionATokens.warmAmber.withValues(
+                alpha: fade * 0.78,
+              ),
+          );
+        }
+
+      case PetFxKind.dressUp:
+        // 换装亮眼反馈：香槟金与暖琥珀四角星芒环绕升起
+        canvas.drawCircle(
+          center,
+          size.width * (0.26 + eased * 0.24),
+          Paint()
+            ..color = const Color(0xFFF3C38E).withValues(alpha: fade * 0.48)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6,
+        );
+        const dressOffsets = [
+          Offset(-0.30, -0.26),
+          Offset(0.32, -0.22),
+          Offset(-0.26, 0.24),
+          Offset(0.28, 0.20),
+          Offset(0.0, -0.36),
+        ];
+        for (var i = 0; i < dressOffsets.length; i++) {
+          final pos = Offset(
+            center.dx + dressOffsets[i].dx * size.width * (0.85 + eased * 0.28),
+            center.dy + dressOffsets[i].dy * size.height - eased * 14,
+          );
+          final r = (6.5 + (i % 2) * 2.5) * math.sin(progress * math.pi);
+          if (r > 0.5) {
+            _drawMinimalStar(
+              canvas,
+              pos,
+              r,
+              (i.isEven ? DirectionATokens.warmAmber : const Color(0xFFF3C38E))
+                  .withValues(alpha: fade * 0.92),
+            );
+          }
         }
     }
   }
@@ -1181,33 +1603,35 @@ class _TapBurstPainter extends CustomPainter {
       size.width * originNorm.dx,
       size.height * originNorm.dy,
     );
+    final tier = ComboTier.values[tierIndex.clamp(0, ComboTier.values.length - 1)];
+    final palette = comboPaletteFor(tier);
 
-    // 1. 触点主冲击环（档位越高，线宽、半径与透明度越具张力）
+    // 1. 触点主冲击环（随连击档位切换窑火色相并增强线宽与半径）
     final maxRingRadius = 48.0 + tierIndex * 14.0;
     canvas.drawCircle(
       origin,
       12.0 + eased * maxRingRadius,
       Paint()
-        ..color = DirectionATokens.warmAmber.withValues(
-          alpha: fade * (0.48 + tierIndex * 0.08).clamp(0.0, 0.82),
+        ..color = palette.primary.withValues(
+          alpha: fade * (0.50 + tierIndex * 0.08).clamp(0.0, 0.86),
         )
         ..style = PaintingStyle.stroke
         ..strokeWidth = (1.8 + tierIndex * 0.35) * (1.0 - progress * 0.45),
     );
 
-    // 2. T3 起追加外圈暖金扩散波纹
+    // 2. T3 起追加外圈副色扩散波纹
     if (tierIndex >= 2) {
       canvas.drawCircle(
         origin,
         20.0 + eased * (maxRingRadius + 24.0),
         Paint()
-          ..color = const Color(0xFFF3C38E).withValues(alpha: fade * 0.42)
+          ..color = palette.secondary.withValues(alpha: fade * 0.48)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
+          ..strokeWidth = 1.5,
       );
     }
 
-    // 3. 放射状暖琥珀微尘与四角星芒（粒子数量随档位 5 → 13 递增）
+    // 3. 放射状双色火花与四角星芒（粒子色板随档位同步变化）
     final count = 5 + tierIndex * 2;
     final phaseOffset = (seed % 7) * 0.43;
     for (var i = 0; i < count; i++) {
@@ -1218,12 +1642,10 @@ class _TapBurstPainter extends CustomPainter {
         origin.dx + math.cos(angle) * dist,
         origin.dy + math.sin(angle) * dist - eased * 10.0,
       );
-      final color = (i.isEven
-              ? DirectionATokens.warmAmber
-              : (isDarkCanvas
-                  ? const Color(0xFFFFDFB0)
-                  : const Color(0xFFF0B272)))
-          .withValues(alpha: fade * 0.92);
+      final baseColor = palette.iridescent
+          ? palette.gradientColors[(i + seed) % (palette.gradientColors.length - 1)]
+          : (i.isEven ? palette.sparkPrimary : palette.sparkSecondary);
+      final color = baseColor.withValues(alpha: fade * 0.94);
 
       // T2 起混入极简四角星芒，高连击质感更通透锐利
       if (tierIndex >= 1 && i % 3 == 0) {

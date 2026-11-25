@@ -276,6 +276,43 @@ void main() {
       expect(gateway.scheduleSyncs, hasLength(1));
       expect(coordinator.notifiedDecisionIds, isEmpty);
     });
+
+    test('相同定时排程重复同步时跳过冗余原生重排，关闭再开启后重新下发', () async {
+      final gateway = _FakeNotificationGateway();
+      final coordinator = NotificationCoordinator(gateway: gateway);
+      final nowMs = DateTime(2026, 11, 24, 10, 0).millisecondsSinceEpoch;
+      final snapshot = _snapshotWith(
+        nowMs,
+        const [],
+        activityType: PetActivityType.working,
+      );
+
+      await coordinator.syncWithSnapshot(
+        snapshot,
+        const NotificationPreferences(),
+        nowMs: nowMs,
+      );
+      await coordinator.syncWithSnapshot(
+        snapshot,
+        const NotificationPreferences(),
+        nowMs: nowMs,
+      );
+      // 定时计划签名未变，不应重复调用原生 AlarmManager / UNNotification 全量重建
+      expect(gateway.scheduleSyncs, hasLength(1));
+
+      // 关闭总开关再重新开启后，签名缓存清空并重新下发一次
+      await coordinator.syncWithSnapshot(
+        snapshot,
+        const NotificationPreferences(enabled: false),
+        nowMs: nowMs,
+      );
+      await coordinator.syncWithSnapshot(
+        snapshot,
+        const NotificationPreferences(enabled: true),
+        nowMs: nowMs,
+      );
+      expect(gateway.scheduleSyncs, hasLength(2));
+    });
   });
 
   group('NotificationCoordinator 权限与测试通知', () {
@@ -344,6 +381,30 @@ void main() {
       expect(outcome.delivered, isTrue);
       expect(outcome.permission, NotificationPermissionStatus.granted);
       expect(gateway.shown, hasLength(1));
+    });
+
+    test('小米手环测试通知必须走高优决策渠道并先撤旧重发，避免被小米运动健康静默过滤', () async {
+      final gateway = _FakeNotificationGateway();
+      final coordinator = NotificationCoordinator(gateway: gateway);
+
+      final delivered = await coordinator.sendBandTestNotification('糯米');
+
+      expect(delivered, isTrue);
+      expect(gateway.cancelled, hasLength(1));
+      expect(gateway.cancelled.single.id, 'band_test_notification');
+      expect(
+        gateway.cancelled.single.numericId,
+        NotificationCoordinator.bandTestNotificationNumericId,
+      );
+      expect(gateway.shown, hasLength(1));
+      final payload = gateway.shown.single;
+      expect(payload['id'], 'band_test_notification');
+      expect(
+        payload['numericId'],
+        NotificationCoordinator.bandTestNotificationNumericId,
+      );
+      expect(payload['channel'], NotificationChannelKind.decisions.channelId);
+      expect(payload['route'], 'pocketpet://inbox');
     });
   });
 }

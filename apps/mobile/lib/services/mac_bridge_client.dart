@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../protocol/models.dart';
+import 'local_voice_intent_router.dart';
 import 'mac_bridge_transport_stub.dart'
     if (dart.library.io) 'mac_bridge_transport_io.dart';
 
@@ -174,6 +175,55 @@ class VoiceIntentOutcome {
   }
 }
 
+/// 活跃伴工 Agent 实时条目（来自 mac-bridge activeAgents 透视）
+class ActiveAgentInfo {
+  const ActiveAgentInfo({
+    required this.agentId,
+    required this.source,
+    required this.state,
+    this.taskSummary,
+    required this.startedAt,
+    required this.updatedAt,
+  });
+
+  final String agentId;
+  final String source;
+  final String state;
+  final String? taskSummary;
+  final int startedAt;
+  final int updatedAt;
+
+  factory ActiveAgentInfo.fromJson(Map<String, dynamic> json) => ActiveAgentInfo(
+        agentId: (json['agentId'] as String?) ?? 'agent',
+        source: (json['source'] as String?) ?? 'Mac Agent',
+        state: (json['state'] as String?) ?? 'working',
+        taskSummary: json['taskSummary'] as String?,
+        startedAt: (json['startedAt'] as num?)?.toInt() ?? 0,
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// 远端 Mac 桥接持久化的决策归档条目
+class RemoteDecisionHistoryItem {
+  const RemoteDecisionHistoryItem({
+    required this.decision,
+    required this.resolution,
+  });
+
+  final PendingDecision decision;
+  final DecisionResolution resolution;
+
+  factory RemoteDecisionHistoryItem.fromJson(Map<String, dynamic> json) =>
+      RemoteDecisionHistoryItem(
+        decision: PendingDecision.fromJson(
+          json['decision'] as Map<String, dynamic>,
+        ),
+        resolution: DecisionResolution.fromJson(
+          json['resolution'] as Map<String, dynamic>,
+        ),
+      );
+}
+
 /// 从 Mac 桥接服务端推送到主屏 App 的实时事件
 sealed class MacBridgeEvent {
   const MacBridgeEvent();
@@ -186,6 +236,8 @@ class MacBridgeStateSyncedEvent extends MacBridgeEvent {
     required this.voice,
     required this.sttProvider,
     required this.silentSubtitleOnly,
+    this.activeAgents = const [],
+    this.recentResolutions = const [],
   });
 
   final AgentBridgeStatus agentBridge;
@@ -193,6 +245,8 @@ class MacBridgeStateSyncedEvent extends MacBridgeEvent {
   final VoiceState voice;
   final String sttProvider;
   final bool silentSubtitleOnly;
+  final List<ActiveAgentInfo> activeAgents;
+  final List<RemoteDecisionHistoryItem> recentResolutions;
 }
 
 class MacBridgeDecisionCreatedEvent extends MacBridgeEvent {
@@ -218,14 +272,91 @@ class MacBridgeDecisionExpiredEvent extends MacBridgeEvent {
 }
 
 class MacBridgeAgentStatusEvent extends MacBridgeEvent {
-  const MacBridgeAgentStatusEvent(this.agentBridge);
+  const MacBridgeAgentStatusEvent(
+    this.agentBridge, {
+    this.activeAgents,
+  });
   final AgentBridgeStatus agentBridge;
+  final List<ActiveAgentInfo>? activeAgents;
 }
 
 class MacBridgeVoiceStateEvent extends MacBridgeEvent {
   const MacBridgeVoiceStateEvent(this.voice, {this.intent});
   final VoiceState voice;
   final VoiceIntentOutcome? intent;
+}
+
+/// Mac 协同桥接运行态诊断快照（GET /v1/diagnostics，不含任何密钥）
+class MacBridgeDiagnostics {
+  const MacBridgeDiagnostics({
+    required this.bridgeId,
+    required this.uptimeSec,
+    required this.connectedClients,
+    required this.activeAgentCount,
+    required this.pendingDecisionCount,
+    required this.recentResolutionCount,
+    required this.recorderBackend,
+    required this.canCaptureMacMic,
+    required this.sttProvider,
+    required this.silentSubtitleOnly,
+    required this.llmConfigured,
+    required this.cloudSttConfigured,
+    required this.mlxWhisperAvailable,
+    this.claudeConfigured = false,
+    this.codexConfigured = false,
+    this.cursorConfigured = false,
+  });
+
+  final String bridgeId;
+  final int uptimeSec;
+  final int connectedClients;
+  final int activeAgentCount;
+  final int pendingDecisionCount;
+  final int recentResolutionCount;
+  final String recorderBackend;
+  final bool canCaptureMacMic;
+  final String sttProvider;
+  final bool silentSubtitleOnly;
+  final bool llmConfigured;
+  final bool cloudSttConfigured;
+  final bool mlxWhisperAvailable;
+  final bool claudeConfigured;
+  final bool codexConfigured;
+  final bool cursorConfigured;
+
+  String get configuredAgentsSummary {
+    final labels = <String>[
+      if (claudeConfigured) 'Claude',
+      if (codexConfigured) 'Codex',
+      if (cursorConfigured) 'Cursor',
+    ];
+    return labels.isEmpty ? '未配置（可在 Mac 运行 setup --write-all）' : labels.join(' · ');
+  }
+
+  factory MacBridgeDiagnostics.fromJson(Map<String, dynamic> json) {
+    final integrations =
+        json['agentIntegrations'] as Map<String, dynamic>? ?? const {};
+    return MacBridgeDiagnostics(
+      bridgeId: (json['bridgeId'] as String?) ?? 'mac',
+      uptimeSec: (json['uptimeSec'] as num?)?.toInt() ?? 0,
+      connectedClients: (json['connectedClients'] as num?)?.toInt() ?? 0,
+      activeAgentCount: (json['activeAgentCount'] as num?)?.toInt() ?? 0,
+      pendingDecisionCount:
+          (json['pendingDecisionCount'] as num?)?.toInt() ?? 0,
+      recentResolutionCount:
+          (json['recentResolutionCount'] as num?)?.toInt() ?? 0,
+      recorderBackend: (json['recorderBackend'] as String?) ?? 'none',
+      canCaptureMacMic: (json['canCaptureMacMic'] as bool?) ?? false,
+      sttProvider: (json['sttProvider'] as String?) ?? 'cloud',
+      silentSubtitleOnly: (json['silentSubtitleOnly'] as bool?) ?? true,
+      llmConfigured: (json['llmConfigured'] as bool?) ?? false,
+      cloudSttConfigured: (json['cloudSttConfigured'] as bool?) ?? false,
+      mlxWhisperAvailable: (json['mlxWhisperAvailable'] as bool?) ?? false,
+      claudeConfigured: (integrations['claudeConfigured'] as bool?) ?? false,
+      codexConfigured: (integrations['codexConfigured'] as bool?) ?? false,
+      cursorConfigured: (integrations['cursorConfigured'] as bool?) ?? false,
+    );
+  }
 }
 
 /// 连通性校验结果
@@ -506,140 +637,177 @@ class MacBridgeClient {
     );
   }
 
-  /// 离桌离线状态下的本地安全意图分流（与 mac-bridge 规则保持一致，严禁语音绕过高危确认）
+  /// 主动静默撤销一条尚未拍板的待办（DELETE /v1/decisions/:id，兼容 200/404 幂等）
+  Future<bool> dismissDecision(String decisionId) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        !cfg.enabled ||
+        base == null ||
+        base.isEmpty) {
+      return false;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'DELETE',
+        uri: Uri.parse('$base/v1/decisions/${Uri.encodeComponent(decisionId)}'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      return res.statusCode == 200 || res.statusCode == 404;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 远程轮换 Mac 桥接 Bearer Token（POST /v1/pairing/rotate），成功后返回新密钥与配对链接
+  Future<({String bearerToken, String pairingUri})?> rotateBearerToken() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/pairing/rotate'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final payload = map['payload'] as Map<String, dynamic>?;
+      final nextToken = (payload?['bearerToken'] as String?)?.trim();
+      final pairingUri = (map['pairingUri'] as String?)?.trim() ?? '';
+      if (nextToken == null || nextToken.isEmpty) return null;
+      return (bearerToken: nextToken, pairingUri: pairingUri);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取 Mac 桥接运行态诊断（GET /v1/diagnostics）
+  Future<MacBridgeDiagnostics?> fetchDiagnostics() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/diagnostics'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      return MacBridgeDiagnostics.fromJson(
+        jsonDecode(res.body) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取 Mac 端持久化的决策历史与当前活跃 Agent 列表（GET /v1/decisions/history）
+  Future<({
+    List<RemoteDecisionHistoryItem> resolutions,
+    List<ActiveAgentInfo> activeAgents,
+  })?> fetchDecisionHistory({int limit = 30}) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        !cfg.enabled ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/decisions/history?limit=$limit'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final rawResolutions = (map['resolutions'] as List<dynamic>?) ?? const [];
+      final rawAgents = (map['activeAgents'] as List<dynamic>?) ?? const [];
+      return (
+        resolutions: rawResolutions
+            .whereType<Map<String, dynamic>>()
+            .map(RemoteDecisionHistoryItem.fromJson)
+            .toList(growable: false),
+        activeAgents: rawAgents
+            .whereType<Map<String, dynamic>>()
+            .map(ActiveAgentInfo.fromJson)
+            .toList(growable: false),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 触发 Mac 端实时麦克风采音 -> STT -> LLM 意图分流（桌边零锁屏限制通道）
+  Future<VoiceIntentOutcome?> captureMacVoice({
+    int durationSec = 4,
+    required String petName,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        !cfg.enabled ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/voice/capture-mac'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'durationSec': durationSec,
+          'petName': petName,
+        }),
+        timeout: Duration(seconds: durationSec + 15),
+      );
+      if (res.statusCode == 200) {
+        final map = jsonDecode(res.body) as Map<String, dynamic>;
+        return VoiceIntentOutcome.fromRemoteJson(
+          map,
+          fallbackTranscript: (map['transcript'] as String?) ?? '',
+        );
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 离桌离线状态下的本地安全意图分流（委托给独立路由器，与 mac-bridge 保持一致）
   static VoiceIntentOutcome routeVoiceLocally({
     required String utterance,
     required List<PendingDecision> pendingDecisions,
     required String petName,
-  }) {
-    final text = utterance.trim();
-    final lower = text.toLowerCase();
-    if (text.isEmpty) {
-      return const VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'chat',
-        replyText: '没有听清内容，再说一次吧。',
-        transcript: '',
+  }) =>
+      LocalVoiceIntentRouter.route(
+        utterance: utterance,
+        pendingDecisions: pendingDecisions,
+        petName: petName,
       );
-    }
-
-    if (RegExp(r'喂|吃点|吃饭|正餐').hasMatch(text)) {
-      return VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'feed',
-        replyText: '好的，这就给$petName准备一顿热饭。',
-        transcript: text,
-      );
-    }
-    if (RegExp(r'零食|点心').hasMatch(text)) {
-      return VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'snack',
-        replyText: '给$petName递上一颗小零食。',
-        transcript: text,
-      );
-    }
-    if (RegExp(r'清理|打扫|洗澡').hasMatch(text)) {
-      return VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'clean',
-        replyText: '已经帮$petName收拾干净啦。',
-        transcript: text,
-      );
-    }
-    if (RegExp(r'吃药|用药|看病').hasMatch(text)) {
-      return VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'medicine',
-        replyText: '已为$petName轻声服药休息。',
-        transcript: text,
-      );
-    }
-    if (RegExp(r'打工|赚钱').hasMatch(text)) {
-      return VoiceIntentOutcome(
-        intent: 'pet',
-        action: 'work',
-        replyText: '已安排$petName开始 2 小时安静打工。',
-        transcript: text,
-      );
-    }
-
-    if (pendingDecisions.isNotEmpty) {
-      final top = pendingDecisions.first;
-      if (RegExp(r'拒绝|取消|不要|不行|deny|reject').hasMatch(lower)) {
-        return VoiceIntentOutcome(
-          intent: 'decision',
-          action: 'deny',
-          decisionId: top.decisionId,
-          note: text,
-          replyText: '已拒绝「${top.title}」。',
-          transcript: text,
-        );
-      }
-
-      if (RegExp(r'同意|批准|可以|通过|确认|继续|推进|执行|ok|yes|approve')
-          .hasMatch(lower)) {
-        if (top.kind == DecisionKind.choice &&
-            top.options != null &&
-            top.options!.isNotEmpty) {
-          final preferred = top.options!.firstWhere(
-            (o) => o.recommended ?? false,
-            orElse: () => top.options!.first,
-          );
-          return VoiceIntentOutcome(
-            intent: 'decision',
-            action: 'select',
-            decisionId: top.decisionId,
-            optionId: preferred.id,
-            note: text,
-            replyText: '已按推荐选定「${preferred.label}」。',
-            transcript: text,
-          );
-        }
-
-        // 高危与极高危严禁口述静默批准
-        if (top.riskLevel == DecisionRiskLevel.high ||
-            top.riskLevel == DecisionRiskLevel.critical) {
-          return VoiceIntentOutcome(
-            intent: 'decision',
-            action: 'note',
-            decisionId: top.decisionId,
-            note: text,
-            blockedByRiskPolicy: true,
-            replyText: top.riskLevel == DecisionRiskLevel.critical
-                ? '极高危任务禁止语音直接批准，请在信箱审阅 Diff 后确认。'
-                : '高危任务禁止语音直接批准，请在信箱长按 1 秒确认。',
-            transcript: text,
-          );
-        }
-
-        return VoiceIntentOutcome(
-          intent: 'decision',
-          action: 'approve',
-          decisionId: top.decisionId,
-          note: text,
-          replyText: '已批准「${top.title}」。',
-          transcript: text,
-        );
-      }
-
-      return VoiceIntentOutcome(
-        intent: 'decision',
-        action: 'note',
-        decisionId: top.decisionId,
-        note: text,
-        replyText: '已将你的口述意见附注到当前待办。',
-        transcript: text,
-      );
-    }
-
-    return VoiceIntentOutcome(
-      intent: 'pet',
-      action: 'chat',
-      replyText: '$petName正安静陪着你。',
-      transcript: text,
-    );
-  }
 
   void _handleRawWsMessage(String raw) {
     Map<String, dynamic> msg;
@@ -655,6 +823,9 @@ class MacBridgeClient {
         final payload = msg['payload'] as Map<String, dynamic>?;
         if (payload == null) return;
         final voiceCfg = payload['voiceConfig'] as Map<String, dynamic>?;
+        final rawAgents = (payload['activeAgents'] as List<dynamic>?) ?? const [];
+        final rawRecent =
+            (payload['recentResolutions'] as List<dynamic>?) ?? const [];
         onEvent?.call(
           MacBridgeStateSyncedEvent(
             agentBridge: AgentBridgeStatus.fromJson(
@@ -667,6 +838,14 @@ class MacBridgeClient {
             sttProvider: (voiceCfg?['sttProvider'] as String?) ?? 'cloud',
             silentSubtitleOnly:
                 (voiceCfg?['silentSubtitleOnly'] as bool?) ?? true,
+            activeAgents: rawAgents
+                .whereType<Map<String, dynamic>>()
+                .map(ActiveAgentInfo.fromJson)
+                .toList(growable: false),
+            recentResolutions: rawRecent
+                .whereType<Map<String, dynamic>>()
+                .map(RemoteDecisionHistoryItem.fromJson)
+                .toList(growable: false),
           ),
         );
 
@@ -702,8 +881,15 @@ class MacBridgeClient {
       case 'agent.status':
         final rawStatus = msg['agentBridge'] as Map<String, dynamic>?;
         if (rawStatus == null) return;
+        final rawAgents = msg['activeAgents'] as List<dynamic>?;
         onEvent?.call(
-          MacBridgeAgentStatusEvent(AgentBridgeStatus.fromJson(rawStatus)),
+          MacBridgeAgentStatusEvent(
+            AgentBridgeStatus.fromJson(rawStatus),
+            activeAgents: rawAgents
+                ?.whereType<Map<String, dynamic>>()
+                .map(ActiveAgentInfo.fromJson)
+                .toList(growable: false),
+          ),
         );
 
       case 'voice.state':

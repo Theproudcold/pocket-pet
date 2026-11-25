@@ -71,15 +71,37 @@ class NotificationCoordinator {
       : _gateway = gateway ?? const NativeBridgeNotificationGateway();
 
   static const int testNotificationNumericId = 9001;
+  static const int bandTestNotificationNumericId = 9002;
 
   final NotificationBridgeGateway _gateway;
 
   /// 已推送（或已基线登记）的决策 ID，防止同一待办重复弹窗
   final Set<String> _notifiedDecisionIds = <String>{};
   List<ScheduledNotificationItem> _lastScheduled = const [];
+  String? _lastScheduledSignature;
   NotificationPermissionStatus _permission =
       NotificationPermissionStatus.unsupported;
   bool _previouslyEnabled = true;
+
+  /// 计算定时预约指纹（相同预约计划跳过无意义的原生 AlarmManager / UNNotification 全量重建）
+  static String _scheduledSignature(List<ScheduledNotificationItem> items) {
+    if (items.isEmpty) return '';
+    final buffer = StringBuffer();
+    for (final item in items) {
+      buffer
+        ..write(item.id)
+        ..write('|')
+        ..write(item.numericId)
+        ..write('|')
+        ..write(item.triggerAtMs)
+        ..write('|')
+        ..write(item.title)
+        ..write('|')
+        ..write(item.body)
+        ..write(';');
+    }
+    return buffer.toString();
+  }
 
   NotificationPermissionStatus get permission => _permission;
 
@@ -124,6 +146,7 @@ class NotificationCoordinator {
       _previouslyEnabled = false;
       _notifiedDecisionIds.clear();
       _lastScheduled = const [];
+      _lastScheduledSignature = null;
       return;
     }
     _previouslyEnabled = true;
@@ -167,9 +190,13 @@ class NotificationCoordinator {
       prefs: prefs,
       nowMs: effectiveNow,
     );
-    await _gateway.syncScheduledNotifications(
-      scheduled.map((item) => item.toJson()).toList(growable: false),
-    );
+    final signature = _scheduledSignature(scheduled);
+    if (signature != _lastScheduledSignature) {
+      await _gateway.syncScheduledNotifications(
+        scheduled.map((item) => item.toJson()).toList(growable: false),
+      );
+      _lastScheduledSignature = signature;
+    }
     _lastScheduled = scheduled;
   }
 
@@ -197,6 +224,41 @@ class NotificationCoordinator {
       title: '$petName 轻轻拍了拍你',
       body: '通知已就绪，有需要时它会第一时间轻轻提醒你',
       route: 'pocketpet://living_room',
+      isHighRisk: false,
+    );
+    return _gateway.showLocalNotification(item.toJson());
+  }
+
+  /// 发送小米手环穿戴测试提醒前先校验系统通知权限
+  Future<({bool delivered, NotificationPermissionStatus permission})>
+      sendBandTestNotificationWithPermissionCheck(String petName) async {
+    var current = await refreshPermissionStatus();
+    if (current == NotificationPermissionStatus.notDetermined ||
+        current == NotificationPermissionStatus.denied) {
+      current = await requestPermission();
+    }
+    if (current != NotificationPermissionStatus.granted) {
+      return (delivered: false, permission: current);
+    }
+    final delivered = await sendBandTestNotification(petName);
+    return (delivered: delivered, permission: current);
+  }
+
+  /// 发送面向小米手环 9 的高优震动测试提醒：
+  /// 必须走 IMPORTANCE_HIGH（pocket_pet_decisions）并先撤旧重发，
+  /// 避免 IMPORTANCE_LOW 静默通知被小米运动健康穿戴转发引擎过滤。
+  Future<bool> sendBandTestNotification(String petName) async {
+    await _gateway.cancelLocalNotification(
+      id: 'band_test_notification',
+      numericId: bandTestNotificationNumericId,
+    );
+    final item = ImmediateNotificationItem(
+      id: 'band_test_notification',
+      numericId: bandTestNotificationNumericId,
+      channel: NotificationChannelKind.decisions,
+      title: '$petName · 手环提醒已连通',
+      body: '高优决策渠道震动测试：后续待拍板任务会同步推到手环',
+      route: 'pocketpet://inbox',
       isHighRisk: false,
     );
     return _gateway.showLocalNotification(item.toJson());

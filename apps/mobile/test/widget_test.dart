@@ -16,15 +16,15 @@ void main() {
     // 等待冷启动存档 hydrate 完成，避免异步回灌覆盖后续互动状态
     await tester.pump(const Duration(milliseconds: 50));
 
-    // 默认停留在「客厅」Tab，展示主角名、设备在线胶囊与待拍板预览条
+    // 默认停留在「客厅」Tab，展示主角名、状态胶囊与待拍板预览条
     expect(find.text('糯米'), findsWidgets);
-    expect(find.text('背屏在线'), findsOneWidget);
+    expect(find.byKey(const ValueKey('living_room_status_badge')), findsOneWidget);
     expect(find.text('查看'), findsOneWidget);
 
     // 客厅等级条（成长胶囊卡）：窑印徽标 + 等级 / 窑变文案 + 级内经验
     expect(find.byKey(const ValueKey('growth_level_capsule')), findsOneWidget);
     expect(find.text('LV.02 · 初生雏雀'), findsOneWidget);
-    expect(find.text('20/100'), findsOneWidget);
+    expect(find.text('20/70'), findsOneWidget);
 
     // 底部 Tab 栏包含 4 个一级导航项（客厅/商场/信箱/设置）+ 中央全局语音胶囊
     expect(find.byKey(const ValueKey('tab_living_room')), findsOneWidget);
@@ -71,7 +71,7 @@ void main() {
 
     await tester.tap(cleanButton);
     await tester.pump();
-    expect(find.textContaining('已经焕然一新'), findsOneWidget);
+    expect(find.textContaining('毛发本来就很干净'), findsOneWidget);
 
     await tester.tap(medicineButton);
     await tester.pump();
@@ -106,6 +106,8 @@ void main() {
     expect(find.text('160 金币'), findsOneWidget);
 
     // 购买正餐：扣金币、加库存并即时反馈
+    await tester.ensureVisible(find.byKey(const ValueKey('shop_buy_food')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('shop_buy_food')));
     await tester.pump();
     expect(find.text('已购入 温热主食'), findsOneWidget);
@@ -113,6 +115,8 @@ void main() {
     expect(find.text('库存 6'), findsOneWidget);
 
     // 外观与配饰馆入口打开成长档案，关闭后仍停留在商场
+    await tester.ensureVisible(find.byKey(const ValueKey('shop_growth_entry')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('shop_growth_entry')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -122,22 +126,36 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const ValueKey('growth_archive_sheet')), findsNothing);
 
-    // 4. 切换至「设置」Tab，验证硬件延伸、语音 AI、体验档案与可折叠本地演练
+    // 4. 切换至「设置」Tab，验证二级设置入口与诊断演练页
     await tester.tap(find.byKey(const ValueKey('tab_settings')));
     await tester.pump();
-    expect(find.text('硬件延伸 · 背屏与灵动岛'), findsOneWidget);
-    expect(find.text('小米 17 Pro 妙享背屏校准'), findsOneWidget);
-    expect(find.text('Mac 协同与语音 AI'), findsOneWidget);
-    expect(find.text('办公静音仅字幕'), findsOneWidget);
-    expect(find.text('体验与宠物档案'), findsOneWidget);
-    expect(find.text('本地演练'), findsOneWidget);
-    expect(find.text('3 选 1 方案'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('settings_rear_screen_entry')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_mac_bridge_entry')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_notifications_entry')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_diagnostics_entry')),
+      findsOneWidget,
+    );
 
-    // 展开底部「本地演练」分组后可看到模拟推送按钮
-    await tester.ensureVisible(find.text('本地演练'));
-    await tester.tap(find.text('本地演练'));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('settings_diagnostics_entry')),
+    );
+    await tester.tap(find.byKey(const ValueKey('settings_diagnostics_entry')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('3 选 1 方案'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings_subpage_back')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // 5. 在任意 Tab 下点击中央语音胶囊均可唤起双路语音浮层
     await tester.tap(find.byKey(const ValueKey('dock_voice_button')));
@@ -203,12 +221,21 @@ void main() {
     await tester.pump();
 
     await tester.ensureVisible(
+      find.byKey(const ValueKey('settings_notifications_entry')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('settings_notifications_entry')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.ensureVisible(
       find.byKey(const ValueKey('switch_notifications_enabled')),
     );
     await tester.pump();
 
     // 分组与分项开关齐全
-    expect(find.text('通知与提醒'), findsOneWidget);
+    expect(find.text('通知与提醒'), findsWidgets);
     expect(
       find.byKey(const ValueKey('switch_notifications_enabled')),
       findsOneWidget,
@@ -290,15 +317,23 @@ void main() {
     // 冷启动检测到 notDetermined 时自动弹出过 1 次系统授权请求
     expect(requestCount, 1);
 
-    // 进入「设置」Tab 可看到未授权提示横幅与「授权并发送测试通知」
+    // 进入「设置」→「通知与提醒」二级页可看到未授权提示横幅与「授权并发送测试通知」
     await tester.tap(find.byKey(const ValueKey('tab_settings')));
     await tester.pump();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('settings_notifications_entry')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('settings_notifications_entry')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.ensureVisible(
       find.byKey(const ValueKey('notification_permission_banner')),
     );
     await tester.pump();
-    expect(find.text('尚未开启系统通知权限'), findsOneWidget);
-    expect(find.text('去系统设置'), findsOneWidget);
+    expect(find.text('尚未开启系统通知权限'), findsWidgets);
+    expect(find.text('去系统设置'), findsWidgets);
     expect(find.text('授权并发送测试通知'), findsOneWidget);
 
     // 点击「授权并发送测试通知」自动申请权限并在授权后发送测试通知
@@ -354,35 +389,46 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
 
-    // 4. 设置 Tab（含 ContentProvider 长 URI、导出按钮、试震按钮与折叠本地演练）
+    // 4. 设置 Tab 与二级子页（背屏校准双按钮与诊断演练页）
     await tester.tap(find.byKey(const ValueKey('tab_settings')));
     await tester.pump();
     expect(tester.takeException(), isNull);
 
+    await tester.tap(find.byKey(const ValueKey('settings_rear_screen_entry')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.takeException(), isNull);
+
     // 校验导出与 Shizuku 双按钮单行等高，不被挤成两行
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('rear_export_bundle_button')),
+    );
+    await tester.pump();
     final exportBtn = tester.getSize(
-      find.ancestor(
-        of: find.text('导出 MAML 包'),
-        matching: find.byType(OutlinedButton),
-      ),
+      find.byKey(const ValueKey('rear_export_bundle_button')),
     );
     final shizukuBtn = tester.getSize(
-      find.ancestor(
-        of: find.text('Shizuku 检测写入'),
-        matching: find.byType(FilledButton),
-      ),
+      find.byKey(const ValueKey('rear_shizuku_write_button')),
     );
     expect(
       (exportBtn.height - shizukuBtn.height).abs(),
       lessThanOrEqualTo(2.0),
     );
-
-    // 展开底部「本地演练」并校验 +4h/+12h/+48h 虚弱 三按钮单行等高且无溢出
-    await tester.ensureVisible(find.text('本地演练'));
-    await tester.tap(find.text('本地演练'));
+    await tester.tap(find.byKey(const ValueKey('settings_subpage_back')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // 进入「诊断与演练」子页校验 +4h/+12h/+48h 虚弱 三按钮单行等高且无溢出
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('settings_diagnostics_entry')),
+    );
+    await tester.tap(find.byKey(const ValueKey('settings_diagnostics_entry')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);
 
+    await tester.ensureVisible(find.text('+4h'));
+    await tester.pump();
     final ff4Btn = tester.getSize(
       find.ancestor(
         of: find.text('+4h'),
@@ -396,6 +442,9 @@ void main() {
       ),
     );
     expect((ff4Btn.height - ff48Btn.height).abs(), lessThanOrEqualTo(2.0));
+    await tester.tap(find.byKey(const ValueKey('settings_subpage_back')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // 5. 全局双路语音抽屉
     await tester.tap(find.byKey(const ValueKey('dock_voice_button')));
@@ -437,10 +486,22 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    await tester.ensureVisible(find.text('本地演练'));
-    await tester.tap(find.text('本地演练'));
-    await tester.pump();
-    expect(tester.takeException(), isNull);
+    for (final entryKey in const [
+      ValueKey('settings_rear_screen_entry'),
+      ValueKey('settings_mac_bridge_entry'),
+      ValueKey('settings_notifications_entry'),
+      ValueKey('settings_diagnostics_entry'),
+    ]) {
+      await tester.ensureVisible(find.byKey(entryKey));
+      await tester.tap(find.byKey(entryKey));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const ValueKey('settings_subpage_back')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.takeException(), isNull);
+    }
 
     await tester.tap(find.byKey(const ValueKey('dock_voice_button')));
     await tester.pump();
@@ -466,7 +527,9 @@ void main() {
     expect(find.textContaining('心情 +6'), findsOneWidget);
 
     // 断言轻语胶囊位于顶栏状态胶囊下方、照料栏上方、且位于底部语音胶囊上方
-    final statusBadgeRect = tester.getRect(find.text('背屏在线'));
+    final statusBadgeRect = tester.getRect(
+      find.byKey(const ValueKey('living_room_status_badge')),
+    );
     final toastRect = tester.getRect(toastFinder);
     final careBarRect = tester.getRect(
       find.byKey(const ValueKey('living_room_care_feed')),

@@ -337,6 +337,27 @@ void main() {
       expect(item.title, 'Codex 等待你拍板');
     });
 
+    test('超长决策标题按小米手环窄屏友好上限截断且保留完整省略号', () {
+      final nowMs = _local(10, 0).millisecondsSinceEpoch;
+      final longTitle = '这是一条非常非常长且超过二十八个字符上限的自动化流水线发布确认标题文本';
+      final decision = _decision(
+        risk: DecisionRiskLevel.low,
+        createdAt: nowMs,
+        expiresAt: nowMs + 3600000,
+        title: longTitle,
+      );
+      final item = NotificationPlanner.buildDecisionNotification(
+        decision: decision,
+        petName: '釉丸',
+        prefs: const NotificationPreferences(),
+        nowMs: nowMs,
+      );
+
+      expect(item, isNotNull);
+      expect(item!.body, contains('…'));
+      expect(item.body, isNot(contains(longTitle)));
+    });
+
     test('过期决策、分项关闭与夜间免打扰抑制即时通知', () {
       final nowMs = _local(23, 30).millisecondsSinceEpoch;
       final high = _decision(createdAt: nowMs, expiresAt: nowMs + 3600000);

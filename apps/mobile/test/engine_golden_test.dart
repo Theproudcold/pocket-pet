@@ -76,6 +76,19 @@ void main() {
         if (expected['expression'] != null) {
           expect(current.expression.wireValue, expected['expression']);
         }
+
+        if (expected['postcardCount'] != null) {
+          expect(current.postcards.length, expected['postcardCount']);
+        }
+
+        if (expected['latestPostcardDestinationId'] != null) {
+          expect(
+            current.postcards.isNotEmpty
+                ? current.postcards.last.destinationId
+                : null,
+            expected['latestPostcardDestinationId'],
+          );
+        }
       });
     }
   });

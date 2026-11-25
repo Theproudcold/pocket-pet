@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "aesthetic": "direction-a-warm-ceramic",
+  "sampleRate": 44100,
+  "channels": 1,
+  "bitDepth": 16,
+  "ceilingDbfs": -6.0,
+  "totalBytes": 430808,
+  "cues": [
+    {
+      "key": "pet_tap",
+      "label": "轻触瓷音",
+      "category": "interaction",
+      "file": "sfx_pet_tap.wav",
+      "durationMs": 130,
+      "bytes": 11510,
+      "peakDbfs": -6.02,
+      "sha256": "d84edf18db00e5da"
+    },
+    {
+      "key": "combo_tick_t2",
+      "label": "连击升温",
+      "category": "interaction",
+      "file": "sfx_combo_tick_t2.wav",
+      "durationMs": 130,
+      "bytes": 11510,
+      "peakDbfs": -6.02,
+      "sha256": "a0aa4f6daa3db467"
+    },
+    {
+      "key": "combo_tick_t3",
+      "label": "琥珀连击",
+      "category": "interaction",
+      "file": "sfx_combo_tick_t3.wav",
+      "durationMs": 140,
+      "bytes": 12392,
+      "peakDbfs": -6.02,
+      "sha256": "5ae1c13af9982c1a"
+    },
+    {
+      "key": "combo_tick_t4",
+      "label": "窑火连击",
+      "category": "interaction",
+      "file": "sfx_combo_tick_t4.wav",
+      "durationMs": 160,
+      "bytes": 14156,
+      "peakDbfs": -6.02,
+      "sha256": "4a87f6fe77a2f786"
+    },
+    {
+      "key": "combo_tick_t5",
+      "label": "满格清响",
+      "category": "interaction",
+      "file": "sfx_combo_tick_t5.wav",
+      "durationMs": 190,
+      "bytes": 16802,
+      "peakDbfs": -6.02,
+      "sha256": "8572547ea32e9ffc"
+    },
+    {
+      "key": "pet_combo",
+      "label": "连戳撒娇",
+      "category": "interaction",
+      "file": "sfx_pet_combo.wav",
+      "durationMs": 250,
+      "bytes": 22094,
+      "peakDbfs": -6.02,
+      "sha256": "87e714ef9ce0f006"
+    },
+    {
+      "key": "care_feed",
+      "label": "喂食满足",
+      "category": "interaction",
+      "file": "sfx_care_feed.wav",
+      "durationMs": 290,
+      "bytes": 25622,
+      "peakDbfs": -6.02,
+      "sha256": "df077103eea7dad5"
+    },
+    {
+      "key": "care_clean",
+      "label": "水釉清洁",
+      "category": "interaction",
+      "file": "sfx_care_clean.wav",
+      "durationMs": 320,
+      "bytes": 28268,
+      "peakDbfs": -6.02,
+      "sha256": "f59d4519d299e34d"
+    },
+    {
+      "key": "coin_drop",
+      "label": "金币落袋",
+      "category": "celebration",
+      "file": "sfx_coin_drop.wav",
+      "durationMs": 340,
+      "bytes": 30032,
+      "peakDbfs": -6.02,
+      "sha256": "d6aac21d09fc8575"
+    },
+    {
+      "key": "hold_tick_light",
+      "label": "蓄力刻度·轻",
+      "category": "decision",
+      "file": "sfx_hold_tick_light.wav",
+      "durationMs": 95,
+      "bytes": 8422,
+      "peakDbfs": -6.02,
+      "sha256": "9bd5702a33c5fc0f"
+    },
+    {
+      "key": "hold_tick_medium",
+      "label": "蓄力刻度·中",
+      "category": "decision",
+      "file": "sfx_hold_tick_medium.wav",
+      "durationMs": 95,
+      "bytes": 8422,
+      "peakDbfs": -6.02,
+      "sha256": "b7bd3bcba845baf9"
+    },
+    {
+      "key": "hold_tick_strong",
+      "label": "蓄力刻度·强",
+      "category": "decision",
+      "file": "sfx_hold_tick_strong.wav",
+      "durationMs": 95,
+      "bytes": 8422,
+      "peakDbfs": -6.02,
+      "sha256": "314bb9eabc7eb8bc"
+    },
+    {
+      "key": "hold_confirm",
+      "label": "高危确认锁定",
+      "category": "decision",
+      "file": "sfx_hold_confirm.wav",
+      "durationMs": 340,
+      "bytes": 30032,
+      "peakDbfs": -6.02,
+      "sha256": "99be840387cb55bb"
+    },
+    {
+      "key": "decision_arrive",
+      "label": "待拍板轻唤",
+      "category": "decision",
+      "file": "sfx_decision_arrive.wav",
+      "durationMs": 380,
+      "bytes": 33560,
+      "peakDbfs": -6.02,
+      "sha256": "78a4ed393a63c44d"
+    },
+    {
+      "key": "decision_high_risk",
+      "label": "高危双叩警示",
+      "category": "decision",
+      "file": "sfx_decision_high_risk.wav",
+      "durationMs": 360,
+      "bytes": 31796,
+      "peakDbfs": -6.02,
+      "sha256": "be00c639a2fa4937"
+    },
+    {
+      "key": "decision_deny",
+      "label": "拒绝与取消",
+      "category": "decision",
+      "file": "sfx_decision_deny.wav",
+      "durationMs": 220,
+      "bytes": 19448,
+      "peakDbfs": -6.02,
+      "sha256": "e5b17b0f61cd19b0"
+    },
+    {
+      "key": "sick_shiver",
+      "label": "虚弱轻颤",
+      "category": "interaction",
+      "file": "sfx_sick_shiver.wav",
+      "durationMs": 270,
+      "bytes": 23858,
+      "peakDbfs": -6.02,
+      "sha256": "b0c6ab5211d5c96b"
+    },
+    {
+      "key": "level_up",
+      "label": "成长晋级清响",
+      "category": "celebration",
+      "file": "sfx_level_up.wav",
+      "durationMs": 820,
+      "bytes": 72368,
+      "peakDbfs": -6.02,
+      "sha256": "2a91f52106ec6116"
+    },
+    {
+      "key": "sync_pulse",
+      "label": "跨端连线握手",
+      "category": "decision",
+      "file": "sfx_sync_pulse.wav",
+      "durationMs": 250,
+      "bytes": 22094,
+      "peakDbfs": -6.02,
+      "sha256": "e10e4e8adefdad8c"
+    }
+  ]
+}

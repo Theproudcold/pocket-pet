@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "hasRivAsset": false,
+  "assetPath": "assets/rive/pet.riv",
+  "artboard": "PetStage",
+  "stateMachine": "PetStateMachine",
+  "sizeBytes": 0,
+  "sha256": "",
+  "importedAt": null,
+  "detectedCoreSymbols": [],
+  "detectedOptionalSymbols": []
+}

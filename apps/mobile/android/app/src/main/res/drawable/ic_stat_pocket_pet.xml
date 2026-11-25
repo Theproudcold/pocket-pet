@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 通知栏单色小图标：侧影团雀（纯白矢量，状态栏 16dp 强鸟形识别） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 协同悬浮微珠 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 15.8,2.15 A 1.45,1.45 0 1,0 15.8,5.05 A 1.45,1.45 0 1,0 15.8,2.15 Z" />
+    <!-- 3/4 侧面团雀剪影（双簇呆毛 + 上扬短尾 + 尖小喙 + 镂空单眼） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M 13.1,6.7 C 12.6,4.8 14.3,4.3 14.8,6.1 C 15.5,5.1 16.6,5.6 15.9,7.0 C 18.0,7.6 19.4,9.2 19.6,11.2 L 21.8,12.1 L 19.7,13.3 C 19.3,17.6 16.0,20.5 11.4,20.5 C 7.5,20.5 5.0,18.4 4.2,15.3 L 2.1,13.2 C 1.8,12.8 2.1,12.1 2.7,12.2 L 5.6,12.7 C 6.6,9.0 9.4,6.7 13.1,6.7 Z M 16.0,9.55 A 1.15,1.15 0 1,0 16.0,11.85 A 1.15,1.15 0 1,0 16.0,9.55 Z" />
+</vector>

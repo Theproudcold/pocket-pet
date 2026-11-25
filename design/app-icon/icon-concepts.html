@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket Pet · 釉丸 App 图标设计方案</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", sans-serif);
+    color: var(--foreground);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 14px);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card.recommended {
+    border-color: rgba(217, 119, 54, 0.55);
+  }
+
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground);
+    letter-spacing: -0.01em;
+  }
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(217, 119, 54, 0.16);
+    color: #D97736;
+    white-space: nowrap;
+  }
+  .badge-muted {
+    background: rgba(128, 128, 128, 0.14);
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+
+  .icon-stage {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 14px 8px;
+    border-radius: 12px;
+    background: radial-gradient(circle at 50% 35%, rgba(128,128,128,0.10), rgba(128,128,128,0.03));
+  }
+  .squircle {
+    width: 128px;
+    height: 128px;
+    border-radius: 29px;
+    overflow: hidden;
+    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+    flex-shrink: 0;
+  }
+  .squircle.light-rim {
+    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(28, 27, 26, 0.08);
+  }
+  .squircle svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.5;
+    margin: 0;
+  }
+
+  .scale-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .sizes {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mini-44 {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.22);
+  }
+  .mini-28 {
+    width: 26px;
+    height: 26px;
+    border-radius: 6.5px;
+    overflow: hidden;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+  }
+  .mini-44 svg, .mini-28 svg { width: 100%; height: 100%; display: block; }
+  .size-note {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: var(--muted-foreground);
+  }
+
+  /* 底部：深浅壁纸实景 + 通知栏单色小图标对照 */
+  .bottom-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .bottom-grid { grid-template-columns: 1fr; }
+  }
+
+  .wallpaper-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .wp {
+    border-radius: 12px;
+    padding: 12px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .wp-light {
+    background: linear-gradient(155deg, #ECE8E1 0%, #DFD8CC 100%);
+    color: #2B2825;
+  }
+  .wp-dark {
+    background: linear-gradient(155deg, #1E1D1C 0%, #0C0B0B 100%);
+    color: #EAE5DC;
+  }
+  .wp-label {
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.72;
+  }
+  .wp-icons {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 6px;
+  }
+  .wp-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .wp-sq {
+    width: 46px;
+    height: 46px;
+    border-radius: 11.5px;
+    overflow: hidden;
+    box-shadow: 0 6px 14px rgba(0,0,0,0.22);
+  }
+  .wp-sq svg { width: 100%; height: 100%; display: block; }
+  .wp-name {
+    font-size: 9.5px;
+    opacity: 0.85;
+  }
+
+  .notif-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .notif-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .notif-opt {
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 6px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .notif-opt.rec {
+    border-color: rgba(217, 119, 54, 0.5);
+  }
+  .notif-pair {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .notif-dark-chip {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #141312;
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notif-amber-chip {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: #D97736;
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notif-opt-name {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .notif-opt-sub {
+    font-size: 9.5px;
+    color: var(--muted-foreground);
+    text-align: center;
+    line-height: 1.3;
+  }
+  .status-bar-mock {
+    background: #141312;
+    color: #F5F3EF;
+    border-radius: 10px;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+  }
+  .status-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+</style>
+</head>
+<body>
+  <!-- 共享 SVG 渐变定义 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <!-- 方案 A：墨窑黑曜石底 + 背屏白瓷釉丸 -->
+      <radialGradient id="bg_obsidian" cx="42%" cy="24%" r="82%">
+        <stop offset="0%" stop-color="#2A2724"/>
+        <stop offset="52%" stop-color="#171514"/>
+        <stop offset="100%" stop-color="#090808"/>
+      </radialGradient>
+      <radialGradient id="aura_obsidian" cx="50%" cy="46%" r="48%">
+        <stop offset="0%" stop-color="#F2C89B" stop-opacity="0.22"/>
+        <stop offset="55%" stop-color="#D97736" stop-opacity="0.06"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="floor_obsidian" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#E39D63" stop-opacity="0.30"/>
+        <stop offset="68%" stop-color="#D97736" stop-opacity="0.07"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="body_dark" cx="32%" cy="21%" r="76%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="44%" stop-color="#F2EDE5"/>
+        <stop offset="78%" stop-color="#C6BDB0"/>
+        <stop offset="100%" stop-color="#7B7166"/>
+      </radialGradient>
+      <radialGradient id="wing_dark" cx="32%" cy="24%" r="76%">
+        <stop offset="0%" stop-color="#F7F3EC"/>
+        <stop offset="62%" stop-color="#CFC6B9"/>
+        <stop offset="100%" stop-color="#857B70"/>
+      </radialGradient>
+      <radialGradient id="tail_dark" cx="30%" cy="30%" r="76%">
+        <stop offset="0%" stop-color="#CFC6B9"/>
+        <stop offset="100%" stop-color="#6E655C"/>
+      </radialGradient>
+
+      <!-- 方案 B：瓷白日光底 + 主屏白瓷釉丸 -->
+      <linearGradient id="bg_porcelain" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FBF9F5"/>
+        <stop offset="58%" stop-color="#F3EFE8"/>
+        <stop offset="100%" stop-color="#E4DDD2"/>
+      </linearGradient>
+      <radialGradient id="halo_porcelain" cx="46%" cy="34%" r="56%">
+        <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+        <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="shadow_porcelain" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#7D7061" stop-opacity="0.34"/>
+        <stop offset="62%" stop-color="#7D7061" stop-opacity="0.10"/>
+        <stop offset="100%" stop-color="#7D7061" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="body_light" cx="34%" cy="22%" r="75%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="48%" stop-color="#F9F6F0"/>
+        <stop offset="82%" stop-color="#E3DBD0"/>
+        <stop offset="100%" stop-color="#C2B6A7"/>
+      </radialGradient>
+      <radialGradient id="wing_light" cx="32%" cy="24%" r="76%">
+        <stop offset="0%" stop-color="#FCFBF8"/>
+        <stop offset="60%" stop-color="#E9E1D5"/>
+        <stop offset="100%" stop-color="#C8BCAC"/>
+      </radialGradient>
+      <radialGradient id="tail_light" cx="30%" cy="30%" r="76%">
+        <stop offset="0%" stop-color="#E5DDD1"/>
+        <stop offset="100%" stop-color="#B7A896"/>
+      </radialGradient>
+
+      <!-- 方案 C：暖琥珀窑印底 -->
+      <linearGradient id="bg_amber" x1="12%" y1="4%" x2="88%" y2="96%">
+        <stop offset="0%" stop-color="#E79350"/>
+        <stop offset="52%" stop-color="#D97736"/>
+        <stop offset="100%" stop-color="#AE511A"/>
+      </linearGradient>
+      <radialGradient id="halo_amber" cx="38%" cy="26%" r="64%">
+        <stop offset="0%" stop-color="#FFE0BC" stop-opacity="0.36"/>
+        <stop offset="65%" stop-color="#D97736" stop-opacity="0"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="shadow_amber" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#6B2B07" stop-opacity="0.34"/>
+        <stop offset="65%" stop-color="#6B2B07" stop-opacity="0.08"/>
+        <stop offset="100%" stop-color="#6B2B07" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="body_amber_white" cx="34%" cy="22%" r="76%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="54%" stop-color="#FAF6EE"/>
+        <stop offset="86%" stop-color="#EADFD0"/>
+        <stop offset="100%" stop-color="#D2C0AA"/>
+      </radialGradient>
+
+      <!-- 共用部件：黑曜石眼、琥珀喙、悬浮微珠、腮红 -->
+      <radialGradient id="eye_grad" cx="34%" cy="28%" r="68%">
+        <stop offset="0%" stop-color="#47413E"/>
+        <stop offset="55%" stop-color="#171514"/>
+        <stop offset="100%" stop-color="#050404"/>
+      </radialGradient>
+      <radialGradient id="beak_grad" cx="32%" cy="28%" r="70%">
+        <stop offset="0%" stop-color="#FAD09A"/>
+        <stop offset="52%" stop-color="#D97736"/>
+        <stop offset="100%" stop-color="#9A4B19"/>
+      </radialGradient>
+      <radialGradient id="orb_grad" cx="32%" cy="26%" r="72%">
+        <stop offset="0%" stop-color="#FFE8C7"/>
+        <stop offset="48%" stop-color="#E5863C"/>
+        <stop offset="100%" stop-color="#9E4815"/>
+      </radialGradient>
+      <radialGradient id="orb_glow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F29B52" stop-opacity="0.54"/>
+        <stop offset="56%" stop-color="#D97736" stop-opacity="0.16"/>
+        <stop offset="100%" stop-color="#D97736" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="crown_glow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F6B06B" stop-opacity="0.42"/>
+        <stop offset="55%" stop-color="#E58B42" stop-opacity="0.14"/>
+        <stop offset="100%" stop-color="#E58B42" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="blush_grad" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#E4967E" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#E4967E" stop-opacity="0"/>
+      </radialGradient>
+
+      <!-- 可复用图标 Symbol：方案 A -->
+      <g id="icon_a">
+        <rect width="256" height="256" fill="url(#bg_obsidian)"/>
+        <ellipse cx="128" cy="130" rx="108" ry="96" fill="url(#aura_obsidian)"/>
+        <ellipse cx="128" cy="204" rx="68" ry="14" fill="url(#floor_obsidian)"/>
+        <g transform="translate(128, 138) scale(1.16)">
+          <!-- 协同悬浮琥珀微珠 -->
+          <circle cx="1" cy="-83" r="24" fill="url(#orb_glow)"/>
+          <circle cx="1" cy="-83" r="7.4" fill="url(#orb_grad)"/>
+          <ellipse cx="-1" cy="-85.4" rx="2.3" ry="1.2" fill="#FFF4E2" fill-opacity="0.9" transform="rotate(-20 -1 -85.4)"/>
+          <!-- 短尾与双簇呆毛 -->
+          <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#tail_dark)"/>
+          <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#body_dark)"/>
+          <!-- 白瓷主身 -->
+          <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#body_dark)"/>
+          <!-- 头顶琥珀微光柔化映照 + 轮廓光弧 -->
+          <ellipse cx="1" cy="-44" rx="26" ry="11" fill="url(#crown_glow)"/>
+          <path d="M -53 -6 C -51 -38 -29 -54 0 -54 C 24 -54 44 -42 51 -20" fill="none" stroke="#FFF6EA" stroke-opacity="0.42" stroke-width="2.2" stroke-linecap="round"/>
+          <ellipse cx="-18" cy="-35" rx="22" ry="8" fill="#FFFFFF" fill-opacity="0.56" transform="rotate(-16 -18 -35)"/>
+          <!-- 短翼 -->
+          <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#wing_dark)"/>
+          <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#wing_dark)"/>
+          <!-- 腮红、黑曜石双眸、暖琥珀小喙 -->
+          <ellipse cx="-30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+          <ellipse cx="30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+          <circle cx="-21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+          <circle cx="-23.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+          <circle cx="-18.7" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+          <circle cx="21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+          <circle cx="18.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+          <circle cx="23.3" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+          <path d="M -7.8 -1.5 C -4 -6.2 4 -6.2 7.8 -1.5 C 5.2 5 2 7 0 7 C -2 7 -5.2 5 -7.8 -1.5 Z" fill="url(#beak_grad)"/>
+          <ellipse cx="-2" cy="-2.2" rx="2.4" ry="1.1" fill="#FFE8C8" fill-opacity="0.78"/>
+        </g>
+      </g>
+
+      <!-- 可复用图标 Symbol：方案 B -->
+      <g id="icon_b">
+        <rect width="256" height="256" fill="url(#bg_porcelain)"/>
+        <circle cx="128" cy="122" r="108" fill="url(#halo_porcelain)"/>
+        <ellipse cx="128" cy="204" rx="68" ry="13" fill="url(#shadow_porcelain)"/>
+        <g transform="translate(128, 138) scale(1.16)">
+          <circle cx="1" cy="-83" r="20" fill="url(#orb_glow)" opacity="0.7"/>
+          <circle cx="1" cy="-83" r="7.4" fill="url(#orb_grad)"/>
+          <ellipse cx="-1" cy="-85.4" rx="2.3" ry="1.2" fill="#FFF4E2" fill-opacity="0.92" transform="rotate(-20 -1 -85.4)"/>
+          <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#tail_light)"/>
+          <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#body_light)"/>
+          <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#body_light)"/>
+          <ellipse cx="-18" cy="-36" rx="23" ry="8.5" fill="#FFFFFF" fill-opacity="0.88" transform="rotate(-16 -18 -36)"/>
+          <path d="M -32 42 Q 0 52 32 42" fill="none" stroke="#FFF4E4" stroke-opacity="0.58" stroke-width="5" stroke-linecap="round"/>
+          <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#wing_light)"/>
+          <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#wing_light)"/>
+          <ellipse cx="-30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+          <ellipse cx="30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+          <circle cx="-21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+          <circle cx="-23.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+          <circle cx="-18.7" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+          <circle cx="21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+          <circle cx="18.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+          <circle cx="23.3" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+          <path d="M -7.8 -1.5 C -4 -6.2 4 -6.2 7.8 -1.5 C 5.2 5 2 7 0 7 C -2 7 -5.2 5 -7.8 -1.5 Z" fill="url(#beak_grad)"/>
+          <ellipse cx="-2" cy="-2.2" rx="2.4" ry="1.1" fill="#FFE8C8" fill-opacity="0.78"/>
+        </g>
+      </g>
+
+      <!-- 可复用图标 Symbol：方案 C -->
+      <g id="icon_c">
+        <rect width="256" height="256" fill="url(#bg_amber)"/>
+        <circle cx="104" cy="78" r="134" fill="url(#halo_amber)"/>
+        <ellipse cx="128" cy="206" rx="68" ry="14" fill="url(#shadow_amber)"/>
+        <g transform="translate(128, 138) scale(1.20)">
+          <!-- 极简珍珠白光珠 -->
+          <circle cx="0" cy="-81" r="17" fill="#FFF2DF" fill-opacity="0.22"/>
+          <circle cx="0" cy="-81" r="6.8" fill="#FFF8EE"/>
+          <!-- 简洁团雀主体 -->
+          <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#body_amber_white)"/>
+          <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#body_amber_white)"/>
+          <ellipse cx="-18" cy="-36" rx="22" ry="8" fill="#FFFFFF" fill-opacity="0.86" transform="rotate(-16 -18 -36)"/>
+          <path d="M -46 -4 C -61 6 -60 30 -42 34 C -35 34 -34 18 -38 4 Z" fill="url(#body_amber_white)"/>
+          <path d="M 46 -4 C 61 6 60 30 42 34 C 35 34 34 18 38 4 Z" fill="url(#body_amber_white)"/>
+          <circle cx="-21" cy="-6" r="8.0" fill="url(#eye_grad)"/>
+          <circle cx="-23.6" cy="-8.8" r="2.7" fill="#FFFFFF" fill-opacity="0.96"/>
+          <circle cx="21" cy="-6" r="8.0" fill="url(#eye_grad)"/>
+          <circle cx="18.4" cy="-8.8" r="2.7" fill="#FFFFFF" fill-opacity="0.96"/>
+          <path d="M -8 -1.5 C -4 -6.4 4 -6.4 8 -1.5 C 5.3 5.2 2 7.2 0 7.2 C -2 7.2 -5.3 5.2 -8 -1.5 Z" fill="url(#beak_grad)"/>
+        </g>
+      </g>
+
+      <!-- 通知栏小图标 1：侧面灵动团雀剪影（强鸟形识别，推荐） -->
+      <g id="notif_opt_1">
+        <!-- 悬浮微珠 -->
+        <circle cx="15.8" cy="3.6" r="1.45" fill="currentColor"/>
+        <!-- 3/4 侧面圆润团雀：圆胸脯 + 上扬翘尾 + 尖小喙 + 呆毛 + 镂空单眼 -->
+        <path fill="currentColor" fill-rule="evenodd" d="
+          M 13.1 6.7
+          C 12.6 4.8 14.3 4.3 14.8 6.1
+          C 15.5 5.1 16.6 5.6 15.9 7.0
+          C 18.0 7.6 19.4 9.2 19.6 11.2
+          L 21.8 12.1 L 19.7 13.3
+          C 19.3 17.6 16.0 20.5 11.4 20.5
+          C 7.5 20.5 5.0 18.4 4.2 15.3
+          L 2.1 13.2 C 1.8 12.8 2.1 12.1 2.7 12.2 L 5.6 12.7
+          C 6.6 9.0 9.4 6.7 13.1 6.7 Z
+          M 16.0 10.7 A 1.15 1.15 0 1 0 16.0 10.69 Z
+        "/>
+      </g>
+
+      <!-- 通知栏小图标 2：AOD 同源极简线稿（通透轻盈） -->
+      <g id="notif_opt_2">
+        <!-- 悬浮微珠 -->
+        <circle cx="12" cy="3.3" r="1.35" fill="currentColor"/>
+        <!-- 极简釉丸轮廓（含双簇呆毛 + 微翘小尾） -->
+        <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="
+          M 10.4 7.5 C 9.8 5.7 11.4 5.3 12.0 6.9 C 12.7 5.7 13.9 6.2 13.3 7.6
+          C 16.8 8.0 19.2 10.5 19.2 14.3 C 19.2 18.1 16.4 20.4 12.0 20.4
+          C 7.6 20.4 4.8 18.1 4.8 14.3 C 4.8 10.5 7.1 8.0 10.4 7.5 Z
+        "/>
+        <!-- 极简微翘短尾 -->
+        <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M 19.1 15.8 L 21.6 13.9"/>
+        <!-- 灵动双眼 + 小喙 -->
+        <circle cx="9.2" cy="13.4" r="1.15" fill="currentColor"/>
+        <circle cx="14.8" cy="13.4" r="1.15" fill="currentColor"/>
+        <path fill="currentColor" d="M 10.9 14.9 L 13.1 14.9 L 12.0 16.4 Z"/>
+      </g>
+
+      <!-- 通知栏小图标 3：极简弯月笑眼线稿（治愈极简） -->
+      <g id="notif_opt_3">
+        <!-- 悬浮微珠 -->
+        <circle cx="12" cy="3.2" r="1.35" fill="currentColor"/>
+        <!-- 极简圆雀轮廓 -->
+        <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="
+          M 10.5 7.5 C 9.9 5.7 11.4 5.3 12.0 6.9 C 12.7 5.7 13.9 6.2 13.3 7.6
+          C 16.8 8.0 19.2 10.5 19.2 14.3 C 19.2 18.1 16.4 20.4 12.0 20.4
+          C 7.6 20.4 4.8 18.1 4.8 14.3 C 4.8 10.5 7.1 8.0 10.5 7.5 Z
+        "/>
+        <!-- 弯月笑眼 + 菱形小喙 -->
+        <path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" d="M 7.8 13.8 Q 9.2 12.2 10.6 13.8"/>
+        <path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" d="M 13.4 13.8 Q 14.8 12.2 16.2 13.8"/>
+        <path fill="currentColor" d="M 11.1 15.2 L 12.9 15.2 L 12.0 16.5 Z"/>
+      </g>
+    </defs>
+  </svg>
+
+  <!-- 三套核心图标候选 -->
+  <div class="grid">
+    <!-- 方案 A -->
+    <div class="card recommended">
+      <div class="card-head">
+        <span class="card-title">方案 A · 墨窑琥珀</span>
+        <span class="badge">推荐</span>
+      </div>
+      <div class="icon-stage">
+        <div class="squircle">
+          <svg viewBox="0 0 256 256"><use href="#icon_a"/></svg>
+        </div>
+      </div>
+      <p class="desc">呼应小米 17 Pro 纯黑妙享背屏。黑曜石棚拍底 + 白瓷轮廓光 + 悬浮琥珀微珠，深浅桌面壁纸均有顶级对比度与硬件辨识度。</p>
+      <div class="scale-row">
+        <div class="sizes">
+          <div class="mini-44"><svg viewBox="0 0 256 256"><use href="#icon_a"/></svg></div>
+          <div class="mini-28"><svg viewBox="0 0 256 256"><use href="#icon_a"/></svg></div>
+        </div>
+        <span class="size-note">#171514 + #D97736</span>
+      </div>
+    </div>
+
+    <!-- 方案 B -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">方案 B · 瓷白日光</span>
+        <span class="badge badge-muted">温润日常</span>
+      </div>
+      <div class="icon-stage">
+        <div class="squircle light-rim">
+          <svg viewBox="0 0 256 256"><use href="#icon_b"/></svg>
+        </div>
+      </div>
+      <p class="desc">呼应主屏瓷白大留白画布。柔光箱瓷白底 + 温润接地影 + 暖琥珀小喙，干净治愈，点开 App 视觉过渡浑然一体。</p>
+      <div class="scale-row">
+        <div class="sizes">
+          <div class="mini-44"><svg viewBox="0 0 256 256"><use href="#icon_b"/></svg></div>
+          <div class="mini-28"><svg viewBox="0 0 256 256"><use href="#icon_b"/></svg></div>
+        </div>
+        <span class="size-note">#F7F6F2 + #D97736</span>
+      </div>
+    </div>
+
+    <!-- 方案 C -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">方案 C · 暖琥珀窑印</span>
+        <span class="badge badge-muted">极高识别</span>
+      </div>
+      <div class="icon-stage">
+        <div class="squircle">
+          <svg viewBox="0 0 256 256"><use href="#icon_c"/></svg>
+        </div>
+      </div>
+      <p class="desc">以品牌唯一强调色暖琥珀陶釉铺底，白瓷釉丸极简居中，在图标密集的桌面或文件夹缩略图里一秒跳脱。</p>
+      <div class="scale-row">
+        <div class="sizes">
+          <div class="mini-44"><svg viewBox="0 0 256 256"><use href="#icon_c"/></svg></div>
+          <div class="mini-28"><svg viewBox="0 0 256 256"><use href="#icon_c"/></svg></div>
+        </div>
+        <span class="size-note">#D97736 + #FAF6EE</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部对照：深浅壁纸实装 + Android 通知栏单色小图标 -->
+  <div class="bottom-grid">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">桌面深浅壁纸实景对照</span>
+        <span class="size-note">Android Adaptive / iOS Squircle</span>
+      </div>
+      <div class="wallpaper-pair">
+        <div class="wp wp-light">
+          <span class="wp-label">浅色壁纸</span>
+          <div class="wp-icons">
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_a"/></svg></div><span class="wp-name">A 墨窑</span></div>
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_b"/></svg></div><span class="wp-name">B 瓷白</span></div>
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_c"/></svg></div><span class="wp-name">C 琥珀</span></div>
+          </div>
+        </div>
+        <div class="wp wp-dark">
+          <span class="wp-label">深色壁纸</span>
+          <div class="wp-icons">
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_a"/></svg></div><span class="wp-name">A 墨窑</span></div>
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_b"/></svg></div><span class="wp-name">B 瓷白</span></div>
+            <div class="wp-item"><div class="wp-sq"><svg viewBox="0 0 256 256"><use href="#icon_c"/></svg></div><span class="wp-name">C 琥珀</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card notif-box">
+      <div class="card-head">
+        <span class="card-title">配套 · 通知栏单色小图标（3 选 1）</span>
+        <span class="size-note">24dp Vector</span>
+      </div>
+      <div class="notif-options">
+        <div class="notif-opt rec">
+          <div class="notif-pair">
+            <div class="notif-dark-chip"><svg width="18" height="18" viewBox="0 0 24 24"><use href="#notif_opt_1"/></svg></div>
+            <div class="notif-amber-chip"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#notif_opt_1"/></svg></div>
+          </div>
+          <span class="notif-opt-name">1 · 侧影团雀</span>
+          <span class="notif-opt-sub">强鸟形剪影</span>
+        </div>
+        <div class="notif-opt">
+          <div class="notif-pair">
+            <div class="notif-dark-chip"><svg width="18" height="18" viewBox="0 0 24 24"><use href="#notif_opt_2"/></svg></div>
+            <div class="notif-amber-chip"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#notif_opt_2"/></svg></div>
+          </div>
+          <span class="notif-opt-name">2 · AOD 线稿</span>
+          <span class="notif-opt-sub">正面轻盈轮廓</span>
+        </div>
+        <div class="notif-opt">
+          <div class="notif-pair">
+            <div class="notif-dark-chip"><svg width="18" height="18" viewBox="0 0 24 24"><use href="#notif_opt_3"/></svg></div>
+            <div class="notif-amber-chip"><svg width="17" height="17" viewBox="0 0 24 24"><use href="#notif_opt_3"/></svg></div>
+          </div>
+          <span class="notif-opt-name">3 · 弯月笑眼</span>
+          <span class="notif-opt-sub">极简治愈线条</span>
+        </div>
+      </div>
+      <div class="status-bar-mock">
+        <div class="status-left">
+          <span>23:20</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" style="color:#FFFFFF"><use href="#notif_opt_1"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" style="color:#FFFFFF;opacity:0.75"><use href="#notif_opt_2"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" style="color:#FFFFFF;opacity:0.75"><use href="#notif_opt_3"/></svg>
+        </div>
+        <span style="opacity:0.65">5G · 94%</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

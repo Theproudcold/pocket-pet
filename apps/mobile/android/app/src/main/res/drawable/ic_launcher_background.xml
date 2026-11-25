@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive Icon 墨窑黑曜石背景层（呼应小米 17 Pro 纯黑背屏棚拍质感） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:type="radial"
+        android:centerX="0.42"
+        android:centerY="0.24"
+        android:gradientRadius="85%p"
+        android:startColor="#FF2A2724"
+        android:centerColor="#FF171514"
+        android:endColor="#FF090808" />
+</shape>

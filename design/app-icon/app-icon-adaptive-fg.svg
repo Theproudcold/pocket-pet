@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <!-- Android Adaptive Icon 前景层（主体严格约束在 108dp 中央 66dp 安全区内，防各种桌面形状裁切） -->
+  <defs>
+    <radialGradient id="aura_obsidian" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#F2C89B" stop-opacity="0.22"/>
+      <stop offset="58%" stop-color="#D97736" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="floor_obsidian" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E39D63" stop-opacity="0.30"/>
+      <stop offset="68%" stop-color="#D97736" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="body_dark" cx="32%" cy="21%" r="76%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="44%" stop-color="#F2EDE5"/>
+      <stop offset="78%" stop-color="#C6BDB0"/>
+      <stop offset="100%" stop-color="#7B7166"/>
+    </radialGradient>
+    <radialGradient id="wing_dark" cx="32%" cy="24%" r="76%">
+      <stop offset="0%" stop-color="#F7F3EC"/>
+      <stop offset="62%" stop-color="#CFC6B9"/>
+      <stop offset="100%" stop-color="#857B70"/>
+    </radialGradient>
+    <radialGradient id="tail_dark" cx="30%" cy="30%" r="76%">
+      <stop offset="0%" stop-color="#CFC6B9"/>
+      <stop offset="100%" stop-color="#6E655C"/>
+    </radialGradient>
+    <radialGradient id="eye_grad" cx="34%" cy="28%" r="68%">
+      <stop offset="0%" stop-color="#47413E"/>
+      <stop offset="55%" stop-color="#171514"/>
+      <stop offset="100%" stop-color="#050404"/>
+    </radialGradient>
+    <radialGradient id="beak_grad" cx="32%" cy="28%" r="70%">
+      <stop offset="0%" stop-color="#FAD09A"/>
+      <stop offset="52%" stop-color="#D97736"/>
+      <stop offset="100%" stop-color="#9A4B19"/>
+    </radialGradient>
+    <radialGradient id="orb_grad" cx="32%" cy="26%" r="72%">
+      <stop offset="0%" stop-color="#FFE8C7"/>
+      <stop offset="48%" stop-color="#E5863C"/>
+      <stop offset="100%" stop-color="#9E4815"/>
+    </radialGradient>
+    <radialGradient id="orb_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F29B52" stop-opacity="0.54"/>
+      <stop offset="56%" stop-color="#D97736" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#D97736" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="crown_glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F6B06B" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#E58B42" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#E58B42" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blush_grad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E4967E" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#E4967E" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <ellipse cx="128" cy="130" rx="84" ry="74" fill="url(#aura_obsidian)"/>
+  <ellipse cx="128" cy="181" rx="50" ry="10" fill="url(#floor_obsidian)"/>
+
+  <g transform="translate(128, 134) scale(0.84)">
+    <circle cx="1" cy="-83" r="24" fill="url(#orb_glow)"/>
+    <circle cx="1" cy="-83" r="7.4" fill="url(#orb_grad)"/>
+    <ellipse cx="-1" cy="-85.4" rx="2.3" ry="1.2" fill="#FFF4E2" fill-opacity="0.9" transform="rotate(-20 -1 -85.4)"/>
+    <path d="M 38 22 C 62 18 72 4 64 -4 C 55 -10 42 4 32 10 Z" fill="url(#tail_dark)"/>
+    <path d="M -9 -52 C -15 -69 -1 -73 4 -58 C 10 -68 19 -62 12 -50 Z" fill="url(#body_dark)"/>
+    <path d="M -56 4 C -56 -38 -32 -56 0 -56 C 32 -56 56 -38 56 4 C 56 40 34 54 0 54 C -34 54 -56 40 -56 4 Z" fill="url(#body_dark)"/>
+    <ellipse cx="1" cy="-44" rx="26" ry="11" fill="url(#crown_glow)"/>
+    <path d="M -53 -6 C -51 -38 -29 -54 0 -54 C 24 -54 44 -42 51 -20" fill="none" stroke="#FFF6EA" stroke-opacity="0.42" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="-18" cy="-35" rx="22" ry="8" fill="#FFFFFF" fill-opacity="0.56" transform="rotate(-16 -18 -35)"/>
+    <path d="M -47 -6 C -64 4 -64 30 -44 34 C -36 34 -34 18 -38 4 Z" fill="url(#wing_dark)"/>
+    <path d="M 47 -6 C 64 4 64 30 44 34 C 36 34 34 18 38 4 Z" fill="url(#wing_dark)"/>
+    <ellipse cx="-30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+    <ellipse cx="30" cy="4" rx="12" ry="7.5" fill="url(#blush_grad)"/>
+    <circle cx="-21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+    <circle cx="-23.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+    <circle cx="-18.7" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+    <circle cx="21" cy="-6" r="7.8" fill="url(#eye_grad)"/>
+    <circle cx="18.5" cy="-8.7" r="2.6" fill="#FFFFFF" fill-opacity="0.96"/>
+    <circle cx="23.3" cy="-3.5" r="1.0" fill="#FFFFFF" fill-opacity="0.52"/>
+    <path d="M -7.8 -1.5 C -4 -6.2 4 -6.2 7.8 -1.5 C 5.2 5 2 7 0 7 C -2 7 -5.2 5 -7.8 -1.5 Z" fill="url(#beak_grad)"/>
+    <ellipse cx="-2" cy="-2.2" rx="2.4" ry="1.1" fill="#FFE8C8" fill-opacity="0.78"/>
+  </g>
+</svg>

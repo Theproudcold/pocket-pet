@@ -39,6 +39,20 @@ android {
     }
 }
 
+dependencies {
+    // 可选接入小米穿戴互联 SDK（xms-wearable-lib*.aar）：
+    // 存在 AAR 时自动编入 APK 启用 XmsInterconnectTransport；缺失时零报错自动降级为 StubBandTransport。
+    val xmsWearableAars = fileTree("libs") {
+        include("xms-wearable-lib*.aar")
+    }
+    if (!xmsWearableAars.isEmpty) {
+        implementation(xmsWearableAars)
+    }
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+
 flutter {
     source = "../.."
 }

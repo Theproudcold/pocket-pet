@@ -25,22 +25,25 @@ object RearScreenPackageExporter {
     private const val ACTION_MIUI_REAR_SETTING = "miui.intent.action.rearscreen_setting"
     private const val ACTION_MIUI_AI_REAR_LIST = "miui.intent.action.AI_REAR_WALLPAPER_LIST"
 
-    fun isShizukuInstalled(context: Context): Boolean {
+    fun isPackageInstalled(context: Context, packageName: String): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(
-                    SHIZUKU_PACKAGE,
+                    packageName,
                     PackageManager.PackageInfoFlags.of(0)
                 )
             } else {
                 @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+                context.packageManager.getPackageInfo(packageName, 0)
             }
             true
         } catch (_: Exception) {
             false
         }
     }
+
+    fun isShizukuInstalled(context: Context): Boolean =
+        isPackageInstalled(context, SHIZUKU_PACKAGE)
 
     /** 一键跳转小米妙享背屏设置页（优先主入口，回退 AI 壁纸列表） */
     fun openRearScreenSettings(context: Context): Boolean {
@@ -64,9 +67,10 @@ object RearScreenPackageExporter {
         preferShizuku: Boolean,
         manifestXml: String,
         indexHtml: String,
-        calibrationJson: String
+        calibrationJson: String,
+        rivAssetBytes: ByteArray? = null
     ): Map<String, Any> {
-        val zipBytes = buildRearScreenZipBytes(manifestXml, indexHtml)
+        val zipBytes = buildRearScreenZipBytes(manifestXml, indexHtml, rivAssetBytes)
         val exportOk = writeBundleToDownloads(
             context = context,
             rearscreenZipBytes = zipBytes,
@@ -82,21 +86,22 @@ object RearScreenPackageExporter {
         }
 
         val sizeKb = String.format("%.1f", zipBytes.size / 1024.0)
+        val zipOutputPath = "$RELATIVE_EXPORT_DIR/rearscreen.zip"
         if (preferShizuku) {
             val installed = isShizukuInstalled(context)
             return if (installed) {
                 mapOf(
                     "success" to true,
                     "channel" to "shizuku_staged",
-                    "outputPath" to "$RELATIVE_EXPORT_DIR/rearscreen",
-                    "message" to "已检测到 Shizuku，背屏包 rearscreen（$sizeKb KB）已导出；覆盖至 .ai_wallpaper/maml/<id>/rearscreen 后点下方按钮直达妙享背屏应用。"
+                    "outputPath" to zipOutputPath,
+                    "message" to "已检测到 Shizuku，背屏包 rearscreen.zip（$sizeKb KB）已导出；覆盖重命名为 .ai_wallpaper/maml/<id>/rearscreen 后点下方按钮直达妙享背屏应用。"
                 )
             } else {
                 mapOf(
                     "success" to true,
                     "channel" to "download_fallback",
-                    "outputPath" to "$RELATIVE_EXPORT_DIR/rearscreen",
-                    "message" to "未检测到 Shizuku，已导出标准背屏包 rearscreen（$sizeKb KB）至 $RELATIVE_EXPORT_DIR/；覆盖 AI 壁纸槽位后即可直接跳转应用。"
+                    "outputPath" to zipOutputPath,
+                    "message" to "未检测到 Shizuku，已导出标准背屏包 rearscreen.zip（$sizeKb KB）至 $RELATIVE_EXPORT_DIR/；按同目录 DEPLOY_STEPS.txt 覆盖 AI 壁纸槽位即可上屏。"
                 )
             }
         }
@@ -104,13 +109,17 @@ object RearScreenPackageExporter {
         return mapOf(
             "success" to true,
             "channel" to "download",
-            "outputPath" to "$RELATIVE_EXPORT_DIR/rearscreen",
-            "message" to "标准背屏包 rearscreen（$sizeKb KB，内含 manifest.xml 与 web/index.html）已导出至 $RELATIVE_EXPORT_DIR/。"
+            "outputPath" to zipOutputPath,
+            "message" to "标准背屏包 rearscreen.zip（$sizeKb KB，内含 manifest.xml 与 web/index.html）及上屏指引已导出至 $RELATIVE_EXPORT_DIR/。"
         )
     }
 
-    /** 按真机实测通过的 ZIP 规范构建无后缀 rearscreen 压缩包 */
-    private fun buildRearScreenZipBytes(manifestXml: String, indexHtml: String): ByteArray {
+    /** 按真机实测通过的 ZIP 规范构建无后缀 rearscreen 压缩包（含可选 web/pet.riv，web/ 文件数始终 <= 2） */
+    private fun buildRearScreenZipBytes(
+        manifestXml: String,
+        indexHtml: String,
+        rivAssetBytes: ByteArray? = null
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zos ->
             // 保留 etc/ 目录项，满足 HyperOS ThemeZipUtils extractFolderFromZip 校验
@@ -119,6 +128,12 @@ object RearScreenPackageExporter {
 
             putTextEntry(zos, "manifest.xml", manifestXml)
             putTextEntry(zos, "web/index.html", indexHtml)
+            if (rivAssetBytes != null && rivAssetBytes.isNotEmpty()) {
+                val entry = ZipEntry("web/pet.riv")
+                zos.putNextEntry(entry)
+                zos.write(rivAssetBytes)
+                zos.closeEntry()
+            }
             putTextEntry(
                 zos,
                 "strings/strings.xml",
@@ -162,6 +177,19 @@ object RearScreenPackageExporter {
                 "calibration.json",
                 "application/json",
                 calibrationJson.toByteArray(Charsets.UTF_8)
+            )
+            val stepsText = """
+                Pocket Pet 小米 17 Pro 妙享背屏免 Root 上屏步骤：
+                1. 在手机「设置 -> 妙享背屏 -> AI 动态壁纸」生成任意一张系统 AI 壁纸。
+                2. 将本目录下的 rearscreen.zip 复制并重命名为无后缀文件 rearscreen，覆盖至：
+                   Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml/<槽位ID>/rearscreen
+                3. 返回 Pocket Pet 点击「直达小米妙享背屏设置页」，重新选中该壁纸即可生效。
+            """.trimIndent()
+            writeSingleBinaryFile(
+                context,
+                "DEPLOY_STEPS.txt",
+                "text/plain",
+                stepsText.toByteArray(Charsets.UTF_8)
             )
             true
         } catch (_: Exception) {

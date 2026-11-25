@@ -3,15 +3,10 @@ package com.pocketpet.pocket_pet_mobile
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.content.UriMatcher
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
 
 /**
  * Pocket Pet 自有 ContentProvider（零外部中间件，替代第三方 UriRoute）。
@@ -23,7 +18,6 @@ import java.util.concurrent.Executors
 class PocketPetContentProvider : ContentProvider() {
 
     private lateinit var dbHelper: PocketPetDatabaseHelper
-    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
@@ -44,9 +38,9 @@ class PocketPetContentProvider : ContentProvider() {
                 val cursor = MatrixCursor(arrayOf("snapshot_json", "updated_at"))
                 val latest = dbHelper.readLatestSnapshot()
                 if (latest != null) {
-                    cursor.addRow(arrayOf(latest.first, latest.second))
+                    cursor.addRow(arrayOf<Any>(latest.first, latest.second))
                 } else {
-                    cursor.addRow(arrayOf("{}", 0L))
+                    cursor.addRow(arrayOf<Any>("{}", 0L))
                 }
                 cursor.setNotificationUri(ctx.contentResolver, STATE_URI)
                 cursor
@@ -97,53 +91,12 @@ class PocketPetContentProvider : ContentProvider() {
     }
 
     private fun handleRearAction(context: Context, actionType: String, payloadJson: String): Long {
-        val now = System.currentTimeMillis()
-        val rowId = dbHelper.enqueueRearAction(actionType, payloadJson, now)
-        context.contentResolver.notifyChange(STATE_URI, null)
-
-        // 若主屏 App 进程处于活跃/后台保活状态，立即通过包内广播通知 Flutter 实时合并动作并刷新权威快照
-        val syncIntent = Intent(ACTION_REAR_ACTION_ENQUEUED).apply {
-            setPackage(context.packageName)
-            putExtra(EXTRA_ACTION_TYPE, actionType)
-        }
-        context.sendBroadcast(syncIntent)
-
-        // 决策拍板动作无需等待拉起 Flutter UI，直接由原生轻 HTTP 客户端异步回传 Mac 桥接服务
-        if (actionType == "resolve_decision") {
-            forwardDecisionCallbackAsync(context, payloadJson)
-        }
-        return rowId
-    }
-
-    private fun forwardDecisionCallbackAsync(context: Context, payloadJson: String) {
-        val prefs = context.getSharedPreferences(PREFS_BRIDGE, Context.MODE_PRIVATE)
-        val baseUrl = prefs.getString(KEY_BASE_URL, null)?.trimEnd('/') ?: return
-        val token = prefs.getString(KEY_BEARER_TOKEN, null) ?: return
-        if (baseUrl.isEmpty() || token.isEmpty()) return
-
-        ioExecutor.execute {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("$baseUrl/v1/decisions/resolve")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(payloadJson)
-                    writer.flush()
-                }
-                conn.responseCode
-            } catch (_: Exception) {
-                // 网络抖动时不崩溃，动作已安全入队，待主屏 App 同步重放
-            } finally {
-                conn?.disconnect()
-            }
-        }
+        return HardwareActionDispatcher.dispatchAction(
+            context = context,
+            dbHelper = dbHelper,
+            actionType = actionType,
+            payloadJson = payloadJson
+        )
     }
 
     companion object {

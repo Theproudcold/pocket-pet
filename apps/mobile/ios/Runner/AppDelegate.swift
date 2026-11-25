@@ -1,4 +1,7 @@
+import AVFoundation
 import Flutter
+import Security
+import Speech
 import UIKit
 import UserNotifications
 #if canImport(WidgetKit)
@@ -9,9 +12,26 @@ import WidgetKit
 @objc class AppDelegate: FlutterAppDelegate {
   private let channelName = "com.pocketpet/native_bridge"
   private let appGroupId = "group.com.pocketpet.shared"
+  private let keychainService = "com.pocketpet.bridge"
+  private let keychainTokenAccount = "bridge_bearer_token"
   private let scheduleIdentifierPrefix = "pocketpet.sched."
   private var nativeChannel: FlutterMethodChannel?
   private var pendingNotificationRoute: String?
+  private let speechSynthesizer = AVSpeechSynthesizer()
+  // 复用 Taptic Engine 触觉生成器，避免连点高频分配对象与冷启延迟
+  private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+  private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+  private let heavyImpact = UIImpactFeedbackGenerator(style: .heavy)
+  private let selectionFeedback = UISelectionFeedbackGenerator()
+  private let notificationFeedback = UINotificationFeedbackGenerator()
+  private var lastSyncedSnapshotJson: String?
+  private var lastSyncedLiveActivityEnabled: Bool?
+  private var speechAudioEngine: AVAudioEngine?
+  private var speechTask: SFSpeechRecognitionTask?
+  private var voiceCaptureActive = false
+  // 方向 A 窑瓷微声播放池（预加载 Flutter 资产 WAV，遵循系统静音开关与混音协议）
+  private var soundPlayers: [String: AVAudioPlayer] = [:]
+  private var ambientAudioConfigured = false
 
   override func application(
     _ application: UIApplication,
@@ -33,7 +53,30 @@ import WidgetKit
     // 前台横幅、通知点击与权限查询统一交给 AppDelegate 处理
     UNUserNotificationCenter.current().delegate = self
 
+    // 捕获冷启动 pocketpet:// Deep Link（扫码配对或灵动岛直达）
+    if let launchUrl = launchOptions?[.url] as? URL, launchUrl.scheme == "pocketpet" {
+      pendingNotificationRoute = launchUrl.absoluteString
+    }
+
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// 支持 iOS 相机扫码 pocketpet://pair?... 或灵动岛/小组件 Deep Link 直达 Flutter
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if url.scheme == "pocketpet" {
+      let route = url.absoluteString
+      if let channel = nativeChannel {
+        channel.invokeMethod("onNotificationTapped", arguments: ["route": route])
+      } else {
+        pendingNotificationRoute = route
+      }
+      return true
+    }
+    return super.application(app, open: url, options: options)
   }
 
   private func sharedDefaults() -> UserDefaults {
@@ -54,6 +97,9 @@ import WidgetKit
       result([
         "platform": "ios",
         "hasShizukuInstalled": false,
+        "hasMiFitnessInstalled": false,
+        "bandInterconnectSdkAvailable": false,
+        "bandConnectionStatus": "unsupported",
         "providerAuthority": appGroupId,
         "iosLiveActivitySupported": liveActivitySupported,
         "macBridgeConfigured": configured,
@@ -61,29 +107,57 @@ import WidgetKit
 
     case "notifySnapshotChanged":
       if let snapshotJson = args["snapshotJson"] as? String {
-        let defaults = sharedDefaults()
-        defaults.set(snapshotJson, forKey: "rearscreen_snapshot_json")
-        if let updatedAt = args["updatedAt"] as? NSNumber {
-          defaults.set(updatedAt.int64Value, forKey: "rearscreen_snapshot_updated_at")
+        if snapshotJson != lastSyncedSnapshotJson {
+          lastSyncedSnapshotJson = snapshotJson
+          let defaults = sharedDefaults()
+          defaults.set(snapshotJson, forKey: "rearscreen_snapshot_json")
+          persistLiveActivitySummary(snapshotJson: snapshotJson, defaults: defaults)
+          if let updatedAt = args["updatedAt"] as? NSNumber {
+            defaults.set(updatedAt.int64Value, forKey: "rearscreen_snapshot_updated_at")
+          }
+          reloadWidgetTimelines()
         }
-        reloadWidgetTimelines()
       }
       result(nil)
 
     case "syncIosLiveActivity":
       let enabled = (args["enabled"] as? Bool) ?? false
-      let defaults = sharedDefaults()
-      defaults.set(enabled, forKey: "ios_live_activity_enabled")
-      if let snapshotJson = args["snapshotJson"] as? String {
-        defaults.set(snapshotJson, forKey: "rearscreen_snapshot_json")
+      let snapshotJson = args["snapshotJson"] as? String
+      let changed = enabled != lastSyncedLiveActivityEnabled ||
+        (snapshotJson != nil && snapshotJson != lastSyncedSnapshotJson)
+      if changed {
+        lastSyncedLiveActivityEnabled = enabled
+        let defaults = sharedDefaults()
+        defaults.set(enabled, forKey: "ios_live_activity_enabled")
+        if let snapshotJson = snapshotJson {
+          lastSyncedSnapshotJson = snapshotJson
+          defaults.set(snapshotJson, forKey: "rearscreen_snapshot_json")
+          persistLiveActivitySummary(snapshotJson: snapshotJson, defaults: defaults)
+        }
+        reloadWidgetTimelines()
       }
-      reloadWidgetTimelines()
       result(nil)
 
     case "playLinearHaptic":
       let patternKey = (args["patternKey"] as? String) ?? "petTap"
       playTapticPattern(patternKey: patternKey)
       result(true)
+
+    case "playSoundCue":
+      let cueKey = (args["cueKey"] as? String) ?? ""
+      let volume = (args["volume"] as? NSNumber)?.floatValue ?? 0.68
+      let respectSilentMode = (args["respectSilentMode"] as? Bool) ?? true
+      let played = playCeramicSound(
+        cueKey: cueKey,
+        volume: volume,
+        respectSilentMode: respectSilentMode
+      )
+      result(played)
+
+    case "preloadSoundCues":
+      let cueKeys = (args["cueKeys"] as? [String]) ?? []
+      preloadCeramicSounds(cueKeys: cueKeys)
+      result(nil)
 
     case "drainPendingRearActions":
       result([])
@@ -98,9 +172,32 @@ import WidgetKit
 
     case "saveBridgeCredentials":
       let defaults = sharedDefaults()
-      defaults.set(args["baseUrl"] as? String ?? "", forKey: "bridge_base_url")
-      defaults.set(args["bearerToken"] as? String ?? "", forKey: "bridge_bearer_token")
+      let baseUrl = args["baseUrl"] as? String ?? ""
+      let token = args["bearerToken"] as? String ?? ""
+      defaults.set(baseUrl, forKey: "bridge_base_url")
+      // Bearer Token 存入 iOS Keychain（严禁明文留存于 UserDefaults）
+      defaults.removeObject(forKey: "bridge_bearer_token")
+      saveTokenToKeychain(token)
       result(nil)
+
+    case "speakText":
+      let text = (args["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if text.isEmpty {
+        result(false)
+      } else {
+        if speechSynthesizer.isSpeaking {
+          speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        speechSynthesizer.speak(utterance)
+        result(true)
+      }
+
+    case "capturePhoneVoice":
+      let durationSec = max(2.0, min(8.0, (args["maxDurationSec"] as? NSNumber)?.doubleValue ?? 4.0))
+      capturePhoneVoice(maxDurationSec: durationSec, result: result)
 
     case "getNotificationPermissionStatus":
       UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
@@ -259,6 +356,206 @@ import WidgetKit
     #endif
   }
 
+  /// 将 Bearer Token 写入系统 Keychain（空串时清除旧凭据）
+  private func saveTokenToKeychain(_ token: String) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: keychainTokenAccount,
+    ]
+    SecItemDelete(query as CFDictionary)
+    guard !token.isEmpty, let data = token.data(using: .utf8) else { return }
+    var item = query
+    item[kSecValueData as String] = data
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    SecItemAdd(item as CFDictionary, nil)
+  }
+
+  /// 为 WidgetKit / Live Activity 预提取精简状态摘要，避免扩展进程重复反序列化整棵快照
+  private func persistLiveActivitySummary(snapshotJson: String, defaults: UserDefaults) {
+    guard let data = snapshotJson.data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return
+    }
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    let pet = root["pet"] as? [String: Any] ?? [:]
+    let agentBridge = root["agentBridge"] as? [String: Any] ?? [:]
+    let rawDecisions = root["pendingDecisions"] as? [[String: Any]] ?? []
+    let activeDecisions = rawDecisions.filter { item in
+      let expAt = (item["expiresAt"] as? NSNumber)?.int64Value ?? Int64.max
+      return expAt > nowMs
+    }
+    let riskRank: (String) -> Int = { level in
+      switch level {
+      case "critical": return 4
+      case "high": return 3
+      case "medium": return 2
+      default: return 1
+      }
+    }
+    let top = activeDecisions.sorted { lhs, rhs in
+      let lRank = riskRank((lhs["riskLevel"] as? String) ?? "low")
+      let rRank = riskRank((rhs["riskLevel"] as? String) ?? "low")
+      if lRank != rRank { return lRank > rRank }
+      let lCreated = (lhs["createdAt"] as? NSNumber)?.int64Value ?? 0
+      let rCreated = (rhs["createdAt"] as? NSNumber)?.int64Value ?? 0
+      return lCreated < rCreated
+    }.first
+    let risk = (top?["riskLevel"] as? String) ?? "low"
+    let summary: [String: Any] = [
+      "petName": (pet["name"] as? String) ?? "釉丸",
+      "expression": (root["expression"] as? String) ?? "idle",
+      "pendingDecisionCount": activeDecisions.count,
+      "topDecisionId": (top?["decisionId"] as? String) ?? "",
+      "topDecisionTitle": (top?["title"] as? String) ?? "",
+      "isHighRisk": risk == "high" || risk == "critical",
+      "agentSummary": (agentBridge["currentTaskSummary"] as? String) ?? "",
+      "updatedAt": nowMs,
+    ]
+    if let encoded = try? JSONSerialization.data(withJSONObject: summary),
+       let text = String(data: encoded, encoding: .utf8) {
+      defaults.set(text, forKey: "widget_summary_json")
+    }
+  }
+
+  /// 离桌状态通过 iOS 系统 SFSpeechRecognizer 短时采集并转写本机麦克风语音
+  private func capturePhoneVoice(maxDurationSec: Double, result: @escaping FlutterResult) {
+    if voiceCaptureActive {
+      result([
+        "ok": false,
+        "errorCode": "busy",
+        "message": "本机语音收音正在进行中。",
+      ])
+      return
+    }
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+          recognizer.isAvailable else {
+      result([
+        "ok": false,
+        "errorCode": "unavailable",
+        "message": "当前系统语音识别暂不可用，请稍后重试或改用文字输入。",
+      ])
+      return
+    }
+
+    SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+      guard authStatus == .authorized else {
+        DispatchQueue.main.async {
+          result([
+            "ok": false,
+            "errorCode": "permission_denied",
+            "message": "未获得语音识别权限，请在系统设置中允许 Pocket Pet 使用语音识别。",
+          ])
+        }
+        return
+      }
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        DispatchQueue.main.async {
+          guard granted else {
+            result([
+              "ok": false,
+              "errorCode": "permission_denied",
+              "message": "未获得麦克风权限，请在系统设置中允许 Pocket Pet 使用麦克风。",
+            ])
+            return
+          }
+          self?.runIosSpeechSession(
+            recognizer: recognizer,
+            maxDurationSec: maxDurationSec,
+            result: result
+          )
+        }
+      }
+    }
+  }
+
+  private func runIosSpeechSession(
+    recognizer: SFSpeechRecognizer,
+    maxDurationSec: Double,
+    result: @escaping FlutterResult
+  ) {
+    voiceCaptureActive = true
+    var settled = false
+    var latestTranscript = ""
+
+    let finish: (Bool, String, String?) -> Void = { [weak self] ok, textOrMsg, code in
+      guard !settled else { return }
+      settled = true
+      self?.speechTask?.cancel()
+      self?.speechTask = nil
+      if let engine = self?.speechAudioEngine {
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+      }
+      self?.speechAudioEngine = nil
+      self?.voiceCaptureActive = false
+      self?.ambientAudioConfigured = false
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      if ok {
+        result([
+          "ok": true,
+          "transcript": textOrMsg,
+          "message": "已通过本机麦克风识别语音",
+        ])
+      } else {
+        result([
+          "ok": false,
+          "errorCode": code ?? "failed",
+          "message": textOrMsg,
+        ])
+      }
+    }
+
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+      let request = SFSpeechAudioBufferRecognitionRequest()
+      request.shouldReportPartialResults = true
+      let engine = AVAudioEngine()
+      speechAudioEngine = engine
+      let inputNode = engine.inputNode
+      let format = inputNode.outputFormat(forBus: 0)
+      inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        request.append(buffer)
+      }
+
+      engine.prepare()
+      try engine.start()
+
+      speechTask = recognizer.recognitionTask(with: request) { recognitionResult, error in
+        if let recognitionResult = recognitionResult {
+          latestTranscript = recognitionResult.bestTranscription.formattedString
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          if recognitionResult.isFinal && !latestTranscript.isEmpty {
+            DispatchQueue.main.async { finish(true, latestTranscript, nil) }
+          }
+        }
+        if error != nil {
+          DispatchQueue.main.async {
+            if !latestTranscript.isEmpty {
+              finish(true, latestTranscript, nil)
+            } else {
+              finish(false, "没有听清刚才的内容，请再试一次。", "empty")
+            }
+          }
+        }
+      }
+
+      DispatchQueue.main.asyncAfter(deadline: .now() + maxDurationSec) {
+        request.endAudio()
+        if !latestTranscript.isEmpty {
+          finish(true, latestTranscript, nil)
+        } else {
+          finish(false, "收音结束，未检测到清晰语音。", "empty")
+        }
+      }
+    } catch {
+      finish(false, "本机麦克风启动失败，请重试。", "audio_error")
+    }
+  }
+
   // MARK: - UNUserNotificationCenterDelegate
 
   /// App 位于前台时也展示横幅与声音，便于新决策与测试通知即时可见
@@ -292,71 +589,157 @@ import WidgetKit
     completionHandler()
   }
 
-  /// 驱动 iPhone Taptic Engine 分级触觉脉冲，与 Android 线性马达波形语义对齐
+  /// 驱动 iPhone Taptic Engine 分级触觉脉冲，复用生成器实例以降低连点延迟
   private func playTapticPattern(patternKey: String) {
     switch patternKey {
     case "petTap":
-      let gen = UIImpactFeedbackGenerator(style: .light)
-      gen.impactOccurred(intensity: 0.72)
+      lightImpact.impactOccurred(intensity: 0.72)
+      lightImpact.prepare()
 
     case "petCombo":
-      UISelectionFeedbackGenerator().selectionChanged()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.065) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.9)
+      selectionFeedback.selectionChanged()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.065) { [weak self] in
+        self?.lightImpact.impactOccurred(intensity: 0.9)
+      }
+
+    case "comboTickT2":
+      lightImpact.impactOccurred(intensity: 0.82)
+      lightImpact.prepare()
+
+    case "comboTickT3":
+      mediumImpact.impactOccurred(intensity: 0.78)
+      mediumImpact.prepare()
+
+    case "comboTickT4":
+      mediumImpact.impactOccurred(intensity: 0.92)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self] in
+        self?.lightImpact.impactOccurred(intensity: 0.72)
+      }
+
+    case "comboTickT5":
+      heavyImpact.impactOccurred(intensity: 0.9)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+        self?.mediumImpact.impactOccurred(intensity: 0.85)
+      }
+
+    case "sickShiver":
+      lightImpact.impactOccurred(intensity: 0.55)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+        self?.lightImpact.impactOccurred(intensity: 0.55)
       }
 
     case "careFeed":
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      lightImpact.impactOccurred()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+        self?.mediumImpact.impactOccurred()
       }
 
     case "careClean":
-      UISelectionFeedbackGenerator().selectionChanged()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      selectionFeedback.selectionChanged()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { [weak self] in
+        self?.lightImpact.impactOccurred()
       }
 
     case "coinDrop":
       for delay in [0.0, 0.045, 0.09] {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-          UISelectionFeedbackGenerator().selectionChanged()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+          self?.selectionFeedback.selectionChanged()
         }
       }
 
     case "holdTickLight":
-      UISelectionFeedbackGenerator().selectionChanged()
+      selectionFeedback.selectionChanged()
 
     case "holdTickMedium":
-      UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.85)
+      lightImpact.impactOccurred(intensity: 0.85)
 
     case "holdTickStrong":
-      UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.9)
+      mediumImpact.impactOccurred(intensity: 0.9)
 
     case "holdConfirm":
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+      notificationFeedback.notificationOccurred(.success)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+        self?.heavyImpact.impactOccurred()
       }
 
     case "decisionDeny":
-      UINotificationFeedbackGenerator().notificationOccurred(.warning)
+      notificationFeedback.notificationOccurred(.warning)
 
     case "levelUp":
-      let styles: [(Double, UIImpactFeedbackGenerator.FeedbackStyle)] = [
-        (0.0, .light),
-        (0.06, .light),
-        (0.13, .medium),
-        (0.21, .heavy),
+      let steps: [(Double, UIImpactFeedbackGenerator)] = [
+        (0.0, lightImpact),
+        (0.06, lightImpact),
+        (0.13, mediumImpact),
+        (0.21, heavyImpact),
       ]
-      for (delay, style) in styles {
+      for (delay, gen) in steps {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-          UIImpactFeedbackGenerator(style: style).impactOccurred()
+          gen.impactOccurred()
         }
       }
 
     default:
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      lightImpact.impactOccurred()
     }
+  }
+
+  /// 校验音效语义键仅含字母、数字与下划线，避免非法路径拼接
+  private func isSafeSoundKey(_ key: String) -> Bool {
+    guard !key.isEmpty, key.count <= 48 else { return false }
+    for scalar in key.unicodeScalars {
+      let ok = CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
+      if !ok { return false }
+    }
+    return true
+  }
+
+  /// 按需加载 Flutter 打包的窑瓷 WAV 资产到内存播放器池
+  private func resolveSoundPlayer(for cueKey: String) -> AVAudioPlayer? {
+    if let cached = soundPlayers[cueKey] {
+      return cached
+    }
+    guard isSafeSoundKey(cueKey) else { return nil }
+    let assetKey = FlutterDartProject.lookupKey(forAsset: "assets/sounds/sfx_\(cueKey).wav")
+    guard let filePath = Bundle.main.path(forResource: assetKey, ofType: nil) else {
+      return nil
+    }
+    let url = URL(fileURLWithPath: filePath)
+    guard let player = try? AVAudioPlayer(contentsOf: url) else {
+      return nil
+    }
+    player.prepareToPlay()
+    soundPlayers[cueKey] = player
+    return player
+  }
+
+  private func preloadCeramicSounds(cueKeys: [String]) {
+    for key in cueKeys {
+      _ = resolveSoundPlayer(for: key)
+    }
+  }
+
+  /// 播放方向 A 窑瓷微声：默认使用 .ambient 遵循物理静音键并与背景音乐柔和混音，且绝不干扰录音
+  private func playCeramicSound(
+    cueKey: String,
+    volume: Float,
+    respectSilentMode: Bool
+  ) -> Bool {
+    if voiceCaptureActive { return false }
+    let clampedVolume = max(0.0, min(1.0, volume))
+    guard clampedVolume > 0.001, let player = resolveSoundPlayer(for: cueKey) else {
+      return false
+    }
+
+    let desiredCategory: AVAudioSession.Category = respectSilentMode ? .ambient : .playback
+    let session = AVAudioSession.sharedInstance()
+    if !ambientAudioConfigured || session.category != desiredCategory {
+      try? session.setCategory(desiredCategory, options: [.mixWithOthers])
+      try? session.setActive(true)
+      ambientAudioConfigured = true
+    }
+
+    player.volume = clampedVolume
+    player.currentTime = 0
+    return player.play()
   }
 }

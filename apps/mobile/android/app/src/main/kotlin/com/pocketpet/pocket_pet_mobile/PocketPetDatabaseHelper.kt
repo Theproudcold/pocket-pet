@@ -12,6 +12,9 @@ import android.database.sqlite.SQLiteOpenHelper
 class PocketPetDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
+    @Volatile
+    private var tablesEnsured: Boolean = false
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
@@ -22,51 +25,57 @@ class PocketPetDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        tablesEnsured = false
         ensureTables(db)
     }
 
     private fun ensureTables(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS rearscreen_snapshot (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                snapshot_json TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
+        if (tablesEnsured) return
+        synchronized(this) {
+            if (tablesEnsured) return
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS rearscreen_snapshot (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    snapshot_json TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS pending_rearscreen_actions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action_type TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                created_at INTEGER NOT NULL,
-                consumed INTEGER NOT NULL DEFAULT 0
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS pending_rearscreen_actions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    action_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    consumed INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS decision_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                decision_json TEXT NOT NULL,
-                outcome TEXT NOT NULL,
-                selected_option_label TEXT,
-                resolved_at INTEGER NOT NULL
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS decision_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    decision_json TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    selected_option_label TEXT,
+                    resolved_at INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        // 本机键值偏好（通知设置等），保持 DB_VERSION = 1 的幂等建表
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS app_preferences (
-                pref_key TEXT PRIMARY KEY,
-                pref_value TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
+            // 本机键值偏好（通知设置等），保持 DB_VERSION = 1 的幂等建表
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS app_preferences (
+                    pref_key TEXT PRIMARY KEY,
+                    pref_value TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
+            tablesEnsured = true
+        }
     }
 
     fun readLatestSnapshot(): Pair<String, Long>? {
@@ -142,8 +151,24 @@ class PocketPetDatabaseHelper(context: Context) :
         return records
     }
 
+    /** 零 Flutter Engine 唤醒直读小米手环精简快照 JSON（≤ 1.2 KB） */
+    fun readBandSnapshotLite(): Pair<String, Long>? {
+        val db = readableDatabase
+        ensureTables(db)
+        db.rawQuery(
+            "SELECT pref_value, updated_at FROM app_preferences WHERE pref_key = ? LIMIT 1",
+            arrayOf(KEY_BAND_SNAPSHOT_LITE)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return Pair(cursor.getString(0), cursor.getLong(1))
+            }
+        }
+        return null
+    }
+
     companion object {
         const val DB_NAME = "pocket_pet.db"
         const val DB_VERSION = 1
+        const val KEY_BAND_SNAPSHOT_LITE = "band_snapshot_lite_json"
     }
 }

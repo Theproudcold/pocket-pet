@@ -26,6 +26,10 @@
 	<true/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于离桌状态下通过本机麦克风向宠物下达口头指令或回复 AI 决策</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将本机麦克风收音转写为文字，驱动宠物陪伴对话与安全意图分流</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

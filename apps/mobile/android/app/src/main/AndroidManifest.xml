@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 线性马达分级触觉与原生背屏决策直回 Mac 桥接所需权限 -->
+    <!-- 线性马达分级触觉、原生背屏决策直回 Mac 桥接与离桌本机语音识别所需权限 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Android 13+ 本地通知运行时权限；故意不申请 SCHEDULE_EXACT_ALARM，使用松散闹钟 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -57,7 +58,12 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
-        <!-- Android 11+ 包可见性声明：用于检测免 Root Shizuku 直写能力 -->
+        <!-- Android 11+ 包可见性声明：用于检测免 Root Shizuku 直写能力、小米运动健康与系统语音识别服务 -->
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.mi.health" />
+        <package android:name="com.xiaomi.wearable" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 </manifest>

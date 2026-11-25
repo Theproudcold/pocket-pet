@@ -1,6 +1,8 @@
 package com.pocketpet.pocket_pet_mobile
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,9 +10,16 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import com.pocketpet.pocket_pet_mobile.band.BandPackageExporter
+import com.pocketpet.pocket_pet_mobile.band.XiaomiBandBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Android 主入口：挂载极薄原生硬件桥接 MethodChannel（com.pocketpet/native_bridge）。
@@ -20,10 +29,15 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private lateinit var dbHelper: PocketPetDatabaseHelper
+    private lateinit var ceramicSoundPlayer: CeramicSoundPlayer
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var nativeChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingVoiceResult: MethodChannel.Result? = null
     private var pendingNotificationRoute: String? = null
     private var rearActionReceiver: BroadcastReceiver? = null
+    private var ttsEngine: TextToSpeech? = null
+    private var ttsReady: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 必须在 super.onCreate 启动 FlutterEngine 之前捕获冷启动 Deep Link，
@@ -67,7 +81,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         dbHelper = PocketPetDatabaseHelper(applicationContext)
+        ceramicSoundPlayer = CeramicSoundPlayer(applicationContext)
         LocalNotificationScheduler.ensureChannels(this)
+        XiaomiBandBridge.ensureStarted(applicationContext, dbHelper)
 
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -86,10 +102,18 @@ class MainActivity : FlutterActivity() {
                         PocketPetContentProvider.KEY_BASE_URL,
                         null
                     ).isNullOrEmpty()
+                    val bandStatus = XiaomiBandBridge.getStatus()
                     result.success(
                         mapOf(
                             "platform" to "android",
                             "hasShizukuInstalled" to RearScreenPackageExporter.isShizukuInstalled(this),
+                            "hasMiFitnessInstalled" to RearScreenPackageExporter.isPackageInstalled(
+                                this,
+                                BandPackageExporter.MI_FITNESS_PACKAGE
+                            ),
+                            "bandInterconnectSdkAvailable" to bandStatus.sdkAvailable,
+                            "bandConnectionStatus" to bandStatus.status,
+                            "bandNodeName" to bandStatus.nodeName,
                             "providerAuthority" to "content://${PocketPetContentProvider.AUTHORITY}/state",
                             "iosLiveActivitySupported" to false,
                             "macBridgeConfigured" to configured
@@ -98,18 +122,30 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "notifySnapshotChanged" -> {
+                    val alreadyPersisted = call.argument<Boolean>("alreadyPersistedInDb") ?: false
                     val snapshotJson = call.argument<String>("snapshotJson")
                     val updatedAt = call.argument<Number>("updatedAt")?.toLong()
                         ?: System.currentTimeMillis()
-                    if (snapshotJson != null) {
-                        dbHelper.upsertSnapshot(snapshotJson, updatedAt)
+                    if (alreadyPersisted || snapshotJson == null) {
+                        // Dart 侧 sqflite 已完成同库 WAL 写入，此处仅唤醒背屏 ContentProvider 并异步推送手环精简快照
+                        contentResolver.notifyChange(PocketPetContentProvider.STATE_URI, null)
+                        XiaomiBandBridge.pushLatestSnapshotIfConnected()
+                        result.success(null)
+                    } else {
+                        ioExecutor.execute {
+                            dbHelper.upsertSnapshot(snapshotJson, updatedAt)
+                            contentResolver.notifyChange(PocketPetContentProvider.STATE_URI, null)
+                            XiaomiBandBridge.pushLatestSnapshotIfConnected()
+                            runOnUiThread { result.success(null) }
+                        }
                     }
-                    contentResolver.notifyChange(PocketPetContentProvider.STATE_URI, null)
-                    result.success(null)
                 }
 
                 "drainPendingRearActions" -> {
-                    result.success(dbHelper.drainPendingActions())
+                    ioExecutor.execute {
+                        val drained = dbHelper.drainPendingActions()
+                        runOnUiThread { result.success(drained) }
+                    }
                 }
 
                 "playLinearHaptic" -> {
@@ -126,19 +162,45 @@ class MainActivity : FlutterActivity() {
                     result.success(handled)
                 }
 
+                "playSoundCue" -> {
+                    val cueKey = call.argument<String>("cueKey") ?: ""
+                    val volume = (call.argument<Number>("volume")?.toFloat() ?: 0.68f)
+                    val respectSilentMode = call.argument<Boolean>("respectSilentMode") ?: true
+                    val played = if (::ceramicSoundPlayer.isInitialized && cueKey.isNotEmpty()) {
+                        ceramicSoundPlayer.play(cueKey, volume, respectSilentMode)
+                    } else {
+                        false
+                    }
+                    result.success(played)
+                }
+
+                "preloadSoundCues" -> {
+                    val cueKeys = call.argument<List<String>>("cueKeys") ?: emptyList()
+                    if (::ceramicSoundPlayer.isInitialized && cueKeys.isNotEmpty()) {
+                        ioExecutor.execute {
+                            ceramicSoundPlayer.preload(cueKeys)
+                        }
+                    }
+                    result.success(null)
+                }
+
                 "exportRearScreenBundle" -> {
                     val preferShizuku = call.argument<Boolean>("preferShizuku") ?: false
                     val manifestXml = call.argument<String>("manifestXml") ?: ""
                     val indexHtml = call.argument<String>("indexHtml") ?: ""
                     val calibrationJson = call.argument<String>("calibrationJson") ?: "{}"
-                    val exportResult = RearScreenPackageExporter.export(
-                        context = this,
-                        preferShizuku = preferShizuku,
-                        manifestXml = manifestXml,
-                        indexHtml = indexHtml,
-                        calibrationJson = calibrationJson
-                    )
-                    result.success(exportResult)
+                    val rivAssetBytes = call.argument<ByteArray>("rivAssetBytes")
+                    ioExecutor.execute {
+                        val exportResult = RearScreenPackageExporter.export(
+                            context = this@MainActivity,
+                            preferShizuku = preferShizuku,
+                            manifestXml = manifestXml,
+                            indexHtml = indexHtml,
+                            calibrationJson = calibrationJson,
+                            rivAssetBytes = rivAssetBytes
+                        )
+                        runOnUiThread { result.success(exportResult) }
+                    }
                 }
 
                 "openRearScreenSettings" -> {
@@ -253,6 +315,58 @@ class MainActivity : FlutterActivity() {
                     result.success(route)
                 }
 
+                "speakText" -> {
+                    val text = call.argument<String>("text")?.trim().orEmpty()
+                    if (text.isEmpty()) {
+                        result.success(false)
+                    } else {
+                        result.success(speakWithSystemTts(text))
+                    }
+                }
+
+                "capturePhoneVoice" -> {
+                    val prompt = call.argument<String>("prompt")?.trim()
+                        ?.takeIf { it.isNotEmpty() } ?: "请对宠物说出指令或决策意见"
+                    startPhoneVoiceRecognition(prompt, result)
+                }
+
+                "getBandBridgeStatus" -> {
+                    XiaomiBandBridge.refreshConnection { snapshot ->
+                        runOnUiThread { result.success(snapshot.toMap()) }
+                    }
+                }
+
+                "requestBandAuth" -> {
+                    XiaomiBandBridge.requestAuth { snapshot ->
+                        runOnUiThread { result.success(snapshot.toMap()) }
+                    }
+                }
+
+                "syncBandSnapshotNow" -> {
+                    XiaomiBandBridge.syncSnapshotNow { sent, snapshot ->
+                        val payload = HashMap(snapshot.toMap())
+                        payload["sent"] = sent
+                        runOnUiThread { result.success(payload) }
+                    }
+                }
+
+                "exportBandSideloadBundle" -> {
+                    val manifestJson = call.argument<String>("manifestJson") ?: "{}"
+                    val rpkBytes = call.argument<ByteArray>("rpkBytes")
+                    ioExecutor.execute {
+                        val exportResult = BandPackageExporter.exportSideloadBundle(
+                            context = this@MainActivity,
+                            manifestJson = manifestJson,
+                            rpkBytes = rpkBytes
+                        )
+                        runOnUiThread { result.success(exportResult) }
+                    }
+                }
+
+                "openMiFitnessApp" -> {
+                    result.success(BandPackageExporter.openMiFitnessApp(this))
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -271,6 +385,77 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Deprecated in Android Activity API, kept for FlutterActivity compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PHONE_VOICE_REQUEST_CODE) return
+        val callback = pendingVoiceResult ?: return
+        pendingVoiceResult = null
+        if (resultCode == Activity.RESULT_OK) {
+            val matches = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val transcript = matches?.firstOrNull()?.trim().orEmpty()
+            if (transcript.isNotEmpty()) {
+                callback.success(
+                    mapOf(
+                        "ok" to true,
+                        "transcript" to transcript,
+                        "message" to "已通过本机麦克风识别语音"
+                    )
+                )
+            } else {
+                callback.success(
+                    mapOf(
+                        "ok" to false,
+                        "errorCode" to "empty",
+                        "message" to "没有听清刚才的内容，请再试一次。"
+                    )
+                )
+            }
+        } else {
+            callback.success(
+                mapOf(
+                    "ok" to false,
+                    "errorCode" to "cancelled",
+                    "message" to "已取消本机语音收音。"
+                )
+            )
+        }
+    }
+
+    /** 拉起系统语音听写完成离桌本机语音直采，无语音服务时优雅降级 */
+    private fun startPhoneVoiceRecognition(prompt: String, result: MethodChannel.Result) {
+        if (pendingVoiceResult != null) {
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "errorCode" to "busy",
+                    "message" to "本机语音收音正在进行中。"
+                )
+            )
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.SIMPLIFIED_CHINESE.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            pendingVoiceResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, PHONE_VOICE_REQUEST_CODE)
+        } catch (_: ActivityNotFoundException) {
+            pendingVoiceResult = null
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "errorCode" to "unavailable",
+                    "message" to "当前设备未启用系统语音识别服务，可直接输入文字或使用 Mac 麦收音。"
+                )
+            )
+        }
+    }
+
     override fun onDestroy() {
         rearActionReceiver?.let {
             try {
@@ -281,8 +466,37 @@ class MainActivity : FlutterActivity() {
         }
         rearActionReceiver = null
         pendingPermissionResult = null
+        pendingVoiceResult = null
         nativeChannel = null
+        ttsEngine?.stop()
+        ttsEngine?.shutdown()
+        ttsEngine = null
+        ttsReady = false
+        if (::ceramicSoundPlayer.isInitialized) {
+            ceramicSoundPlayer.release()
+        }
+        ioExecutor.shutdown()
         super.onDestroy()
+    }
+
+    /** 懒加载 Android 系统 TextToSpeech（仅在用户关闭「办公静音仅字幕」时按需启用） */
+    private fun speakWithSystemTts(text: String): Boolean {
+        val existing = ttsEngine
+        if (existing != null && ttsReady) {
+            existing.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pocketpet_tts")
+            return true
+        }
+        if (existing == null) {
+            ttsEngine = TextToSpeech(applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsEngine?.language = Locale.SIMPLIFIED_CHINESE
+                    ttsReady = true
+                    ttsEngine?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pocketpet_tts")
+                }
+            }
+            return true
+        }
+        return false
     }
 
     /** 从通知点击 Intent 读取 Deep Link；冷启动暂存，运行中直接回传 Flutter */
@@ -305,5 +519,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL_NAME = "com.pocketpet/native_bridge"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 4102
+        private const val PHONE_VOICE_REQUEST_CODE = 4103
     }
 }

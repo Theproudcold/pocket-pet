@@ -175,10 +175,13 @@ object LocalNotificationScheduler {
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
+            // 显式允许镜像转发至小米手环等穿戴设备，且每次推送都重新触发提醒震动
+            .setLocalOnly(false)
+            .setOnlyAlertOnce(false)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setCategory(
-                if (isHighRisk) {
+                if (isHighRisk || channelId == CHANNEL_DECISIONS) {
                     Notification.CATEGORY_MESSAGE
                 } else {
                     Notification.CATEGORY_REMINDER

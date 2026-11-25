@@ -61,11 +61,23 @@ object LinearHapticPlayer {
             longArrayOf(0, 12),
             intArrayOf(0, 150),
         ),
+        "hold_tick_light" to HapticWaveform(
+            longArrayOf(0, 12),
+            intArrayOf(0, 150),
+        ),
         "hold_50" to HapticWaveform(
             longArrayOf(0, 18),
             intArrayOf(0, 190),
         ),
+        "hold_tick_medium" to HapticWaveform(
+            longArrayOf(0, 18),
+            intArrayOf(0, 190),
+        ),
         "hold_75" to HapticWaveform(
+            longArrayOf(0, 24),
+            intArrayOf(0, 225),
+        ),
+        "hold_tick_strong" to HapticWaveform(
             longArrayOf(0, 24),
             intArrayOf(0, 225),
         ),

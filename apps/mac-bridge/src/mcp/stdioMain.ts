@@ -1,12 +1,18 @@
 import readline from 'node:readline';
-import { loadOrCreateBridgeConfig } from '../config.js';
+import { loadOrCreateBridgeConfig, readPersistedBearerToken } from '../config.js';
 import { createHttpMcpBackend, PocketPetMcpServer } from './server.js';
 
 /** 以标准换行分隔 JSON-RPC stdio 模式启动轻量 MCP Server */
 export function runStdioMcpServer(): void {
   const config = loadOrCreateBridgeConfig({ persistToDisk: true });
   const baseUrl = process.env.POCKET_PET_BRIDGE_URL ?? `http://127.0.0.1:${config.port}`;
-  const backend = createHttpMcpBackend(baseUrl, config.bearerToken);
+  const backend = createHttpMcpBackend(baseUrl, () => {
+    return (
+      process.env.POCKET_PET_BRIDGE_TOKEN ??
+      readPersistedBearerToken(config.configFilePath) ??
+      config.bearerToken
+    );
+  });
   const server = new PocketPetMcpServer(backend);
 
   const rl = readline.createInterface({

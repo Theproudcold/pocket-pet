@@ -1,21 +1,27 @@
+import os from 'node:os';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { extractBearerFromHeader, isRemoteIpAllowed, verifyBearerToken } from './auth.js';
-import { buildPairingInfo } from './config.js';
+import { buildPairingInfo, rotateBridgeBearerToken } from './config.js';
 import { handleClaudeCodeHook, type ClaudeCodeHookEvent } from './adapters/claudeCodeHook.js';
+import { detectInstalledAgentIntegrations } from './setup.js';
 import { BridgeStore, normalizeResolutionPayload } from './store.js';
 import type {
   AgentStatusReportInput,
   BridgeConfig,
-  BridgeWsClientMessage,
-  BridgeWsServerEvent,
   CreateDecisionInput,
   SttProviderKind,
-  VoiceIntentResult,
 } from './types.js';
-import { VoiceIntentRouter } from './voice/intentRouter.js';
-import { createSttProvider, type SttProvider } from './voice/sttProvider.js';
-import { MacTtsSpeaker } from './voice/ttsProvider.js';
+import type { VoiceIntentRouter } from './voice/intentRouter.js';
+import type { MacMicRecorder } from './voice/micRecorder.js';
+import { VoicePipeline } from './voice/pipeline.js';
+import type { SttProvider } from './voice/sttProvider.js';
+import type { MacTtsSpeaker } from './voice/ttsProvider.js';
+import {
+  broadcastToSockets,
+  handleWebSocketUpgrade,
+  isPrivateOrigin,
+} from './ws/gateway.js';
 
 export interface CreateBridgeServerOptions {
   config: BridgeConfig;
@@ -23,6 +29,8 @@ export interface CreateBridgeServerOptions {
   sttProvider?: SttProvider;
   intentRouter?: VoiceIntentRouter;
   ttsSpeaker?: MacTtsSpeaker;
+  micRecorder?: MacMicRecorder;
+  persistConfigToDisk?: boolean;
 }
 
 export interface BridgeServerHandle {
@@ -36,10 +44,17 @@ export interface BridgeServerHandle {
 /** 构造 Mac 协同桥接 HTTP + WebSocket 服务实例 */
 export function createBridgeServer(options: CreateBridgeServerOptions): BridgeServerHandle {
   const { config } = options;
-  const store = options.store ?? new BridgeStore(config);
-  let customSttProvider = options.sttProvider;
-  const intentRouter = options.intentRouter ?? new VoiceIntentRouter(config.llm);
-  const ttsSpeaker = options.ttsSpeaker ?? new MacTtsSpeaker(config.voice);
+  const persistConfigToDisk = options.persistConfigToDisk ?? false;
+  const store = options.store ?? new BridgeStore(config, { persistConfigToDisk });
+  const voicePipeline = new VoicePipeline({
+    config,
+    store,
+    sttProvider: options.sttProvider,
+    intentRouter: options.intentRouter,
+    ttsSpeaker: options.ttsSpeaker,
+    micRecorder: options.micRecorder,
+  });
+  const startedAtMs = Date.now();
 
   const app = Fastify({ logger: false });
   const wss = new WebSocketServer({ noServer: true });
@@ -56,13 +71,23 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
   }, 15_000);
   pruneTimer.unref?.();
 
-  // 全局私网与 Bearer Token 鉴权钩子（/health 放行仅返回非敏感存活状态）
+  // 全局私网与 Bearer Token 鉴权钩子（/health 放行仅返回非敏感存活状态；OPTIONS 仅对私网来源返回 CORS 预检）
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     if (!isRemoteIpAllowed(request.ip, config.allowNonPrivateRemote)) {
       return reply.code(403).send({
         error: 'PRIVATE_NETWORK_ONLY',
         message: 'Mac 协同桥接仅允许局域网或 Tailscale 私网访问。',
       });
+    }
+    const origin = request.headers.origin;
+    if (origin && isPrivateOrigin(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Vary', 'Origin');
+      reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+    }
+    if (request.method === 'OPTIONS') {
+      return reply.code(204).send();
     }
     if (request.url === '/health') return;
     const token = extractBearerFromHeader(request.headers.authorization);
@@ -74,94 +99,21 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     }
   });
 
-  /** 统一处理语音转写/文本输入 -> 意图分流 -> 安全执行决策 -> 广播字幕与可选 TTS */
-  async function handleVoiceUtterance(input: {
-    text?: string;
-    audioBase64?: string;
-    mimeType?: string;
-    route?: 'mac_mic' | 'phone_mic';
-    petName?: string;
-  }): Promise<{
-    transcript: string;
-    intent: VoiceIntentResult;
-    sttProvider?: SttProviderKind;
-    ttsSpoken: boolean;
-  }> {
-    const route = input.route ?? config.voice.preferredRoute;
-    let transcript = (input.text ?? '').trim();
-    let usedSttProvider: SttProviderKind | undefined;
-
-    if (!transcript && input.audioBase64) {
-      store.updateVoiceState({
-        status: 'listening',
-        route,
-        silentSubtitleOnly: config.voice.silentSubtitleOnly,
-        transcript: '正在转写语音…',
-      });
-      const stt = customSttProvider ?? createSttProvider(config.stt);
-      const sttResult = await stt.transcribe({
-        audioBuffer: Buffer.from(input.audioBase64, 'base64'),
-        mimeType: input.mimeType,
-      });
-      transcript = sttResult.text;
-      usedSttProvider = sttResult.provider;
-    }
-
-    store.updateVoiceState({
-      status: 'thinking',
-      route,
-      silentSubtitleOnly: config.voice.silentSubtitleOnly,
-      transcript,
-    });
-
-    const intent = await intentRouter.route({
-      utterance: transcript,
-      pendingDecisions: store.listPendingDecisions(),
-      petName: input.petName,
-    });
-
-    // 若意图为低/中风险审批、拒绝或方案选择，直接完成决策闭环；高危已被 intentRouter 降级为 note
-    if (
-      intent.intent === 'decision' &&
-      (intent.action === 'approve' || intent.action === 'deny' || intent.action === 'select')
-    ) {
-      const outcome =
-        intent.action === 'approve'
-          ? 'approved'
-          : intent.action === 'deny'
-            ? 'denied'
-            : 'selected';
-      store.resolveDecision({
-        decisionId: intent.decisionId,
-        outcome,
-        selectedOptionId: intent.optionId,
-        voiceNote: intent.note ?? transcript,
-        resolvedFrom: route === 'mac_mic' ? 'mac' : 'mobile_app',
-        resolvedAt: Date.now(),
-      });
-    }
-
-    const ttsSpoken = ttsSpeaker.speakIfAllowed(intent.replyText);
-    store.updateVoiceState(
-      {
-        status: ttsSpoken ? 'speaking' : 'idle',
-        route,
-        silentSubtitleOnly: config.voice.silentSubtitleOnly,
-        transcript,
-        replyText: intent.replyText,
-      },
-      intent,
-    );
-
+  const buildVoiceRuntimeView = async () => {
+    const probe = await voicePipeline.probeCapabilities();
     return {
-      transcript,
-      intent,
-      sttProvider: usedSttProvider,
-      ttsSpoken,
+      recorderBackend: probe.recorderBackend,
+      canCaptureMacMic: probe.canCaptureMacMic,
+      sttProvider: config.stt.provider,
+      silentSubtitleOnly: config.voice.silentSubtitleOnly,
+      ttsEnabled: config.voice.ttsEnabled,
+      llmConfigured: Boolean(config.llm.apiKey),
+      cloudSttConfigured: Boolean(config.stt.cloudApiKey),
+      mlxWhisperAvailable: probe.mlxWhisperAvailable,
     };
-  }
+  };
 
-  // ===== HTTP 路由注册 =====
+  // ===== 系统与配对路由 =====
 
   app.get('/health', async () => ({
     ok: true,
@@ -177,6 +129,44 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     const port = typeof address === 'object' && address ? address.port : config.port;
     return buildPairingInfo(config, port);
   });
+
+  /** 轮换 Bearer Token：立即吊销旧凭据并断开旧 WS 连接，返回新配对信息 */
+  app.post('/v1/pairing/rotate', async () => {
+    rotateBridgeBearerToken(config, { persistToDisk: persistConfigToDisk });
+    for (const ws of authenticatedSockets) {
+      ws.close(4008, 'Token rotated');
+    }
+    authenticatedSockets.clear();
+    const address = app.server.address();
+    const port = typeof address === 'object' && address ? address.port : config.port;
+    return {
+      ok: true,
+      ...buildPairingInfo(config, port),
+    };
+  });
+
+  /** 运行态可观测诊断接口（严禁返回任何 Bearer Token / API Key 等敏感凭据） */
+  app.get('/v1/diagnostics', async () => {
+    const voice = await buildVoiceRuntimeView();
+    return {
+      bridgeId: config.bridgeId,
+      serverTimeMs: Date.now(),
+      uptimeSec: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
+      connectedClients: authenticatedSockets.size,
+      activeAgentCount: store.listActiveAgents().length,
+      pendingDecisionCount: store.listPendingDecisions().length,
+      recentResolutionCount: store.listRecentResolutions().length,
+      agentIntegrations: detectInstalledAgentIntegrations(os.homedir()),
+      ...voice,
+    };
+  });
+
+  // ===== Agent 状态与决策路由 =====
+
+  app.get('/v1/agents', async () => ({
+    activeAgents: store.listActiveAgents(),
+    agentBridge: store.getAgentBridgeStatus(),
+  }));
 
   app.post('/v1/agent-status', async (request, reply) => {
     const body = request.body as Partial<AgentStatusReportInput> | undefined;
@@ -240,6 +230,16 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     pendingDecisions: store.listPendingDecisions(),
   }));
 
+  app.get('/v1/decisions/history', async (request) => {
+    const query = request.query as { limit?: string };
+    const limit = query.limit ? Number(query.limit) : 50;
+    return {
+      resolutions: store.listRecentResolutions(Number.isFinite(limit) ? limit : 50),
+      activeAgents: store.listActiveAgents(),
+      agentBridge: store.getAgentBridgeStatus(),
+    };
+  });
+
   app.get('/v1/decisions/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
     const result = store.getDecision(id);
@@ -247,6 +247,16 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       return reply.code(404).send({ error: 'DECISION_NOT_FOUND' });
     }
     return result;
+  });
+
+  /** 主动静默撤销一条尚未拍板的待办（如用户已在终端处理），广播通知背屏/手环/主屏同步消除 */
+  app.delete('/v1/decisions/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const dismissed = store.dismissDecision(id);
+    if (!dismissed) {
+      return reply.code(404).send({ error: 'DECISION_NOT_FOUND' });
+    }
+    return { ok: true, decisionId: id, dismissed: true };
   });
 
   app.get('/v1/decisions/:id/wait', async (request, reply) => {
@@ -268,7 +278,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     };
   });
 
-  // 兼容直接提交 DecisionResolution 或背屏 PocketPetContentProvider 透传的 { type: 'resolve_decision', resolution }
+  // 兼容直接提交 DecisionResolution 或背屏/手环 HardwareActionDispatcher 透传的 { type: 'resolve_decision', resolution }
   app.post('/v1/decisions/resolve', async (request, reply) => {
     const resolution = normalizeResolutionPayload(request.body);
     if (!resolution) {
@@ -302,19 +312,17 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     });
   });
 
+  // ===== 语音与配置路由 =====
+
   app.get('/v1/voice/config', async () => {
-    const stt = customSttProvider ?? createSttProvider(config.stt);
-    const mlxReady =
-      config.stt.provider === 'mlx_whisper'
-        ? await stt.isAvailable()
-        : await createSttProvider({ ...config.stt, provider: 'mlx_whisper' }).isAvailable();
+    const voice = await buildVoiceRuntimeView();
     return {
-      sttProvider: config.stt.provider,
-      silentSubtitleOnly: config.voice.silentSubtitleOnly,
-      ttsEnabled: config.voice.ttsEnabled,
-      llmConfigured: Boolean(config.llm.apiKey),
-      cloudSttConfigured: Boolean(config.stt.cloudApiKey),
-      mlxWhisperAvailable: mlxReady,
+      sttProvider: voice.sttProvider,
+      silentSubtitleOnly: voice.silentSubtitleOnly,
+      ttsEnabled: voice.ttsEnabled,
+      llmConfigured: voice.llmConfigured,
+      cloudSttConfigured: voice.cloudSttConfigured,
+      mlxWhisperAvailable: voice.mlxWhisperAvailable,
     };
   });
 
@@ -335,7 +343,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       });
     }
     if (body.sttProvider !== undefined) {
-      customSttProvider = undefined;
+      voicePipeline.invalidateSttOverride();
     }
     store.updateVoiceConfig(body);
     return {
@@ -343,6 +351,8 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       voiceConfig: store.getStatePayload().voiceConfig,
     };
   });
+
+  app.get('/v1/voice/capabilities', async () => buildVoiceRuntimeView());
 
   app.post('/v1/voice/utterance', async (request, reply) => {
     const body = (request.body ?? {}) as {
@@ -359,7 +369,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       });
     }
     try {
-      const outcome = await handleVoiceUtterance(body);
+      const outcome = await voicePipeline.handleUtterance(body);
       return { ok: true, ...outcome };
     } catch (error) {
       store.updateVoiceState({
@@ -373,33 +383,42 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     }
   });
 
+  app.post('/v1/voice/capture-mac', async (request, reply) => {
+    const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+      durationSec?: number;
+      petName?: string;
+    };
+    try {
+      const result = await voicePipeline.handleMacMicCapture(body);
+      return {
+        ok: true,
+        ...result,
+      };
+    } catch (error) {
+      store.updateVoiceState({
+        status: 'idle',
+        route: 'mac_mic',
+        replyText: error instanceof Error ? error.message : 'Mac 麦克风采音失败',
+      });
+      return reply.code(502).send({
+        error: 'MAC_MIC_CAPTURE_FAILED',
+        message: error instanceof Error ? error.message : 'Mac 麦克风采音失败',
+      });
+    }
+  });
+
   // ===== WebSocket 升级与双向协议 =====
 
   app.server.on('upgrade', (req, socket, head) => {
-    const urlPath = (req.url ?? '').split('?')[0];
-    if (urlPath !== '/ws') {
-      socket.destroy();
-      return;
-    }
-    const remoteIp = req.socket.remoteAddress;
-    if (!isRemoteIpAllowed(remoteIp, config.allowNonPrivateRemote)) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const headerToken = extractBearerFromHeader(req.headers.authorization);
-    const preAuthenticated = verifyBearerToken(config.bearerToken, headerToken);
-
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      attachWebSocketHandlers({
-        ws,
-        preAuthenticated,
-        config,
-        store,
-        authenticatedSockets,
-        handleVoiceUtterance,
-      });
+    handleWebSocketUpgrade({
+      req,
+      socket,
+      head,
+      wss,
+      config,
+      store,
+      authenticatedSockets,
+      voicePipeline,
     });
   });
 
@@ -422,123 +441,8 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       }
       authenticatedSockets.clear();
       store.dispose();
+      await store.flushPendingPersistence();
       await app.close();
     },
   };
-}
-
-function attachWebSocketHandlers(ctx: {
-  ws: WebSocket;
-  preAuthenticated: boolean;
-  config: BridgeConfig;
-  store: BridgeStore;
-  authenticatedSockets: Set<WebSocket>;
-  handleVoiceUtterance: (input: {
-    text?: string;
-    audioBase64?: string;
-    mimeType?: string;
-    route?: 'mac_mic' | 'phone_mic';
-  }) => Promise<unknown>;
-}): void {
-  const { ws, config, store, authenticatedSockets } = ctx;
-  let authed = ctx.preAuthenticated;
-
-  const completeAuth = (): void => {
-    authed = true;
-    authenticatedSockets.add(ws);
-    sendWs(ws, { type: 'auth.ok', bridgeId: config.bridgeId, serverTimeMs: Date.now() });
-    sendWs(ws, { type: 'bridge.state', payload: store.getStatePayload() });
-  };
-
-  // 未携带 Authorization Header 时，限定 5 秒内完成首帧 auth 握手
-  let authTimeout: NodeJS.Timeout | null = null;
-  if (authed) {
-    completeAuth();
-  } else {
-    authTimeout = setTimeout(() => {
-      if (!authed) {
-        sendWs(ws, { type: 'auth.error', message: '鉴权超时，请提供有效 Bearer Token。' });
-        ws.close(4001, 'Auth timeout');
-      }
-    }, 5_000);
-    authTimeout.unref?.();
-  }
-
-  ws.on('message', (raw) => {
-    let msg: BridgeWsClientMessage;
-    try {
-      msg = JSON.parse(raw.toString('utf8')) as BridgeWsClientMessage;
-    } catch {
-      sendWs(ws, { type: 'error', code: 'INVALID_JSON', message: '无法解析 WebSocket JSON 消息。' });
-      return;
-    }
-
-    if (!authed) {
-      if (msg.type === 'auth' && verifyBearerToken(config.bearerToken, msg.token)) {
-        if (authTimeout) clearTimeout(authTimeout);
-        completeAuth();
-      } else {
-        sendWs(ws, { type: 'auth.error', message: 'Bearer Token 校验失败。' });
-        ws.close(4003, 'Unauthorized');
-      }
-      return;
-    }
-
-    switch (msg.type) {
-      case 'ping':
-        sendWs(ws, { type: 'pong', serverTimeMs: Date.now() });
-        break;
-      case 'request_state':
-        sendWs(ws, { type: 'bridge.state', payload: store.getStatePayload() });
-        break;
-      case 'resolve_decision': {
-        const resolution = normalizeResolutionPayload(msg);
-        if (!resolution) {
-          sendWs(ws, { type: 'error', code: 'INVALID_RESOLUTION', message: '决策回执格式无效。' });
-          return;
-        }
-        const res = store.resolveDecision(resolution);
-        if (!res.ok) {
-          sendWs(ws, { type: 'error', code: res.code, message: res.message });
-        }
-        break;
-      }
-      case 'voice.utterance':
-        void ctx
-          .handleVoiceUtterance({
-            text: msg.text,
-            audioBase64: msg.audioBase64,
-            mimeType: msg.mimeType,
-            route: msg.route,
-          })
-          .catch((err) => {
-            sendWs(ws, {
-              type: 'error',
-              code: 'VOICE_FAILED',
-              message: err instanceof Error ? err.message : '语音处理失败',
-            });
-          });
-        break;
-    }
-  });
-
-  ws.on('close', () => {
-    if (authTimeout) clearTimeout(authTimeout);
-    authenticatedSockets.delete(ws);
-  });
-}
-
-function sendWs(ws: WebSocket, event: BridgeWsServerEvent): void {
-  if (ws.readyState === ws.OPEN) {
-    ws.send(JSON.stringify(event));
-  }
-}
-
-function broadcastToSockets(sockets: Set<WebSocket>, event: BridgeWsServerEvent): void {
-  const encoded = JSON.stringify(event);
-  for (const ws of sockets) {
-    if (ws.readyState === ws.OPEN) {
-      ws.send(encoded);
-    }
-  }
 }

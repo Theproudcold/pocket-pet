@@ -91,7 +91,8 @@ export class T3CodeBridgeAdapter {
   private readonly pollIntervalMs: number;
   private readonly allProjects: boolean;
 
-  private readonly activeWorkingThreads = new Set<string>();
+  /** 记录已同步的运行中线程及其上次摘要，避免 3s 轮询在无变化时反复广播 WS */
+  private readonly activeWorkingThreads = new Map<string, string>();
   private readonly trackedDecisions = new Map<string, TrackedT3Decision>();
   private timer: NodeJS.Timeout | null = null;
   private unsubscribeStore: (() => void) | null = null;
@@ -154,7 +155,7 @@ export class T3CodeBridgeAdapter {
   }
 
   private syncWorkingThreads(threads: T3ThreadSummary[]): void {
-    const currentRunning = new Set<string>();
+    const currentRunning = new Map<string, string>();
     for (const thread of threads) {
       if (!thread.threadId) continue;
       const isWorking =
@@ -163,19 +164,23 @@ export class T3CodeBridgeAdapter {
         thread.status === 'preparing';
       if (!isWorking) continue;
 
-      currentRunning.add(thread.threadId);
-      const agentId = `t3:${thread.threadId}`;
-      this.store.reportAgentStatus({
-        agentId,
-        source: 'T3 Code',
-        state: 'working',
-        taskSummary: thread.title?.trim() || '正在处理开发任务',
-      });
-      this.activeWorkingThreads.add(thread.threadId);
+      const summary = thread.title?.trim() || '正在处理开发任务';
+      currentRunning.set(thread.threadId, summary);
+
+      // 仅在首次进入运行态或任务标题变化时上报，避免 3s 轮询触发无意义的 WS 广播风暴
+      if (this.activeWorkingThreads.get(thread.threadId) !== summary) {
+        this.activeWorkingThreads.set(thread.threadId, summary);
+        this.store.reportAgentStatus({
+          agentId: `t3:${thread.threadId}`,
+          source: 'T3 Code',
+          state: 'working',
+          taskSummary: summary,
+        });
+      }
     }
 
     // 之前在跑但已退出 running 的线程，上报 completed 自动结算伴工金币
-    for (const prevId of Array.from(this.activeWorkingThreads)) {
+    for (const prevId of Array.from(this.activeWorkingThreads.keys())) {
       if (!currentRunning.has(prevId)) {
         this.activeWorkingThreads.delete(prevId);
         this.store.reportAgentStatus({
@@ -253,19 +258,11 @@ export class T3CodeBridgeAdapter {
       }
     }
 
-    // 若之前同步的 T3 Code 待决问题已被用户在电脑端直接回答，自动在手机/背屏消单
-    for (const [decisionId, tracked] of Array.from(this.trackedDecisions.entries())) {
+    // 若之前同步的 T3 Code 待决问题已被用户在电脑端直接回答，静默消单（不伪造 approved 也不多发金币）
+    for (const [decisionId] of Array.from(this.trackedDecisions.entries())) {
       if (!seenDecisionIds.has(decisionId)) {
         this.trackedDecisions.delete(decisionId);
-        if (this.store.getDecision(decisionId).status === 'pending') {
-          this.store.resolveDecision({
-            decisionId: tracked.decisionId,
-            outcome: 'approved',
-            voiceNote: '已在 T3 Code 桌面端处理',
-            resolvedFrom: 'mac',
-            resolvedAt: Date.now(),
-          });
-        }
+        this.store.dismissDecision(decisionId);
       }
     }
   }
@@ -275,11 +272,6 @@ export class T3CodeBridgeAdapter {
     const { decision, resolution } = event.record;
     const tracked = this.trackedDecisions.get(decision.decisionId);
     if (!tracked) return;
-
-    // 电脑端自动消单不再回写 T3 Code
-    if (resolution.resolvedFrom === 'mac' && resolution.voiceNote === '已在 T3 Code 桌面端处理') {
-      return;
-    }
 
     this.trackedDecisions.delete(decision.decisionId);
     const answerValue = resolveAnswerText(tracked, resolution);

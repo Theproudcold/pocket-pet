@@ -110,11 +110,22 @@ export type ResolveDecisionResult =
       existingResolution?: DecisionResolution;
     };
 
+/** 活跃伴工 Agent 实时摘要（供主屏决策信箱与背屏模拟器透视） */
+export interface ActiveAgentSummary {
+  agentId: string;
+  source: string;
+  state: 'working' | 'idle' | 'completed' | 'error';
+  taskSummary?: string;
+  startedAt: number;
+  updatedAt: number;
+}
+
 /** 桥接器对移动端下发的完整状态快照 */
 export interface BridgeStatePayload {
   bridgeId: string;
   serverTimeMs: number;
   agentBridge: AgentBridgeStatus;
+  activeAgents: ActiveAgentSummary[];
   pendingDecisions: PendingDecision[];
   recentResolutions: ResolvedDecisionRecord[];
   voice: VoiceState;
@@ -152,7 +163,7 @@ export type BridgeWsServerEvent =
   | { type: 'decision.created'; decision: PendingDecision }
   | { type: 'decision.resolved'; record: ResolvedDecisionRecord; deferredForMainScreen?: boolean }
   | { type: 'decision.expired'; decisionId: string }
-  | { type: 'agent.status'; agentBridge: AgentBridgeStatus }
+  | { type: 'agent.status'; agentBridge: AgentBridgeStatus; activeAgents?: ActiveAgentSummary[] }
   | { type: 'voice.state'; voice: VoiceState; intent?: VoiceIntentResult }
   | { type: 'pong'; serverTimeMs: number }
   | { type: 'error'; code: string; message: string };
@@ -169,4 +180,10 @@ export type BridgeWsClientMessage =
       audioBase64?: string;
       mimeType?: string;
       route?: 'mac_mic' | 'phone_mic';
+      petName?: string;
+    }
+  | {
+      type: 'voice.capture_mac';
+      durationSec?: number;
+      petName?: string;
     };

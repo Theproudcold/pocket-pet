@@ -31,6 +31,12 @@ export interface McpBridgeBackend {
     resolution: DecisionResolution | null;
   }>;
   listPendingDecisions(): Promise<PendingDecision[]>;
+  getDecisionStatus(decisionId: string): Promise<{
+    status: 'pending' | 'resolved' | 'not_found';
+    decision?: PendingDecision;
+    resolution?: DecisionResolution;
+  }>;
+  dismissDecision(decisionId: string): Promise<{ dismissed: boolean; decisionId: string }>;
 }
 
 interface JsonRpcRequest {
@@ -105,6 +111,28 @@ const MCP_TOOLS = [
       properties: {},
     },
   },
+  {
+    name: 'get_decision_status',
+    description: '查询指定 decisionId 的当前状态（pending / resolved / not_found）与用户拍板结果。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        decisionId: { type: 'string', description: '待查询的决策唯一 ID' },
+      },
+      required: ['decisionId'],
+    },
+  },
+  {
+    name: 'dismiss_decision',
+    description: '当用户已在终端直接完成确认时，静默撤销推送到手机、背屏与小米手环上的过期待办卡片。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        decisionId: { type: 'string', description: '需撤销的决策唯一 ID' },
+      },
+      required: ['decisionId'],
+    },
+  },
 ] as const;
 
 /** 基于进程内 BridgeStore 的直连后端（便于单测与嵌入式调用） */
@@ -136,26 +164,38 @@ export function createStoreMcpBackend(store: BridgeStore): McpBridgeBackend {
     async listPendingDecisions() {
       return store.listPendingDecisions();
     },
+    async getDecisionStatus(decisionId) {
+      return store.getDecision(decisionId);
+    },
+    async dismissDecision(decisionId) {
+      return { decisionId, dismissed: store.dismissDecision(decisionId) };
+    },
   };
 }
 
-/** 通过 HTTP 连接本机运行中的 mac-bridge 守护进程 */
+/** 通过 HTTP 连接本机运行中的 mac-bridge 守护进程（支持动态 Token 读取器，兼容运行期 Token 轮换） */
 export function createHttpMcpBackend(
   baseUrl: string,
-  bearerToken: string,
+  bearerTokenOrProvider: string | (() => string),
   fetchImpl: typeof fetch = fetch,
 ): McpBridgeBackend {
   const normalizedBase = baseUrl.replace(/\/$/, '');
-  const headers = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${bearerToken}`,
+  const buildHeaders = () => {
+    const token =
+      typeof bearerTokenOrProvider === 'function'
+        ? bearerTokenOrProvider()
+        : bearerTokenOrProvider;
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
   };
 
   return {
     async reportAgentStatus(input) {
       const res = await fetchImpl(`${normalizedBase}/v1/agent-status`, {
         method: 'POST',
-        headers,
+        headers: buildHeaders(),
         body: JSON.stringify(input),
       });
       if (!res.ok) throw new Error(`report_agent_status 请求失败 (${res.status})`);
@@ -169,7 +209,7 @@ export function createHttpMcpBackend(
         `${normalizedBase}/v1/decisions?wait=true&timeoutMs=${timeoutMs}`,
         {
           method: 'POST',
-          headers,
+          headers: buildHeaders(),
           body: JSON.stringify(input),
         },
       );
@@ -182,10 +222,39 @@ export function createHttpMcpBackend(
     },
 
     async listPendingDecisions() {
-      const res = await fetchImpl(`${normalizedBase}/v1/decisions`, { headers });
+      const res = await fetchImpl(`${normalizedBase}/v1/decisions`, {
+        headers: buildHeaders(),
+      });
       if (!res.ok) throw new Error(`list_pending_decisions 请求失败 (${res.status})`);
       const data = (await res.json()) as { pendingDecisions: PendingDecision[] };
       return data.pendingDecisions;
+    },
+
+    async getDecisionStatus(decisionId) {
+      const res = await fetchImpl(
+        `${normalizedBase}/v1/decisions/${encodeURIComponent(decisionId)}`,
+        { headers: buildHeaders() },
+      );
+      if (res.status === 404) return { status: 'not_found' };
+      if (!res.ok) throw new Error(`get_decision_status 请求失败 (${res.status})`);
+      return (await res.json()) as {
+        status: 'pending' | 'resolved' | 'not_found';
+        decision?: PendingDecision;
+        resolution?: DecisionResolution;
+      };
+    },
+
+    async dismissDecision(decisionId) {
+      const res = await fetchImpl(
+        `${normalizedBase}/v1/decisions/${encodeURIComponent(decisionId)}`,
+        {
+          method: 'DELETE',
+          headers: buildHeaders(),
+        },
+      );
+      if (res.status === 404) return { decisionId, dismissed: false };
+      if (!res.ok) throw new Error(`dismiss_decision 请求失败 (${res.status})`);
+      return { decisionId, dismissed: true };
     },
   };
 }
@@ -308,6 +377,38 @@ export class PocketPetMcpServer {
         result: {
           content: [{ type: 'text', text: JSON.stringify({ pendingDecisions }) }],
           structuredContent: { pendingDecisions },
+        },
+      };
+    }
+
+    if (toolName === 'get_decision_status') {
+      const decisionId = String(args.decisionId ?? '').trim();
+      if (!decisionId) {
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: '缺少 decisionId' } };
+      }
+      const status = await this.backend.getDecisionStatus(decisionId);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(status) }],
+          structuredContent: status,
+        },
+      };
+    }
+
+    if (toolName === 'dismiss_decision') {
+      const decisionId = String(args.decisionId ?? '').trim();
+      if (!decisionId) {
+        return { jsonrpc: '2.0', id, error: { code: -32602, message: '缺少 decisionId' } };
+      }
+      const res = await this.backend.dismissDecision(decisionId);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(res) }],
+          structuredContent: res,
         },
       };
     }

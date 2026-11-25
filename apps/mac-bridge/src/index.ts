@@ -7,5 +7,7 @@ export * from './adapters/claudeCodeHook.js';
 export * from './adapters/t3CodeAdapter.js';
 export * from './mcp/server.js';
 export * from './voice/sttProvider.js';
+export * from './voice/micRecorder.js';
 export * from './voice/intentRouter.js';
 export * from './voice/ttsProvider.js';
+export * from './setup.js';

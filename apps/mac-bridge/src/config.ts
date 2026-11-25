@@ -48,17 +48,17 @@ export function detectPrivateAddresses(): { lanIp: string; tailscaleIp?: string 
   let lanIp: string | undefined;
   let tailscaleIp: string | undefined;
 
-  for (const [ifaceName, addrs] of Object.entries(interfaces)) {
+  for (const addrs of Object.values(interfaces)) {
     if (!addrs) continue;
     for (const addr of addrs) {
       if (addr.family !== 'IPv4' || addr.internal) continue;
-      if (isTailscaleIp(addr.address) || ifaceName.toLowerCase().includes('utun')) {
-        if (isTailscaleIp(addr.address) && !tailscaleIp) {
+      if (isTailscaleIp(addr.address)) {
+        if (!tailscaleIp) {
           tailscaleIp = addr.address;
-          continue;
         }
+        continue;
       }
-      if (!lanIp && isPrivateOrLoopbackIp(addr.address) && !isTailscaleIp(addr.address)) {
+      if (!lanIp && isPrivateOrLoopbackIp(addr.address)) {
         lanIp = addr.address;
       }
     }
@@ -68,6 +68,35 @@ export function detectPrivateAddresses(): { lanIp: string; tailscaleIp?: string 
     lanIp: lanIp ?? '127.0.0.1',
     tailscaleIp,
   };
+}
+
+/** 统一解析布尔环境变量（支持 true/1 与 false/0，未设置时返回 undefined 以回落磁盘值） */
+function parseEnvBoolean(raw: string | undefined): boolean | undefined {
+  if (raw === undefined) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'false' || normalized === '0') return false;
+  return undefined;
+}
+
+/** 统一解析 STT Provider 环境变量（显式传 cloud 或 mlx_whisper 均可覆盖磁盘持久化值） */
+function parseEnvSttProvider(raw: string | undefined): SttProviderKind | undefined {
+  if (raw === 'cloud' || raw === 'mlx_whisper') return raw;
+  return undefined;
+}
+
+/** 从磁盘配置读取最新 Bearer Token（供长寿命本地进程如 MCP stdio 在 Token 轮换后热刷新） */
+export function readPersistedBearerToken(configFilePath: string): string | undefined {
+  if (!fs.existsSync(configFilePath)) return undefined;
+  try {
+    const raw = fs.readFileSync(configFilePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedBridgeFile>;
+    return typeof parsed.bearerToken === 'string' && parsed.bearerToken.length > 0
+      ? parsed.bearerToken
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 生成高强度随机 Bearer Token（绝不硬编码） */
@@ -135,21 +164,19 @@ export function loadOrCreateBridgeConfig(
 
   const sttProvider: SttProviderKind =
     overrides.sttProvider ??
-    (env.POCKET_PET_STT_PROVIDER === 'mlx_whisper' ? 'mlx_whisper' : undefined) ??
+    parseEnvSttProvider(env.POCKET_PET_STT_PROVIDER) ??
     persisted.sttProvider ??
     'cloud';
 
   const silentSubtitleOnly =
     overrides.silentSubtitleOnly ??
-    (env.POCKET_PET_SILENT_SUBTITLE !== undefined
-      ? env.POCKET_PET_SILENT_SUBTITLE !== 'false'
-      : undefined) ??
+    parseEnvBoolean(env.POCKET_PET_SILENT_SUBTITLE) ??
     persisted.silentSubtitleOnly ??
     true;
 
   const ttsEnabled =
     overrides.ttsEnabled ??
-    (env.POCKET_PET_TTS_ENABLED === 'true' ? true : undefined) ??
+    parseEnvBoolean(env.POCKET_PET_TTS_ENABLED) ??
     persisted.ttsEnabled ??
     false;
 
@@ -220,6 +247,31 @@ export function persistBridgeFile(filePath: string, data: PersistedBridgeFile): 
     encoding: 'utf8',
     mode: 0o600,
   });
+}
+
+/** 从运行时 BridgeConfig 提取可持久化子集并写入本地文件（权限 0600） */
+export function savePersistedBridgeConfig(config: BridgeConfig): void {
+  persistBridgeFile(config.configFilePath, {
+    bridgeId: config.bridgeId,
+    bearerToken: config.bearerToken,
+    port: config.port,
+    sttProvider: config.stt.provider,
+    silentSubtitleOnly: config.voice.silentSubtitleOnly,
+    ttsEnabled: config.voice.ttsEnabled,
+  });
+}
+
+/** 轮换随机 Bearer Token 并按需持久化到本地配置文件 */
+export function rotateBridgeBearerToken(
+  config: BridgeConfig,
+  options: { persistToDisk?: boolean } = {},
+): string {
+  const nextToken = generateBearerToken();
+  config.bearerToken = nextToken;
+  if (options.persistToDisk ?? true) {
+    savePersistedBridgeConfig(config);
+  }
+  return nextToken;
 }
 
 /** 构造配对负载与标准 pocketpet://pair 深度链接 */

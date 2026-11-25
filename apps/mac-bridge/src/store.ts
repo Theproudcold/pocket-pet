@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type {
   AgentBridgeStatus,
   DecisionOption,
@@ -6,7 +8,9 @@ import type {
   PendingDecision,
   VoiceState,
 } from '@pocket-pet/protocol';
+import { savePersistedBridgeConfig } from './config.js';
 import type {
+  ActiveAgentSummary,
   AgentStatusReportInput,
   BridgeConfig,
   BridgeStatePayload,
@@ -17,15 +21,6 @@ import type {
   VoiceIntentResult,
 } from './types.js';
 
-interface TrackedAgent {
-  agentId: string;
-  source: string;
-  state: 'working' | 'idle' | 'completed' | 'error';
-  taskSummary?: string;
-  startedAt: number;
-  updatedAt: number;
-}
-
 interface DecisionWaiter {
   resolve: (record: ResolvedDecisionRecord | null) => void;
   timer: NodeJS.Timeout;
@@ -34,7 +29,6 @@ interface DecisionWaiter {
 interface InternalDecisionMeta {
   decision: PendingDecision;
   callbackUrl?: string;
-  deferredOnRearScreen?: boolean;
 }
 
 const MAX_RECENT_RESOLUTIONS = 50;
@@ -71,7 +65,7 @@ export function normalizeResolutionPayload(body: unknown, nowMs = Date.now()): D
   const resolvedFrom = candidate.resolvedFrom;
 
   const validOutcomes = new Set(['approved', 'denied', 'selected', 'deferred']);
-  const validSources = new Set(['rearscreen', 'mobile_app', 'mac']);
+  const validSources = new Set(['rearscreen', 'band', 'mobile_app', 'mac']);
   if (
     !decisionId ||
     typeof outcome !== 'string' ||
@@ -106,10 +100,15 @@ export class BridgeStore {
   private readonly consumed = new Map<string, ResolvedDecisionRecord>();
   private readonly recentResolutions: ResolvedDecisionRecord[] = [];
   private readonly waiters = new Map<string, Set<DecisionWaiter>>();
-  private readonly agents = new Map<string, TrackedAgent>();
+  private readonly agents = new Map<string, ActiveAgentSummary>();
   private readonly listeners = new Set<(event: BridgeWsServerEvent) => void>();
   private readonly nowProvider: () => number;
   private readonly callbackDispatcher: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
+  private readonly historyFilePath?: string;
+  private readonly persistConfigToDisk: boolean;
+  private persistInFlight: Promise<void> | null = null;
+  private persistDirty = false;
+  private historyDirReady = false;
 
   private earnedCoinsThisSession = 0;
   private lastAgentUpdatedAt: number;
@@ -120,11 +119,15 @@ export class BridgeStore {
     options: {
       nowProvider?: () => number;
       callbackDispatcher?: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
+      historyFilePath?: string;
+      persistConfigToDisk?: boolean;
     } = {},
   ) {
     this.config = config;
     this.nowProvider = options.nowProvider ?? (() => Date.now());
     this.callbackDispatcher = options.callbackDispatcher ?? defaultCallbackDispatcher;
+    this.historyFilePath = options.historyFilePath;
+    this.persistConfigToDisk = options.persistConfigToDisk ?? false;
     const now = this.nowProvider();
     this.lastAgentUpdatedAt = now;
     this.voiceState = {
@@ -133,6 +136,63 @@ export class BridgeStore {
       silentSubtitleOnly: config.voice.silentSubtitleOnly,
       updatedAt: now,
     };
+    this.loadHistoryFromDisk();
+  }
+
+  /** 启动时从本地 JSON 文件恢复最近决策归档（损坏时静默跳过，不阻塞服务） */
+  private loadHistoryFromDisk(): void {
+    if (!this.historyFilePath || !fs.existsSync(this.historyFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.historyFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as ResolvedDecisionRecord[];
+      if (!Array.isArray(parsed)) return;
+      for (const item of parsed.slice(0, MAX_RECENT_RESOLUTIONS)) {
+        if (item?.decision?.decisionId && item?.resolution?.decisionId) {
+          this.recentResolutions.push(item);
+          this.consumed.set(item.decision.decisionId, item);
+        }
+      }
+    } catch {
+      // 归档文件损坏不阻塞桥接服务启动
+    }
+  }
+
+  /** 将最近决策归档异步队列化持久化到本地文件，避免同步 writeFileSync 阻塞拍板主链路与事件循环 */
+  private persistHistoryToDisk(): void {
+    if (!this.historyFilePath) return;
+    this.persistDirty = true;
+    if (this.persistInFlight) return;
+    this.persistInFlight = this.drainPersistQueue().finally(() => {
+      this.persistInFlight = null;
+      if (this.persistDirty) {
+        this.persistHistoryToDisk();
+      }
+    });
+  }
+
+  private async drainPersistQueue(): Promise<void> {
+    const filePath = this.historyFilePath;
+    if (!filePath) return;
+    while (this.persistDirty) {
+      this.persistDirty = false;
+      const snapshot = `${JSON.stringify(this.recentResolutions, null, 2)}\n`;
+      try {
+        if (!this.historyDirReady) {
+          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+          this.historyDirReady = true;
+        }
+        await fs.promises.writeFile(filePath, snapshot, 'utf8');
+      } catch {
+        // 落盘失败不阻塞实时拍板主链路
+      }
+    }
+  }
+
+  /** 等待挂起的异步归档落盘完成（用于优雅停机与单测验证） */
+  async flushPendingPersistence(): Promise<void> {
+    if (this.persistInFlight) {
+      await this.persistInFlight;
+    }
   }
 
   /** 订阅桥接事件流（供 WebSocket 广播器挂载） */
@@ -222,12 +282,40 @@ export class BridgeStore {
   }
 
   /**
-   * 消费一条决策回执（严格防重放、防过期，并守住 critical 不可在背屏直接批准的安全红线）
+   * 外部端已处理待办时的静默消单（如用户在 T3 Code 桌面端直接回答）：
+   * 仅移除待办并广播 decision.expired，不伪造 approved 记录也不发放额外金币。
+   */
+  dismissDecision(decisionId: string): boolean {
+    const existed = this.pending.delete(decisionId);
+    if (!existed) return false;
+    this.settleWaiters(decisionId, null);
+    this.broadcast({ type: 'decision.expired', decisionId });
+    return true;
+  }
+
+  /**
+   * 消费一条决策回执（严格防重放、防过期，并守住 critical 不可在背屏/手环直接批准的安全红线）
    */
   resolveDecision(resolution: DecisionResolution): ResolveDecisionResult {
-    this.pruneExpired();
     const now = this.nowProvider();
     const { decisionId } = resolution;
+
+    // 先检查目标本身是否已超时过期，避免被 pruneExpired() 抢先删除后误报 404
+    const targetBeforePrune = this.pending.get(decisionId);
+    if (targetBeforePrune && targetBeforePrune.decision.expiresAt <= now) {
+      this.pending.delete(decisionId);
+      this.settleWaiters(decisionId, null);
+      this.broadcast({ type: 'decision.expired', decisionId });
+      this.pruneExpired();
+      return {
+        ok: false,
+        statusCode: 410,
+        code: 'DECISION_EXPIRED',
+        message: '该决策已超时过期。',
+      };
+    }
+
+    this.pruneExpired();
 
     const already = this.consumed.get(decisionId);
     if (already) {
@@ -250,35 +338,24 @@ export class BridgeStore {
       };
     }
 
-    if (meta.decision.expiresAt <= now) {
-      this.pending.delete(decisionId);
-      this.settleWaiters(decisionId, null);
-      this.broadcast({ type: 'decision.expired', decisionId });
-      return {
-        ok: false,
-        statusCode: 410,
-        code: 'DECISION_EXPIRED',
-        message: '该决策已超时过期。',
-      };
-    }
-
-    // 红线：极高危操作严禁从小米背屏直接批准，必须回到主屏 App 或电脑端审阅
+    // 红线：极高危操作严禁从小米背屏或小米手环直接批准，必须回到主屏 App 或电脑端审阅
+    const isSecondaryHardware =
+      resolution.resolvedFrom === 'rearscreen' || resolution.resolvedFrom === 'band';
     if (
       meta.decision.riskLevel === 'critical' &&
-      resolution.resolvedFrom === 'rearscreen' &&
+      isSecondaryHardware &&
       resolution.outcome === 'approved'
     ) {
       return {
         ok: false,
         statusCode: 403,
         code: 'CRITICAL_REQUIRES_MAIN_SCREEN',
-        message: '极高危决策禁止在背屏直接批准，请打开主屏 App 审阅完整 Diff 后确认。',
+        message: '极高危决策禁止在背屏或手环直接批准，请打开主屏 App 审阅完整 Diff 后确认。',
       };
     }
 
-    // 背屏选择「稍后在主屏审阅」：保留任务在主屏信箱，不立即终结 Agent 等待
-    if (resolution.outcome === 'deferred' && resolution.resolvedFrom === 'rearscreen') {
-      meta.deferredOnRearScreen = true;
+    // 背屏或手环选择「稍后在主屏审阅」：保留任务在主屏信箱，不立即终结 Agent 等待
+    if (resolution.outcome === 'deferred' && isSecondaryHardware) {
       const record: ResolvedDecisionRecord = {
         decision: meta.decision,
         resolution,
@@ -314,6 +391,7 @@ export class BridgeStore {
     if (this.recentResolutions.length > MAX_RECENT_RESOLUTIONS) {
       this.recentResolutions.length = MAX_RECENT_RESOLUTIONS;
     }
+    this.persistHistoryToDisk();
 
     // 拍板奖励计入本会话伴工收益
     if (resolution.outcome !== 'deferred') {
@@ -322,7 +400,11 @@ export class BridgeStore {
 
     this.settleWaiters(decisionId, record);
     this.broadcast({ type: 'decision.resolved', record });
-    this.broadcast({ type: 'agent.status', agentBridge: this.getAgentBridgeStatus() });
+    this.broadcast({
+      type: 'agent.status',
+      agentBridge: this.getAgentBridgeStatus(),
+      activeAgents: this.listActiveAgents(),
+    });
 
     if (meta.callbackUrl) {
       void this.callbackDispatcher(meta.callbackUrl, record).catch(() => {
@@ -407,7 +489,11 @@ export class BridgeStore {
 
     this.lastAgentUpdatedAt = now;
     const status = this.getAgentBridgeStatus();
-    this.broadcast({ type: 'agent.status', agentBridge: status });
+    this.broadcast({
+      type: 'agent.status',
+      agentBridge: status,
+      activeAgents: this.listActiveAgents(),
+    });
     return status;
   }
 
@@ -428,6 +514,19 @@ export class BridgeStore {
       earnedCoinsThisSession: this.earnedCoinsThisSession,
       updatedAt: this.lastAgentUpdatedAt,
     };
+  }
+
+  /** 返回所有活跃伴工 Agent 详情（按最近心跳倒序） */
+  listActiveAgents(): ActiveAgentSummary[] {
+    return Array.from(this.agents.values())
+      .map((item) => ({ ...item }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** 返回最近的决策归档记录 */
+  listRecentResolutions(limit = MAX_RECENT_RESOLUTIONS): ResolvedDecisionRecord[] {
+    const safeLimit = Math.max(1, Math.min(MAX_RECENT_RESOLUTIONS, Math.round(limit)));
+    return this.recentResolutions.slice(0, safeLimit);
   }
 
   /** 更新并广播语音实时状态（字幕 / 思考 / 播报态） */
@@ -462,6 +561,13 @@ export class BridgeStore {
     if (typeof patch.ttsEnabled === 'boolean') {
       this.config.voice.ttsEnabled = patch.ttsEnabled;
     }
+    if (this.persistConfigToDisk) {
+      try {
+        savePersistedBridgeConfig(this.config);
+      } catch {
+        // 配置落盘异常不阻塞运行态广播
+      }
+    }
     this.broadcast({ type: 'bridge.state', payload: this.getStatePayload() });
   }
 
@@ -472,6 +578,7 @@ export class BridgeStore {
       bridgeId: this.config.bridgeId,
       serverTimeMs: this.nowProvider(),
       agentBridge: this.getAgentBridgeStatus(),
+      activeAgents: this.listActiveAgents(),
       pendingDecisions: this.listPendingDecisions(),
       recentResolutions: [...this.recentResolutions],
       voice: { ...this.voiceState },

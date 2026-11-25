@@ -119,6 +119,8 @@ describe('Claude Code Hooks、内置轻量 MCP Server 与双路语音意图分�
       'report_agent_status',
       'request_human_decision',
       'list_pending_decisions',
+      'get_decision_status',
+      'dismiss_decision',
     ]);
 
     await mcp.handleMessage({

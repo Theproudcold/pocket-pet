@@ -149,10 +149,49 @@ describe('T3 Code 双向实时协同适配器', () => {
       await adapter.syncOnce();
       expect(store.listPendingDecisions()).toHaveLength(1);
 
-      // 模拟电脑端用户已手动回答
+      // 模拟电脑端用户已手动回答：应静默消单且不伪造审批历史或额外金币
       requestStillPending = false;
       await adapter.syncOnce();
       expect(store.listPendingDecisions()).toHaveLength(0);
+      expect(store.listRecentResolutions()).toHaveLength(0);
+      expect(store.getAgentBridgeStatus().earnedCoinsThisSession).toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('运行中线程集合与标题无变化时重复轮询不会触发冗余 agent.status 广播', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-pet-t3-dedupe-'));
+    try {
+      const config = loadOrCreateBridgeConfig({
+        host: '127.0.0.1',
+        port: 0,
+        configFilePath: path.join(tmpDir, 'bridge.json'),
+        persistToDisk: false,
+      });
+      const store = new BridgeStore(config);
+      let statusBroadcastCount = 0;
+      store.subscribe((ev) => {
+        if (ev.type === 'agent.status') statusBroadcastCount += 1;
+      });
+
+      const fakeCaller: T3ToolCaller = async (toolName) => {
+        if (toolName === 't3_thread_list') {
+          return {
+            threads: [{ threadId: 'th-steady', title: '持续编译任务', status: 'running' }],
+          };
+        }
+        return { requestIds: [] };
+      };
+
+      const adapter = new T3CodeBridgeAdapter(store, {
+        caller: fakeCaller,
+        pollIntervalMs: 60_000,
+      });
+      await adapter.syncOnce();
+      await adapter.syncOnce();
+      await adapter.syncOnce();
+      expect(statusBroadcastCount).toBe(1);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

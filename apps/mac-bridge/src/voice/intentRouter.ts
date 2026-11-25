@@ -297,14 +297,17 @@ function matchChoiceOption(utterance: string, decision: PendingDecision) {
 }
 
 /**
- * 安全守卫：高危（high）与极高危（critical）任务不允许通过口述直接自动批准，
- * 降级为附注并引导用户在主屏长按 1s 或背屏二次错位确认。
+ * 安全守卫：高危（high）与极高危（critical）任务不允许通过口述直接自动批准或自动拍板多选，
+ * 统一降级为附注并引导用户在主屏长按 1s 或背屏二次错位确认。
  */
 function enforceDecisionRiskPolicy(
   result: VoiceIntentResult,
   pendingDecisions: PendingDecision[],
 ): VoiceIntentResult {
-  if (result.intent !== 'decision' || result.action !== 'approve') {
+  if (
+    result.intent !== 'decision' ||
+    (result.action !== 'approve' && result.action !== 'select')
+  ) {
     return result;
   }
   const target = pendingDecisions.find((d) => d.decisionId === result.decisionId);

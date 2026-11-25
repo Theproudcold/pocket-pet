@@ -24,3 +24,9 @@
 - [x] 打通主屏 App、小米背屏原生息屏直回通道与 `mac-bridge` 的双向审批/多选决策闭环（含高危防误触与 `critical` 背屏拦截红线、幂等防重放、主屏完整 Diff 查看与归档）
 - [x] 接入双路语音与 OpenAI 兼容 LLM 意图分流（支持云端 Whisper API 与 Mac 本地 `mlx-whisper` 一键切换、办公静音仅字幕优先、离线安全规则兜底与高危防绕过）
 - [ ] 真机跨局域网 / Tailscale 联调与本机实采音频（Mac 麦 / 手机前台录音 + `flutter_tts` 外放）端到端实测
+
+## M4 · 养宠深化、实采语音闭环、Mac 协同增强与 Rive 渲染管线
+- [ ] **M4-1 养宠内容深化**：出游明信片相册（TS/Dart 双端离线确定性签发 + 跨语言 Golden Tests + 成长档案相册展示）、商场微配饰采买与解锁闭环、日常轻成就徽章
+- [ ] **M4-2 端到端语音与配对闭环**：Mac 端实时录音采音（`sox` / `ffmpeg` / `avfoundation` 适配器 + HTTP/WS 触发）、移动端原生麦克风录音与系统 TTS 桥接（Android `MediaRecorder`/`TextToSpeech` + iOS `AVAudioRecorder`/`AVSpeechSynthesizer`）、配对 URI / 扫码直连与 Tailscale 一键探测
+- [ ] **M4-3 Mac 协同体验增强**：Claude Code Hooks & MCP Server 一键安装/校验 CLI（`pocket-pet-bridge setup`）、多 Agent 会话聚合面板与决策历史持久化归档
+- [ ] **M4-4 Rive 渲染管线与背屏降级适配**：抽象双端可插拔渲染器（`Rive` 运行时适配器 + 陶瓷矢量降级渲染器）、`.riv` 资产检测/加载与背屏 WASM 能力探测自动降级（含桌面模拟器切换验证）

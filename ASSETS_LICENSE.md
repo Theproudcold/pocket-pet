@@ -29,6 +29,7 @@ Pocket Pet 采用**代码与原创资产双协议**模式：
 | `apps/band/vela/src/common/icon.png` 及 `apps/band/vela/src/common/pet/`（如有导出静帧） | 小米手环端釉丸图标与静态表情帧 |
 | `design/app-icon/` | 釉丸应用图标母稿（SVG / PNG） |
 | `design/pet-concepts/` | 釉丸角色设计稿、原图与设定图 |
+| `docs/media/` | README 展示用釉丸主视觉封面、界面预览图集与动图预览（`*.webp`） |
 
 > 注：`apps/mobile/assets/rearscreen/index.html`、`apps/mobile/assets/rearscreen/manifest.template.xml`、`apps/mobile/assets/band/manifest.json` 以及 `apps/mobile/assets/*/manifest.json` 属于程序代码或清单配置，仍遵循 Apache-2.0（其中若内嵌釉丸矢量/位图形象则对应形象部分仍受本声明约束）。
 

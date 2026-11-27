@@ -9,7 +9,39 @@
 > 温润极简的跨端个人数字宠物伴侣（原创角色「釉丸 / Youwan」）与桌面 AI Agent 轻决策协同终端。  
 > *A minimalist cross-platform digital pet companion ("Youwan") and local-first human-in-the-loop decision terminal for desktop AI coding agents.*
 
+<p align="center">
+  <img src="./docs/media/hero-cover.webp" alt="Pocket Pet · 釉丸 主视觉预览" width="100%" />
+</p>
+
 以**全机型通用主应用（Android / iOS / macOS 桌面版）**为核心主体，并原生延伸至 **小米 17 Pro 系列妙享背屏（免 Root MAML 单文件离线包）** 与 **小米手环（L0 全系腕上提醒 + 可选 Xiaomi Vela 快应用）**。
+
+---
+
+## 演示视频与界面预览
+
+<p align="center">
+  <a href="https://github.com/Theproudcold/pocket-pet/releases/download/v0.1.0/pocket-pet-demo-v0.1.0.mp4">
+    <img src="./docs/media/demo-preview.webp" alt="Pocket Pet 全链路动图预览（点击观看 1080p 完整演示视频）" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Theproudcold/pocket-pet/releases/download/v0.1.0/pocket-pet-demo-v0.1.0.mp4"><strong>观看 / 下载 1080p 完整演示视频（40s · 含窑瓷音效 · 7.2 MB）</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Theproudcold/pocket-pet/releases/tag/v0.1.0">下载 v0.1.0 多端发行包（Android APK / macOS DMG / 背屏离线包）</a>
+</p>
+
+| 小米 17 Pro 妙享背屏 · 高危两段错位二次确认 | 息屏直回 Mac · 审批完成与静音字幕 |
+| :---: | :---: |
+| <img src="./docs/media/preview-rearscreen-confirm.webp" alt="小米 17 Pro 背屏两段错位确认" width="100%" /> | <img src="./docs/media/preview-rearscreen-approved.webp" alt="背屏息屏直回 Mac 完成反馈" width="100%" /> |
+
+| 全端协同 · iOS 灵动岛、小米手环与桌面连接器 | 性格驱动成长 · 四条窑变路线与六阶晋升 |
+| :---: | :---: |
+| <img src="./docs/media/preview-multi-device.webp" alt="全端协同画廊" width="100%" /> | <img src="./docs/media/preview-kiln-evolution.webp" alt="四条窑变成长形态" width="100%" /> |
+
+| 无焦虑日常陪伴 · 东方窑韵明信片与高定微配饰 | 工程底线 · 0 唤醒直读、AOD 防烧屏与私网隔离 |
+| :---: | :---: |
+| <img src="./docs/media/preview-postcards-accessories.webp" alt="出游明信片与微配饰" width="100%" /> | <img src="./docs/media/preview-architecture.webp" alt="底层架构与防烧屏护栏" width="100%" /> |
 
 ---
 

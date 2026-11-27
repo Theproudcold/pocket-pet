@@ -1,0 +1,60 @@
+name: PR Policy (Collaborators Only)
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  enforce-collaborators-only:
+    name: Enforce Collaborators-Only Pull Requests
+    runs-on: ubuntu-latest
+    steps:
+      # 安全说明：本工作流不执行 actions/checkout，不运行任何来自 PR 的代码，
+      # 仅读取 GitHub 事件元数据中的 author_association 以执行协作组准入策略。
+      - name: Close external pull requests with guidance
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) return;
+
+            const allowed = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const association = pr.author_association || 'NONE';
+
+            if (allowed.has(association)) {
+              core.info(`PR #${pr.number} author_association=${association}, allowed.`);
+              return;
+            }
+
+            const body = [
+              `感谢你对 **Pocket Pet** 的关注！`,
+              ``,
+              `本仓库目前**不开放外部 Pull Request**，代码合入仅限项目协作组（Collaborators）成员，因此本 PR 将被自动关闭。`,
+              ``,
+              `- 如需反馈问题、提出建议或汇报机型适配情况，欢迎提交 [Issue](../../issues/new/choose)；`,
+              `- 你也可以在遵守双协议（代码 [Apache-2.0](../../blob/main/LICENSE)、原创角色与视听资产 [CC BY-NC-SA 4.0](../../blob/main/ASSETS_LICENSE.md)）的前提下自由 Fork 并在自己的仓库中维护衍生版本。`,
+              ``,
+              `---`,
+              ``,
+              `Thank you for your interest in **Pocket Pet**!`,
+              ``,
+              `This repository currently **does not accept external pull requests** (collaborators only), so this PR has been closed automatically. Please feel free to open an [Issue](../../issues/new/choose) for feedback or fork the repository under our dual license (Apache-2.0 for code, CC BY-NC-SA 4.0 for character & audiovisual assets).`,
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              body,
+            });
+
+            await github.rest.pulls.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              state: 'closed',
+            });

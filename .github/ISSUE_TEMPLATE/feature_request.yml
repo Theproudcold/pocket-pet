@@ -1,0 +1,40 @@
+name: 功能建议（Feature Request）
+description: 提出新功能想法、交互优化或新的 AI 工具生态适配建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出想法！注：本仓库当前仅接受协作组成员提交 PR，功能建议将由维护团队统一评估与排期。
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 建议归属范围
+      options:
+        - 养宠体验与角色互动
+        - AI Agent 决策协作与生态接入
+        - 双路语音与大模型对话
+        - 小米 17 Pro 背屏适配
+        - 小米手环腕上适配
+        - macOS / 桌面端体验
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 这个需求想解决什么实际问题？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案或行为
+      description: 描述你期望的交互方式、配置项或兼容目标。
+    validations:
+      required: true

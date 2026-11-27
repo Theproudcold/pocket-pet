@@ -1,0 +1,30 @@
+Pocket Pet
+Copyright 2026 Pocket Pet Contributors
+
+This product includes software developed by Pocket Pet Contributors.
+
+Dual-Licensing Boundary
+-----------------------
+1. Source code, scripts, schemas, tests, and technical documentation in this
+   repository are licensed under the Apache License, Version 2.0 (see LICENSE),
+   unless explicitly noted otherwise.
+
+2. Original character designs ("釉丸 / Youwan"), illustrations, 3D ceramic
+   renders, accessories, level medals, travel postcards, application icons,
+   Rive character assets, and synthesized ceramic sound effects are licensed
+   separately under the Creative Commons Attribution-NonCommercial-ShareAlike
+   4.0 International License (CC BY-NC-SA 4.0). See ASSETS_LICENSE.md for the
+   exact directory scope and terms.
+
+Trademarks and Third-Party Components
+-------------------------------------
+- "Pocket Pet", "釉丸", and "Youwan" project branding and logos are not granted
+  under Apache-2.0 Section 6 beyond reasonable attribution of origin.
+- Xiaomi, HyperOS, Xiaomi Vela, Apple, macOS, iOS, Android, Claude, Codex,
+  Cursor, Windsurf, DeepSeek, and other referenced product names are trademarks
+  of their respective owners. Pocket Pet is an independent open-source project
+  and is not affiliated with or endorsed by any of these vendors.
+- Optional proprietary third-party binaries such as Xiaomi's wearable
+  interconnect SDK (xms-wearable-lib*.aar) are NOT included or redistributed in
+  this repository; end users who opt in retrieve them directly from the vendor
+  under the vendor's own terms.

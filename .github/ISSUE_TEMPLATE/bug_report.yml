@@ -1,0 +1,60 @@
+name: Bug 反馈（Bug Report）
+description: 反馈异常行为、崩溃、状态同步偏差或构建错误
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请务必确认**截图与日志中已清除个人 API Key、Bearer Token 与配对二维码**。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: 所属端侧 / 模块
+      options:
+        - 主应用 - Android (apps/mobile)
+        - 主应用 - iOS (apps/mobile)
+        - 主应用 - macOS 桌面版 (apps/mobile)
+        - 桌面连接器 & Web 控制中心 (apps/mac-bridge)
+        - 小米 17 Pro 妙享背屏 (apps/rearscreen)
+        - 小米手环腕上端 (apps/band)
+        - 共享协议与状态机 (packages/protocol / packages/engine)
+        - 构建脚本与文档 (scripts / docs)
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境与设备信息
+      description: 例如：macOS 15 + Node 22.x / 小米 17 Pro HyperOS x.x / 小米手环 9 / Flutter 3.38.7
+      placeholder: "设备型号、系统版本、Commit SHA 或版本号"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么，以及你预期的正常行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或报错信息（可选）
+      description: 粘贴终端报错或诊断输出前请确保不含 Token / API Key。
+      render: text

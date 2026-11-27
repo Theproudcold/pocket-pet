@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密报告（Security Policy）
+    url: https://github.com/Theproudcold/pocket-pet/security/advisories/new
+    about: 发现鉴权绕过、凭据泄露或高危审批绕过等安全问题，请勿公开建 Issue，通过此入口私密上报。
+  - name: 阅读架构与使用文档
+    url: https://github.com/Theproudcold/pocket-pet#readme
+    about: 提问前建议先查阅 README、常见问题与各端文档。

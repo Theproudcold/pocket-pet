@@ -1,0 +1,43 @@
+name: 硬件与机型兼容反馈（Device Compatibility）
+description: 回报小米背屏、小米手环、Android/iOS/macOS 或 AI 工具接入的实机适配情况
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: dropdown
+    id: target
+    attributes:
+      label: 实测对象
+      options:
+        - 小米 17 Pro / 17 Pro Max 妙享背屏
+        - 小米手环 9 / 9 Pro / 10（L0 通知或 L1 Vela .rpk）
+        - 其他 Android / iOS / macOS 设备
+        - AI 工具接入（Claude Code / Codex / Cursor / Windsurf / OpenCode / Antigravity / dsh / T3 Code）
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: 机型与系统固件版本
+      placeholder: "例如：小米 17 Pro Max / HyperOS 2.x / 小米手环 9 固件 x.x"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: 实测结果
+      options:
+        - 完全可用
+        - 部分可用（有已知小问题）
+        - 无法工作 / 阻断问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 实测细节与现象
+      description: 请说明测试通道（如 Download 手动导入 / Shizuku / L0 通知 / L1 .rpk / Tailscale）、界面遮挡、帧率或报错信息。
+    validations:
+      required: true

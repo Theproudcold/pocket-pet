@@ -2,7 +2,13 @@
   "name": "pocket-pet-workspace",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Pocket Pet 多端 monorepo（协议、离线状态机、小米 17 Pro 背屏模拟器与 Mac 协同桥接）",
+  "packageManager": "pnpm@10.30.2",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.30.0"
+  },
   "scripts": {
     "test": "pnpm -r --if-present test",
     "build": "pnpm -r --if-present build",
@@ -14,6 +20,10 @@
     "dev:band": "pnpm --filter @pocket-pet/band dev",
     "dev:bridge": "pnpm --filter @pocket-pet/mac-bridge dev",
     "start:bridge": "pnpm --filter @pocket-pet/mac-bridge build && pnpm --filter @pocket-pet/mac-bridge start",
+    "quickstart": "pnpm --filter @pocket-pet/mac-bridge build && pnpm --filter @pocket-pet/mac-bridge start -- init",
+    "console:bridge": "pnpm --filter @pocket-pet/mac-bridge build && pnpm --filter @pocket-pet/mac-bridge start -- console",
+    "dev:desktop": "cd apps/mobile && flutter run -d macos",
+    "build:desktop:macos": "cd apps/mobile && flutter build macos --debug",
     "mcp:bridge": "pnpm --filter @pocket-pet/mac-bridge mcp",
     "sync:rearscreen-assets": "pnpm --filter @pocket-pet/rearscreen build && mkdir -p apps/mobile/assets/rearscreen && cp apps/rearscreen/dist/index.html apps/mobile/assets/rearscreen/index.html && cp apps/rearscreen/maml/manifest.template.xml apps/mobile/assets/rearscreen/manifest.template.xml",
     "import:riv": "node scripts/import-riv-asset.mjs",

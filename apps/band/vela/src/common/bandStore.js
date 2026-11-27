@@ -2,6 +2,8 @@
  * Pocket Pet 小米手环（Xiaomi Vela OS）共享状态存储与安全守卫。
  * 与 Android BandPacketProcessor.kt 及桌面端 BandInteractionController 保持 100% 协议一致：
  * - 零后台 setInterval 数值衰减，亮屏 onShow 仅做轻量时间展示并发 sync_req；
+ * - 遵守 Xiaomi Vela system.interconnect 规范：connect.send({ data: Object }) 传纯对象；
+ * - 兼容 onmessage 收到字符串或已解析对象，并在成功收发时自动更新 connected 状态；
  * - 高危决策采用两段错位二次确认（4 秒或 onHide 自动复位，严禁原地长按）；
  * - 极高危（critical）决策禁止手环直接批准；
  * - 蓝牙断连时禁止提交决策，防止“以为已批准”的误判。
@@ -81,7 +83,12 @@ export function resolveStatusText(snapshot, nowMs = Date.now()) {
   if (snapshot.pet && snapshot.pet.sick) return '需要照料';
   if (snapshot.stats && snapshot.stats.h <= 35) return '有点饿了';
   if (snapshot.stats && snapshot.stats.c <= 35) return '需要清理';
-  if (snapshot.act && snapshot.act.type !== 'idle' && snapshot.act.endsAt > 0 && snapshot.act.endsAt <= nowMs) {
+  if (
+    snapshot.act &&
+    snapshot.act.type !== 'idle' &&
+    snapshot.act.endsAt > 0 &&
+    snapshot.act.endsAt <= nowMs
+  ) {
     return '日程已结束';
   }
   if (snapshot.agent && snapshot.agent.on && snapshot.agent.cnt > 0 && snapshot.agent.task) {
@@ -96,6 +103,51 @@ export function getActiveTopDecision(snapshot, nowMs = Date.now()) {
   if (!snapshot || !snapshot.topDecision) return null;
   if (Number(snapshot.topDecision.expAt || 0) <= nowMs) return null;
   return snapshot.topDecision;
+}
+
+function formatInterconnectFail(prefix, errOrData, codeArg) {
+  let code = codeArg;
+  let detail = '';
+  if (errOrData && typeof errOrData === 'object') {
+    if (code === undefined && errOrData.code !== undefined) {
+      code = errOrData.code;
+    }
+    if (errOrData.data !== undefined && errOrData.data !== null) {
+      detail = String(errOrData.data);
+    } else if (errOrData.message) {
+      detail = String(errOrData.message);
+    }
+  } else if (errOrData !== undefined && errOrData !== null && String(errOrData).trim() !== '') {
+    detail = String(errOrData);
+  }
+  if (code !== undefined && detail) return `${prefix} (${code}: ${detail})`;
+  if (code !== undefined) return `${prefix} (${code})`;
+  if (detail) return `${prefix}: ${detail}`;
+  return prefix;
+}
+
+function unwrapInboundPayload(raw) {
+  let current = raw;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (typeof current === 'string') {
+      const trimmed = current.trim();
+      if (!trimmed) return null;
+      current = JSON.parse(trimmed);
+      continue;
+    }
+    if (
+      current &&
+      typeof current === 'object' &&
+      !('t' in current) &&
+      'data' in current &&
+      current.data !== undefined
+    ) {
+      current = current.data;
+      continue;
+    }
+    break;
+  }
+  return current && typeof current === 'object' ? current : null;
 }
 
 /**
@@ -159,18 +211,19 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
   }
 
   function handleInboundMessage(raw) {
-    if (!raw) return;
-    let parsed = raw;
-    if (typeof raw === 'string') {
-      try {
-        parsed = JSON.parse(raw);
-      } catch (_err) {
-        lastError = '报文解析失败';
-        emit();
-        return;
-      }
+    if (raw === undefined || raw === null || raw === '') return;
+    let parsed = null;
+    try {
+      parsed = unwrapInboundPayload(raw);
+    } catch (_err) {
+      lastError = '报文解析失败';
+      emit();
+      return;
     }
-    if (!parsed || typeof parsed !== 'object') return;
+    if (!parsed) return;
+
+    // 收到来自手机端的合法报文即证明链路已联通
+    connected = true;
 
     if (parsed.t === 'snapshot' && parsed.data && typeof parsed.data === 'object') {
       snapshot = parsed.data;
@@ -198,24 +251,81 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
     }
   }
 
-  function requestSync() {
+  function probeReadyState(triggerSyncWhenConnected) {
+    if (!connect || typeof connect.getReadyState !== 'function') return;
+    try {
+      connect.getReadyState({
+        success: (res) => {
+          const statusVal =
+            res && typeof res === 'object'
+              ? res.status !== undefined
+                ? res.status
+                : res.data && res.data.status
+              : 0;
+          const isOpen = Number(statusVal) === 1;
+          connected = isOpen;
+          if (isOpen) {
+            lastError = '';
+            if (triggerSyncWhenConnected) {
+              sendEnvelope({
+                t: 'sync_req',
+                id: nextMsgId(),
+                rev: Number(snapshot.rev || 0),
+              });
+            }
+          }
+          emit();
+        },
+        fail: (err, code) => {
+          lastError = formatInterconnectFail('连接检测失败', err, code);
+          emit();
+        },
+      });
+    } catch (_err) {
+      // 忽略部分模拟器未实现 getReadyState 的情况
+    }
+  }
+
+  function sendEnvelope(payloadObj, errorPrefix = '发送失败') {
     if (!connect || typeof connect.send !== 'function') return false;
-    connect.send({
-      data: JSON.stringify({
+    try {
+      connect.send({
+        // Xiaomi Vela system.interconnect 规范要求 data 传纯对象，由底层统一序列化为 UTF-8 JSON
+        data: payloadObj,
+        success: () => {
+          connected = true;
+          lastError = '';
+          emit();
+        },
+        fail: (err, code) => {
+          lastError = formatInterconnectFail(errorPrefix, err, code);
+          emit();
+        },
+      });
+      return true;
+    } catch (err) {
+      lastError = formatInterconnectFail(errorPrefix, err);
+      emit();
+      return false;
+    }
+  }
+
+  function requestSync(force = false) {
+    if (!connect || typeof connect.send !== 'function') return false;
+    probeReadyState(false);
+    return sendEnvelope(
+      {
         t: 'sync_req',
         id: nextMsgId(),
-        rev: Number(snapshot.rev || 0),
-      }),
-      fail: (_data, code) => {
-        lastError = `同步失败 (${code})`;
-        emit();
+        rev: force ? 0 : Number(snapshot.rev || 0),
       },
-    });
-    return true;
+      '同步失败'
+    );
   }
 
   function sendAction(action) {
     if (!connected) {
+      probeReadyState(false);
       lastError = '手机未连接';
       emit();
       return { allowed: false, reason: 'disconnected' };
@@ -223,17 +333,14 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
     if (!connect || typeof connect.send !== 'function') {
       return { allowed: false, reason: 'disconnected' };
     }
-    connect.send({
-      data: JSON.stringify({
+    sendEnvelope(
+      {
         t: 'action',
         id: nextMsgId(),
         action,
-      }),
-      fail: (_data, code) => {
-        lastError = `发送失败 (${code})`;
-        emit();
       },
-    });
+      '发送失败'
+    );
     return { allowed: true };
   }
 
@@ -278,23 +385,17 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
 
   function bindInterconnect() {
     if (!connect) return;
-    if (typeof connect.getReadyState === 'function') {
-      connect.getReadyState({
-        success: (res) => {
-          connected = Boolean(res && res.status === 1);
-          if (connected) requestSync();
-          emit();
-        },
-        fail: () => {
-          connected = false;
-          emit();
-        },
-      });
-    }
     connect.onopen = () => {
       connected = true;
       lastError = '';
-      requestSync();
+      sendEnvelope(
+        {
+          t: 'sync_req',
+          id: nextMsgId(),
+          rev: Number(snapshot.rev || 0),
+        },
+        '同步失败'
+      );
       emit();
     };
     connect.onclose = () => {
@@ -303,12 +404,13 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
       emit();
     };
     connect.onerror = (err) => {
-      lastError = err ? String(err.data || err.message || err) : '互联通道异常';
+      lastError = formatInterconnectFail('互联异常', err);
       emit();
     };
     connect.onmessage = (packet) => {
-      handleInboundMessage(packet && packet.data);
+      handleInboundMessage(packet);
     };
+    probeReadyState(true);
   }
 
   function getState() {

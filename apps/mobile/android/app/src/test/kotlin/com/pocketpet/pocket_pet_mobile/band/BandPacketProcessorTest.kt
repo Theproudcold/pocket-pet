@@ -215,4 +215,31 @@ class BandPacketProcessorTest {
         assertEquals(1, dispatched.size)
         assertEquals("DUPLICATE_IGNORED", JSONObject(sent.last()).getString("code"))
     }
+
+    @Test
+    fun deduplicatesUnchangedAutoPushButAllowsForcedSync() {
+        val sent = mutableListOf<String>()
+        var currentRev = 1700000005000L
+        val processor = BandPacketProcessor(
+            readBandSnapshotLite = {
+                sampleLiteJson.replace("1700000005000", currentRev.toString())
+            },
+            readFullSnapshot = { sampleFullJson },
+            dispatchAction = { _, _ -> 1L },
+            sendPacket = { sent.add(it); true },
+            nowMsProvider = { currentRev }
+        )
+
+        assertTrue(processor.pushLatestSnapshot(force = false))
+        assertEquals(1, sent.size)
+
+        // 仅 rev / ts 推进但业务状态未变化时，自动推送应跳过防 BLE 轰炸
+        currentRev = 1700000020000L
+        assertFalse(processor.pushLatestSnapshot(force = false))
+        assertEquals(1, sent.size)
+
+        // 手动强制同步必须立即下发
+        assertTrue(processor.pushLatestSnapshot(force = true))
+        assertEquals(2, sent.size)
+    }
 }

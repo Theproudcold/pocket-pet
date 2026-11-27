@@ -17,7 +17,7 @@ export interface BandStoreState {
 export interface BandStore {
   getState(): BandStoreState;
   subscribe(fn: (state: BandStoreState) => void): () => void;
-  requestSync(): boolean;
+  requestSync(force?: boolean): boolean;
   sendAction(action: BandOutboundAction): { allowed: boolean; reason?: string };
   armHighRisk(
     decision: BandDecisionLite | null
@@ -48,13 +48,13 @@ export function createBandStore(
     onerror?: (err: unknown) => void;
     onmessage?: (packet: { data?: string | Record<string, unknown> }) => void;
     getReadyState?: (opts: {
-      success?: (res: { status: number }) => void;
-      fail?: () => void;
+      success?: (res: { status?: number; data?: { status?: number } }) => void;
+      fail?: (err?: unknown, code?: number) => void;
     }) => void;
     send: (opts: {
-      data: string;
+      data: Record<string, unknown> | string;
       success?: () => void;
-      fail?: (data: unknown, code: number) => void;
+      fail?: (data: unknown, code?: number) => void;
     }) => void;
   },
   nowProvider?: () => number

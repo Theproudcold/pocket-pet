@@ -39,6 +39,13 @@
 - Done right：`notification_coordinator_test.dart` 与 `band_settings_test.dart` 补齐高优渠道与撤旧重发断言
 - Seen 1×（2026-11-25）
 
+**Xiaomi Vela `system.interconnect` 的 `connect.send({ data })` 必须传纯 Object（不能 `JSON.stringify`），跨页共享 Store 不能仅依赖 `this.$app.$def.store`，且 `192 × 490` 胶囊屏必须为上下圆弧预留安全边距并显式指定 `<scroll>` 宽高。**
+
+- 出事：2026-11-25 小米 17 Pro + 小米手环 9 真机装入 `v0.1.0` `.rpk` 并完成 `xms-wearable-lib` 握手后，出现「无法同步快照」「手机端 0 条上行报文」「15 秒空转连推相同快照」「手环顶部/底部界面被胶囊圆弧遮挡」
+- 修复：对照官方 `interconnect-demo` 改 `bandStore.js` 为 `connect.send({ data: Object })`、`onmessage` 收到报文即置 `connected = true`、`app.ux` 提供 `getStore()` 与 `globalThis` 单例兜底；`BandPacketProcessor.kt` 增加去 `rev`/`ts`/空闲 `voice.at` 的内容指纹去重；4 个 `.ux` 页统一 `width: 192px; height: 490px` `<scroll>`、`top >= 46px`、`bottom >= 72px`、居中堆叠顶栏与原生 `system.prompt`；同步明确官方小米运动健康通知在手环 9 上为只读（L0 为零侧载默认首选，L1 `.rpk` 为可选进阶且覆写时切勿触发重绑定）
+- Done right：补充 `vela-and-livebridge.test.ts` 对象发包/自动置连与 `BandPacketProcessorTest.kt` 内容指纹去重用例，全部单测与 `band:build-rpk` v0.1.1 通过
+- Seen 1×（2026-11-25）
+
 ## Done right
 
 **跨语言共享的状态机规则，用同一份 JSON Golden Fixture 同时驱动 TypeScript 与 Dart 单元测试，避免双端数值悄悄漂移。**

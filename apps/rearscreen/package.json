@@ -2,6 +2,7 @@
   "name": "@pocket-pet/rearscreen",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "小米 17 Pro 妙享背屏前端包（MAML WebView 单文件产物 + 桌面 1:1 模拟器）",
   "type": "module",
   "scripts": {

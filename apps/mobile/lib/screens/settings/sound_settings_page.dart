@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/haptic_director.dart';
+import '../../services/notification_planner.dart';
 import '../../services/sound_director.dart';
 import '../../services/sound_models.dart';
 import '../../theme/direction_a_theme.dart';
@@ -80,6 +81,12 @@ class SoundSettingsPage extends StatelessWidget {
       builder: (context, data, _) {
         final prefs = data.soundPreferences;
         final pct = (prefs.volume.clamp(0.15, 1.0) * 100).round();
+        final inQuietNow = prefs.enabled &&
+            prefs.followQuietHours &&
+            NotificationPlanner.isInQuietHours(
+              DateTime.now(),
+              data.notificationPreferences,
+            );
 
         return SettingsSubpageScaffold(
           title: '音效反馈',
@@ -94,6 +101,31 @@ class SoundSettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (inQuietNow) ...[
+                Container(
+                  key: const ValueKey('sound_quiet_hours_notice'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DirectionATokens.warmAmberSoft,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: DirectionATokens.warmAmber.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: const Text(
+                    '当前处于夜间免打扰时段，客厅互动音效已自动静默；下方试听台仍可按媒体音量发声，如需夜间也有互动音，可关闭「夜间免打扰静默」。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: DirectionATokens.graphiteInk,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               const SettingsGroupHeader('基础控制'),
               const SizedBox(height: 8),
               SettingsCard(

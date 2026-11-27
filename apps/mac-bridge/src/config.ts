@@ -5,7 +5,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import type { BridgeConfig, PairingPayload, SttProviderKind } from './types.js';
 
-/** 持久化在用户主目录下的桥接配置子集（不含临时运行参数） */
+/** 持久化在用户主目录下的桥接配置子集（权限 0600，绝不输出到诊断或前端源码） */
 interface PersistedBridgeFile {
   bridgeId: string;
   bearerToken: string;
@@ -13,6 +13,44 @@ interface PersistedBridgeFile {
   sttProvider?: SttProviderKind;
   silentSubtitleOnly?: boolean;
   ttsEnabled?: boolean;
+  llm?: {
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string;
+  };
+}
+
+/** 脱敏展示 API Key（仅保留前 3 位与后 4 位，绝不回传明文密钥） */
+export function maskApiKey(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length <= 8) return '***';
+  return `${trimmed.slice(0, 3)}***${trimmed.slice(-4)}`;
+}
+
+/** 判断 URL 是否指向本机回环服务（用于允许本机 Ollama / LM Studio 免 API Key 直连） */
+export function isLoopbackBaseUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+/** 判断当前 LLM 配置是否就绪（已配 API Key，或明确指向本机回环模型服务如 Ollama） */
+export function isLlmConfigReady(llm: { baseUrl: string; apiKey?: string }): boolean {
+  return Boolean(llm.apiKey?.trim()) || isLoopbackBaseUrl(llm.baseUrl);
+}
+
+/** 判断来源 IP 是否为严格本机回环（供本机控制台自动会话安全守卫使用） */
+export function isLoopbackIp(rawIp: string | undefined): boolean {
+  if (!rawIp) return false;
+  const ip = rawIp.replace(/^::ffff:/, '').trim().toLowerCase();
+  return ip === '127.0.0.1' || ip === '::1' || ip === 'localhost' || ip.startsWith('127.');
 }
 
 /** 判断 IPv4 是否属于局域网私网、回环或 Tailscale CGNAT (100.64.0.0/10) */
@@ -109,6 +147,43 @@ export function getDefaultConfigPath(): string {
   return path.join(os.homedir(), '.pocket-pet', 'bridge-config.json');
 }
 
+/** 按常见主流厂商环境变量做零配置兜底（仅在用户未显式配置 POCKET_PET_LLM_* / OPENAI_API_KEY / 磁盘密钥时生效） */
+function resolveAutoEnvLlmFallback(env: NodeJS.ProcessEnv): {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+} {
+  if (env.DEEPSEEK_API_KEY?.trim()) {
+    return {
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: env.DEEPSEEK_API_KEY.trim(),
+      model: 'deepseek-chat',
+    };
+  }
+  if (env.DASHSCOPE_API_KEY?.trim()) {
+    return {
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKey: env.DASHSCOPE_API_KEY.trim(),
+      model: 'qwen-plus',
+    };
+  }
+  if (env.MOONSHOT_API_KEY?.trim()) {
+    return {
+      baseUrl: 'https://api.moonshot.cn/v1',
+      apiKey: env.MOONSHOT_API_KEY.trim(),
+      model: 'moonshot-v1-8k',
+    };
+  }
+  if (env.OPENROUTER_API_KEY?.trim()) {
+    return {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: env.OPENROUTER_API_KEY.trim(),
+      model: 'openai/gpt-4o-mini',
+    };
+  }
+  return {};
+}
+
 /** 读取或初始化本地桥接配置（首次启动自动落盘生成随机 Bearer Token） */
 export function loadOrCreateBridgeConfig(
   overrides: Partial<{
@@ -191,6 +266,15 @@ export function loadOrCreateBridgeConfig(
     });
   }
 
+  const hasExplicitLlmCredentials = Boolean(
+    overrides.llmApiKey?.trim() ||
+      env.POCKET_PET_LLM_API_KEY?.trim() ||
+      env.OPENAI_API_KEY?.trim() ||
+      persisted.llm?.apiKey?.trim() ||
+      isLoopbackBaseUrl(overrides.llmBaseUrl ?? env.POCKET_PET_LLM_BASE_URL ?? persisted.llm?.baseUrl),
+  );
+  const autoEnvLlm = hasExplicitLlmCredentials ? {} : resolveAutoEnvLlmFallback(env);
+
   return {
     bridgeId,
     host,
@@ -211,10 +295,22 @@ export function loadOrCreateBridgeConfig(
         overrides.llmBaseUrl ??
         env.POCKET_PET_LLM_BASE_URL ??
         env.OPENAI_BASE_URL ??
+        persisted.llm?.baseUrl ??
+        autoEnvLlm.baseUrl ??
         'https://api.openai.com/v1'
-      ).replace(/\/$/, ''),
-      apiKey: overrides.llmApiKey ?? env.POCKET_PET_LLM_API_KEY ?? env.OPENAI_API_KEY,
-      model: overrides.llmModel ?? env.POCKET_PET_LLM_MODEL ?? 'gpt-4o-mini',
+      ).replace(/\/+$/, ''),
+      apiKey:
+        overrides.llmApiKey ??
+        env.POCKET_PET_LLM_API_KEY ??
+        env.OPENAI_API_KEY ??
+        persisted.llm?.apiKey ??
+        autoEnvLlm.apiKey,
+      model:
+        overrides.llmModel ??
+        env.POCKET_PET_LLM_MODEL ??
+        persisted.llm?.model ??
+        autoEnvLlm.model ??
+        'gpt-4o-mini',
       timeoutMs: 15_000,
     },
     stt: {
@@ -224,12 +320,13 @@ export function loadOrCreateBridgeConfig(
         env.POCKET_PET_STT_BASE_URL ??
         env.OPENAI_BASE_URL ??
         'https://api.openai.com/v1'
-      ).replace(/\/$/, ''),
+      ).replace(/\/+$/, ''),
       cloudApiKey:
         overrides.sttCloudApiKey ??
         env.POCKET_PET_STT_API_KEY ??
         env.POCKET_PET_LLM_API_KEY ??
-        env.OPENAI_API_KEY,
+        env.OPENAI_API_KEY ??
+        persisted.llm?.apiKey,
       cloudModel: overrides.sttCloudModel ?? env.POCKET_PET_STT_MODEL ?? 'whisper-1',
       mlxCommand: overrides.mlxCommand ?? env.POCKET_PET_MLX_WHISPER_CMD ?? 'mlx_whisper',
       mlxModel: overrides.mlxModel ?? env.POCKET_PET_MLX_WHISPER_MODEL ?? 'mlx-community/whisper-large-v3-turbo',
@@ -258,6 +355,11 @@ export function savePersistedBridgeConfig(config: BridgeConfig): void {
     sttProvider: config.stt.provider,
     silentSubtitleOnly: config.voice.silentSubtitleOnly,
     ttsEnabled: config.voice.ttsEnabled,
+    llm: {
+      baseUrl: config.llm.baseUrl,
+      model: config.llm.model,
+      ...(config.llm.apiKey?.trim() ? { apiKey: config.llm.apiKey.trim() } : {}),
+    },
   });
 }
 
@@ -314,4 +416,37 @@ export async function renderPairingQrTerminal(pairingUri: string): Promise<strin
     type: 'terminal',
     small: true,
   });
+}
+
+/** 生成方向 A 配色的清晰矢量 SVG 配对二维码（供连接器 Web 控制台与桌面端展示） */
+export async function renderPairingQrSvg(pairingUri: string): Promise<string> {
+  return QRCode.toString(pairingUri, {
+    type: 'svg',
+    margin: 2,
+    width: 220,
+    color: {
+      dark: '#1C1B1A',
+      light: '#FFFFFF',
+    },
+  });
+}
+
+/** 轻量二维码模块矩阵（供 Flutter 桌面端零第三方依赖直接 CustomPaint 渲染配对二维码） */
+export interface PairingQrMatrix {
+  size: number;
+  rows: string[];
+}
+
+export function renderPairingQrMatrix(pairingUri: string): PairingQrMatrix {
+  const qr = QRCode.create(pairingUri, { errorCorrectionLevel: 'M' });
+  const size = qr.modules.size;
+  const rows: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let line = '';
+    for (let x = 0; x < size; x++) {
+      line += qr.modules.get(x, y) ? '1' : '0';
+    }
+    rows.push(line);
+  }
+  return { size, rows };
 }

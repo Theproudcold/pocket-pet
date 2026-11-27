@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
+import 'desktop_pet_controller.dart';
+import 'desktop_pet_overlay_bridge.dart';
 import 'notification_models.dart';
 
 // 设备原生硬件能力探测结果
@@ -18,6 +20,7 @@ class NativeDeviceCapabilities {
     this.bandInterconnectSdkAvailable = false,
     this.bandConnectionStatus = 'sdk_unavailable',
     this.bandNodeName,
+    this.desktopMultiWindowSupported = false,
   });
 
   final String platform;
@@ -30,6 +33,9 @@ class NativeDeviceCapabilities {
   final String bandConnectionStatus;
   final String? bandNodeName;
 
+  /// 是否支持控制台与独立透明自由桌宠双窗口并存（macOS 原生双窗口宿主为 true）
+  final bool desktopMultiWindowSupported;
+
   static const fallbackWeb = NativeDeviceCapabilities(
     platform: 'web_preview',
     hasShizukuInstalled: false,
@@ -39,6 +45,7 @@ class NativeDeviceCapabilities {
     hasMiFitnessInstalled: false,
     bandInterconnectSdkAvailable: false,
     bandConnectionStatus: 'sdk_unavailable',
+    desktopMultiWindowSupported: false,
   );
 }
 
@@ -140,6 +147,48 @@ class PendingRearActionRecord {
   }
 }
 
+// 桌面窗口形态（标准宽屏工作台 vs 无边框透明自由桌宠）
+enum DesktopWindowMode {
+  standard('standard'),
+  pet('pet'),
+  mini('mini');
+
+  const DesktopWindowMode(this.wireValue);
+  final String wireValue;
+}
+
+// 本机桌面连接器自动探测结果（来自 ~/.pocket-pet/bridge-config.json，仅桌面端使用）
+class LocalBridgeDiscovery {
+  const LocalBridgeDiscovery({
+    required this.baseUrl,
+    required this.bearerToken,
+    this.bridgeId,
+    this.port = 18765,
+  });
+
+  final String baseUrl;
+  final String bearerToken;
+  final String? bridgeId;
+  final int port;
+}
+
+// 桌面端一键自动拉起/托管本机连接器结果
+class LocalBridgeLaunchResult {
+  const LocalBridgeLaunchResult({
+    required this.ok,
+    required this.started,
+    required this.running,
+    required this.message,
+    this.config,
+  });
+
+  final bool ok;
+  final bool started;
+  final bool running;
+  final String message;
+  final LocalBridgeDiscovery? config;
+}
+
 // 离桌本机原生语音识别结果
 class PhoneVoiceCaptureResult {
   const PhoneVoiceCaptureResult({
@@ -168,6 +217,12 @@ class NativeBridge {
 
   void Function(String route)? _notificationTapHandler;
   void Function(String actionType)? _rearActionHandler;
+  void Function(String command)? _desktopCommandHandler;
+  void Function(DesktopPetOverlayEvent event)? _desktopPetOverlayEventHandler;
+  void Function(double nx, double ny)? _desktopCursorLookHandler;
+  void Function(bool hovering)? _desktopPetHoverHandler;
+  void Function(bool dragging, double tilt, double vx, double vy)?
+  _desktopPetDragStateHandler;
   bool _channelHandlerInstalled = false;
 
   void _ensureChannelHandler() {
@@ -188,6 +243,42 @@ class NativeBridge {
     _ensureChannelHandler();
   }
 
+  /// 注册桌面端菜单栏 / 右键菜单 / 窗口状态原生指令回调（macOS -> Flutter）
+  void setDesktopCommandHandler(void Function(String command)? handler) {
+    _desktopCommandHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  /// 注册独立桌宠窗口转发回主工作台的交互事件回调（桌宠副引擎 -> 原生 -> 主引擎）
+  void setDesktopPetOverlayEventHandler(
+    void Function(DesktopPetOverlayEvent event)? handler,
+  ) {
+    _desktopPetOverlayEventHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  /// 注册桌面端全局光标视线追随回调（normalized -1.0 ~ 1.0）
+  void setDesktopCursorLookHandler(
+    void Function(double nx, double ny)? handler,
+  ) {
+    _desktopCursorLookHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  /// 注册桌面端无边框桌宠悬停态变化回调（由原生 30Hz 全局坐标精确判定，避免透明窗事件丢失）
+  void setDesktopPetHoverHandler(void Function(bool hovering)? handler) {
+    _desktopPetHoverHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  /// 注册桌面端桌宠拖拽状态、惯性倾角与二维拖拽速度回调
+  void setDesktopPetDragStateHandler(
+    void Function(bool dragging, double tilt, double vx, double vy)? handler,
+  ) {
+    _desktopPetDragStateHandler = handler;
+    _ensureChannelHandler();
+  }
+
   Future<dynamic> _handleIncomingChannelCall(MethodCall call) async {
     if (call.method == 'onNotificationTapped') {
       final args = call.arguments;
@@ -199,6 +290,43 @@ class NativeBridge {
       final args = call.arguments;
       final actionType = args is Map ? args['actionType'] as String? : null;
       _rearActionHandler?.call(actionType ?? 'unknown');
+    } else if (call.method == 'onDesktopCommand') {
+      final args = call.arguments;
+      final command = args is Map ? args['command'] as String? : null;
+      if (command != null && command.isNotEmpty) {
+        _desktopCommandHandler?.call(command);
+      }
+    } else if (call.method == 'onDesktopPetOverlayEvent') {
+      final args = call.arguments;
+      if (args is Map) {
+        final normalized = args.map((k, v) => MapEntry(k.toString(), v));
+        final parsed = DesktopPetOverlayEvent.tryFromJson(normalized);
+        if (parsed != null) {
+          _desktopPetOverlayEventHandler?.call(parsed);
+        }
+      }
+    } else if (call.method == 'onDesktopCursorLook') {
+      final args = call.arguments;
+      if (args is Map) {
+        final nx = (args['nx'] as num?)?.toDouble() ?? 0;
+        final ny = (args['ny'] as num?)?.toDouble() ?? 0;
+        _desktopCursorLookHandler?.call(nx, ny);
+      }
+    } else if (call.method == 'onDesktopPetHover') {
+      final args = call.arguments;
+      if (args is Map) {
+        final hovering = (args['hovering'] as bool?) ?? false;
+        _desktopPetHoverHandler?.call(hovering);
+      }
+    } else if (call.method == 'onDesktopPetDragState') {
+      final args = call.arguments;
+      if (args is Map) {
+        final dragging = (args['dragging'] as bool?) ?? false;
+        final tilt = (args['tilt'] as num?)?.toDouble() ?? 0;
+        final vx = (args['vx'] as num?)?.toDouble() ?? 0;
+        final vy = (args['vy'] as num?)?.toDouble() ?? 0;
+        _desktopPetDragStateHandler?.call(dragging, tilt, vx, vy);
+      }
     }
     return null;
   }
@@ -346,6 +474,8 @@ class NativeBridge {
         bandConnectionStatus:
             (result['bandConnectionStatus'] as String?) ?? 'sdk_unavailable',
         bandNodeName: result['bandNodeName'] as String?,
+        desktopMultiWindowSupported:
+            (result['desktopMultiWindowSupported'] as bool?) ?? false,
       );
     } on MissingPluginException {
       return NativeDeviceCapabilities.fallbackWeb;
@@ -750,6 +880,396 @@ class NativeBridge {
     try {
       final opened = await _channel.invokeMethod<bool>('openMiFitnessApp');
       return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 桌面端读取本机 `~/.pocket-pet/bridge-config.json`，支持零手抄一键直连本机连接器
+  Future<LocalBridgeDiscovery?> readLocalBridgeConfig() async {
+    if (!_supportsNative) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'readLocalBridgeConfig',
+      );
+      return _parseLocalBridgeDiscovery(raw);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 桌面端零终端命令开箱：自动检测连接器是否在线，未运行时静默拉起并等待就绪
+  Future<LocalBridgeLaunchResult> ensureLocalBridgeRunning() async {
+    if (!_supportsNative) {
+      return const LocalBridgeLaunchResult(
+        ok: false,
+        started: false,
+        running: false,
+        message: '当前平台不支持原生后台拉起连接器',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'ensureLocalBridgeRunning',
+      );
+      if (raw == null) {
+        return const LocalBridgeLaunchResult(
+          ok: false,
+          started: false,
+          running: false,
+          message: '未能获取本机连接器启动状态',
+        );
+      }
+      final rawCfg = raw['config'];
+      final discovery = rawCfg is Map
+          ? _parseLocalBridgeDiscovery(
+              rawCfg.map((k, v) => MapEntry(k.toString(), v)),
+            )
+          : null;
+      return LocalBridgeLaunchResult(
+        ok: (raw['ok'] as bool?) ?? false,
+        started: (raw['started'] as bool?) ?? false,
+        running: (raw['running'] as bool?) ?? false,
+        message: (raw['message'] as String?) ?? '',
+        config: discovery,
+      );
+    } on MissingPluginException {
+      // 旧宿主未注册 ensureLocalBridgeRunning 时回退读取本地配置
+      final fallback = await readLocalBridgeConfig();
+      if (fallback != null) {
+        return LocalBridgeLaunchResult(
+          ok: true,
+          started: false,
+          running: true,
+          message: '已读取本机连接器配置',
+          config: fallback,
+        );
+      }
+      return const LocalBridgeLaunchResult(
+        ok: false,
+        started: false,
+        running: false,
+        message: '当前宿主暂不支持自动拉起连接器，请在终端运行 `pnpm quickstart`',
+      );
+    } on PlatformException catch (e) {
+      return LocalBridgeLaunchResult(
+        ok: false,
+        started: false,
+        running: false,
+        message: e.message ?? '拉起本机桌面连接器失败',
+      );
+    }
+  }
+
+  LocalBridgeDiscovery? _parseLocalBridgeDiscovery(Map<String, dynamic>? raw) {
+    if (raw == null) return null;
+    final token = (raw['bearerToken'] as String?)?.trim() ?? '';
+    final port = (raw['port'] as num?)?.toInt() ?? 18765;
+    if (token.isEmpty) return null;
+    final baseUrl =
+        (raw['baseUrl'] as String?)?.trim() ?? 'http://127.0.0.1:$port';
+    return LocalBridgeDiscovery(
+      baseUrl: baseUrl,
+      bearerToken: token,
+      bridgeId: raw['bridgeId'] as String?,
+      port: port,
+    );
+  }
+
+  /// 独立显隐桌面透明自由桌宠窗口（与控制台工作台并存，不互斥隐藏工作台）
+  Future<bool> setDesktopPetVisible({
+    required bool visible,
+    double? petScale,
+    bool? petAlwaysOnTop,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setDesktopPetVisible', {
+        'visible': visible,
+        'scale': ?petScale,
+        'petAlwaysOnTop': ?petAlwaysOnTop,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 唤出并置前控制台工作台窗口（不隐藏当前独立自由桌宠窗口）
+  Future<bool> showDesktopWorkbench() async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('showDesktopWorkbench');
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 隐藏控制台工作台窗口至菜单栏（不影响独立自由桌宠窗口显示）
+  Future<bool> hideDesktopWorkbench() async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('hideDesktopWorkbench');
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 推送主工作台最新权威快照、偏好与轻量反馈给独立桌宠窗口引擎
+  Future<bool> pushDesktopPetOverlayState(
+    DesktopPetOverlayStatePayload payload,
+  ) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'pushDesktopPetOverlayState',
+        payload.toJson(),
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 通知独立桌宠窗口演绎窑光裂隙传送门瞬移至指定屏幕锚点（不隐藏控制台）
+  Future<bool> triggerDesktopPetTeleport(
+    String anchor, {
+    bool arriveOnly = false,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'triggerDesktopPetTeleport',
+        {'anchor': anchor, 'arriveOnly': arriveOnly},
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 切换桌面端窗口形态（标准工作台 980×680 / 无边框透明自由桌宠）
+  Future<bool> setDesktopWindowMode(
+    DesktopWindowMode mode, {
+    double? petScale,
+    bool? petAlwaysOnTop,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setDesktopWindowMode', {
+        'mode': mode.wireValue,
+        'scale': ?petScale,
+        'petAlwaysOnTop': ?petAlwaysOnTop,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 设置桌面端窗口是否始终置顶浮于其他窗口之上（支持独立指定 workbench / pet）
+  Future<bool> setDesktopAlwaysOnTop(
+    bool alwaysOnTop, {
+    String target = 'workbench',
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setDesktopAlwaysOnTop', {
+        'alwaysOnTop': alwaysOnTop,
+        'target': target,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 同步桌面端自由桌宠体型缩放（保持釉丸脚底锚点不跳变）
+  Future<bool> setDesktopPetScale(double scale) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setDesktopPetScale', {
+        'scale': scale,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 同步桌宠透明窗口内的有效可交互热区（其余透明像素自动穿透点击至下方应用）
+  Future<void> setDesktopPetHitRegions(List<Rect> rects) async {
+    if (!_supportsNative) return;
+    try {
+      await _channel.invokeMethod<void>('setDesktopPetHitRegions', {
+        'rects': rects
+            .map(
+              (r) => {
+                'x': r.left,
+                'y': r.top,
+                'w': r.width,
+                'h': r.height,
+              },
+            )
+            .toList(growable: false),
+      });
+    } on MissingPluginException {
+      // 忽略
+    } on PlatformException {
+      // 忽略
+    }
+  }
+
+  /// 同步桌宠行为偏好至原生侧（光标追随、关闭工作台保留桌宠、置顶态与菜单栏勾选状态）
+  Future<void> syncDesktopPetNativeConfig({
+    bool? followCursor,
+    bool? closeWorkbenchToPet,
+    bool? roamingEnabled,
+    bool? petAlwaysOnTop,
+  }) async {
+    if (!_supportsNative) return;
+    try {
+      await _channel.invokeMethod<void>('syncDesktopPetNativeConfig', {
+        'followCursor': ?followCursor,
+        'closeWorkbenchToPet': ?closeWorkbenchToPet,
+        'roamingEnabled': ?roamingEnabled,
+        'petAlwaysOnTop': ?petAlwaysOnTop,
+      });
+    } on MissingPluginException {
+      // 忽略
+    } on PlatformException {
+      // 忽略
+    }
+  }
+
+  /// 启动原生 60fps 全局坐标拖拽（零抖动、支持跨多显示器任意落位）
+  Future<bool> beginDesktopPetDrag() async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('beginDesktopPetDrag');
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 结束原生拖拽并落盘最新屏幕坐标
+  Future<void> endDesktopPetDrag() async {
+    if (!_supportsNative) return;
+    try {
+      await _channel.invokeMethod<void>('endDesktopPetDrag');
+    } on MissingPluginException {
+      // 忽略
+    } on PlatformException {
+      // 忽略
+    }
+  }
+
+  /// 平滑移动桌面窗口原点（供自由漫步引擎驱动，不抢占用户当前焦点应用）
+  Future<bool> moveDesktopWindow(
+    double x,
+    double y, {
+    bool clampToScreen = true,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('moveDesktopWindow', {
+        'x': x,
+        'y': y,
+        'clampToScreen': clampToScreen,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 读取当前桌宠窗口与全部显示器的可见区域边界
+  Future<DesktopScreenMetrics?> getDesktopScreenMetrics() async {
+    if (!_supportsNative) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getDesktopScreenMetrics',
+      );
+      if (raw == null) return null;
+      return DesktopScreenMetrics.fromMap(raw);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 将桌宠快速移动至当前显示器指定锚点（top_left / top_right / bottom_left / bottom_right / center）
+  /// 默认关闭原生窗口滑移动画（由 Flutter 侧传送门特效承接完整视觉过渡）
+  Future<bool> teleportDesktopPet(
+    String anchor, {
+    bool animated = false,
+  }) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('teleportDesktopPet', {
+        'anchor': anchor,
+        'animated': animated,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 弹出原生 macOS QQ 宠物右键菜单（突破小窗口裁切边界，支持子菜单与勾选状态）
+  Future<bool> showDesktopPetContextMenu(Map<String, dynamic> payload) async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'showDesktopPetContextMenu',
+        payload,
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 使用系统默认浏览器安全打开连接器控制中心等本地 HTTP 链接
+  Future<bool> openExternalUrl(String url) async {
+    if (!_supportsNative || url.trim().isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('openExternalUrl', {
+        'url': url.trim(),
+      });
+      return ok ?? false;
     } on MissingPluginException {
       return false;
     } on PlatformException {

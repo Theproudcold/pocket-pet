@@ -140,130 +140,185 @@ class PetAccessoryLayer extends StatelessWidget {
 
   static _AccessoryPlacement _headPlacement(int head, Pet3dBodySpec spec) =>
       switch (head) {
-        // 拉丝香槟钛金头戴微耳机：去底影居中贴合头顶弧度，保持自然立体比例且不压眼睛
-        1 => _AccessoryPlacement(
-            asset: 'assets/accessories/head_1_headphones.png',
-            center: Offset(0, spec.headTopYUnits - 12),
-            targetSize: const Size(72, 60),
-            bbox: const Rect.fromLTRB(0.105, 0.035, 0.893, 0.965),
-          ),
-        // 暖燕麦斜戴羊绒贝雷帽：还原自然高宽比向左上微倾，帽口下方留一层极柔接触投影
-        2 => _AccessoryPlacement(
-            asset: 'assets/accessories/head_2_beret.png',
-            center: Offset(-2.5, spec.headTopYUnits - 10),
-            targetSize: const Size(74, 50),
-            bbox: const Rect.fromLTRB(0.035, 0.168, 0.965, 0.836),
-            contactShadow: true,
-            shadowDy: 0.42,
-            shadowWidth: 0.9,
-          ),
-        // 暖燕麦粗纺棉麻渔夫帽：微扣额顶且帽檐高于眼线，保持自然帽筒比例
-        3 => _AccessoryPlacement(
-            asset: 'assets/accessories/head_3_bucket_hat.png',
-            center: Offset(0, spec.headTopYUnits - 12),
-            targetSize: const Size(84, 54),
-            bbox: const Rect.fromLTRB(0.035, 0.186, 0.965, 0.814),
-            contactShadow: true,
-            shadowDy: 0.44,
-            shadowWidth: 0.92,
-          ),
-        // 拉丝香槟钛金三峰窑金小冠冕：居中轻落顶心，顶缀暖琥珀圆珠
-        _ => _AccessoryPlacement(
-            asset: 'assets/accessories/head_4_crown.png',
-            center: Offset(0, spec.headTopYUnits - 13),
-            targetSize: const Size(48, 38),
-            bbox: const Rect.fromLTRB(0.035, 0.129, 0.965, 0.869),
-            contactShadow: true,
-            shadowDy: 0.48,
-            shadowWidth: 0.78,
-          ),
+        // 拉丝香槟钛金头戴微耳机（正面穿戴态）：内侧黑皮耳垫按 headWidthUnits 紧扣头侧太阳穴，
+        // 宽弧头梁优雅越过头顶，绝不压额头或挡双眼
+        1 => () {
+            final targetWidth = spec.headWidthUnits / 0.695;
+            final targetHeight = targetWidth / 1.618;
+            // 耳罩中心精准对齐眼线/太阳穴高度，头梁顺滑拱过头顶不压眉冠
+            final earCenterY = spec.faceCenterYUnits;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/head_1_headphones.png',
+              center: Offset(0, earCenterY - targetHeight * 0.26),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.035, 0.213, 0.965, 0.787),
+            );
+          }(),
+        // 暖燕麦斜戴羊绒贝雷帽：按 crownWidthUnits 自适应头围并去除空洞底口，轻扣额顶配柔接触影
+        2 => () {
+            final targetWidth = (spec.crownWidthUnits * 1.12).clamp(72.0, 92.0);
+            final targetHeight = targetWidth / 1.472;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/head_2_beret.png',
+              center: Offset(-2.0, spec.headTopYUnits - 9.0),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.035, 0.184, 0.965, 0.814),
+              contactShadow: true,
+              shadowDy: 0.42,
+              shadowWidth: 0.86,
+            );
+          }(),
+        // 暖燕麦粗纺棉麻渔夫帽：按 crownWidthUnits 紧扣额顶且帽檐高于眼线，自然包裹头穹
+        3 => () {
+            final targetWidth = (spec.crownWidthUnits * 1.18).clamp(78.0, 98.0);
+            final targetHeight = targetWidth / 1.472;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/head_3_bucket_hat.png',
+              center: Offset(0, spec.headTopYUnits - 10.5),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.035, 0.184, 0.965, 0.814),
+              contactShadow: true,
+              shadowDy: 0.44,
+              shadowWidth: 0.88,
+            );
+          }(),
+        // 拉丝香槟钛金三峰窑金小冠冕：按头围居中稳落顶心，顶缀暖琥珀圆珠
+        _ => () {
+            final targetWidth = (spec.crownWidthUnits * 0.68).clamp(44.0, 56.0);
+            final targetHeight = targetWidth / 1.257;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/head_4_crown.png',
+              center: Offset(0, spec.headTopYUnits - 12.0),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.035, 0.129, 0.965, 0.869),
+              contactShadow: true,
+              shadowDy: 0.48,
+              shadowWidth: 0.74,
+            );
+          }(),
       };
 
   static _AccessoryPlacement _facePlacement(int face, Pet3dBodySpec spec) =>
       switch (face) {
-        // 香槟钛金极细圆框眼镜：按双镜片真实几何中心补偿右侧镜腿偏移，精准锁住双眼并同步视差
+        // 香槟钛金极细圆框眼镜（正视完全对称版）：双镜心精准锁住左右眼中心，无悬空长镜腿
         1 => () {
-            final targetWidth = spec.eyeSpacingUnits * 4.84;
-            final targetHeight = targetWidth / 2.795;
+            // 双镜心距内容中心各 0.2706 * targetWidth，严格按眼距等比锁定
+            final targetWidth = spec.eyeSpacingUnits / 0.2706;
+            final targetHeight = targetWidth / 2.485;
             return _AccessoryPlacement(
               asset: 'assets/accessories/face_1_glasses.png',
-              center: Offset(targetWidth * 0.127, spec.faceCenterYUnits + 0.3),
+              center: Offset(0, spec.faceCenterYUnits),
               targetSize: Size(targetWidth, targetHeight),
-              bbox: const Rect.fromLTRB(0.035, 0.334, 0.965, 0.666),
+              bbox: const Rect.fromLTRB(0.035, 0.312, 0.965, 0.688),
               parallax: const Offset(1, 1),
             );
           }(),
-        // 拉丝香槟钛金链式单片镜：按圆形镜框实测中心对准右眼，极细链条顺脸颊垂落琥珀珠
-        2 => _AccessoryPlacement(
-            asset: 'assets/accessories/face_2_monocle.png',
-            center: Offset(spec.eyeSpacingUnits - 1.7, spec.faceCenterYUnits + 10.0),
-            targetSize: const Size(32, 54),
-            bbox: const Rect.fromLTRB(0.223, 0.035, 0.775, 0.965),
-            parallax: const Offset(1, 1),
-          ),
-        // 深石墨黑陶圆框茶雾墨镜：贴合双眼中心，透出极柔琥珀茶影
-        _ => _AccessoryPlacement(
-            asset: 'assets/accessories/face_3_shades.png',
-            center: Offset(0, spec.faceCenterYUnits),
-            targetSize: const Size(76, 26),
-            bbox: const Rect.fromLTRB(0.035, 0.34, 0.965, 0.658),
-            parallax: const Offset(1, 1),
-          ),
+        // 拉丝香槟钛金链式单片镜：按镜环实测中心（相对 bbox 上偏 0.247*h）精准锁右眼
+        2 => () {
+            const targetWidth = 31.0;
+            final targetHeight = targetWidth / 0.596;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/face_2_monocle.png',
+              center: Offset(
+                spec.eyeSpacingUnits,
+                spec.faceCenterYUnits + targetHeight * 0.247,
+              ),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.223, 0.035, 0.777, 0.965),
+              parallax: const Offset(1, 1),
+            );
+          }(),
+        // 深石墨黑陶圆框茶雾墨镜（镜片已清折叠腿）：按眼距精准居中锁定双眸
+        _ => () {
+            // 双镜心距内容中心各 0.2237 * targetWidth
+            final targetWidth = spec.eyeSpacingUnits / 0.2237;
+            final targetHeight = targetWidth / 2.944;
+            return _AccessoryPlacement(
+              asset: 'assets/accessories/face_3_shades.png',
+              center: Offset(0, spec.faceCenterYUnits),
+              targetSize: Size(targetWidth, targetHeight),
+              bbox: const Rect.fromLTRB(0.035, 0.342, 0.965, 0.658),
+              parallax: const Offset(1, 1),
+            );
+          }(),
       };
 
-  static _AccessoryPlacement _neckPlacement(int neck, Pet3dBodySpec spec) =>
-      switch (neck) {
-        // 暖燕麦针织微围巾 + 高光琥珀铃：还原针织立体垂感，不压扁圆铃铛
-        1 => _AccessoryPlacement(
+  static _AccessoryPlacement _neckPlacement(int neck, Pet3dBodySpec spec) {
+    // 真实喉颈起点：圆喙底尖下方约 4 单位（faceCenterYUnits + 16），确保饰品绕颈而非浮在肚皮中央
+    final throatY = spec.faceCenterYUnits + 16.0;
+    return switch (neck) {
+      // 暖燕麦针织微围巾 + 琥珀铃（去后圈前包版）：按 neckWidthUnits 完整包覆颈部左右轮廓且垂尾不压爪
+      1 => () {
+          final targetWidth = spec.neckWidthUnits * 1.00;
+          final targetHeight = targetWidth / 1.321;
+          return _AccessoryPlacement(
             asset: 'assets/accessories/neck_1_scarf.png',
-            center: Offset(0, spec.neckYUnits + 16),
-            targetSize: const Size(68, 66),
-            bbox: const Rect.fromLTRB(0.121, 0.035, 0.879, 0.965),
+            center: Offset(0, throatY - 7.5 + targetHeight * 0.44),
+            targetSize: Size(targetWidth, targetHeight),
+            bbox: const Rect.fromLTRB(0.035, 0.148, 0.965, 0.852),
             contactShadow: true,
-            shadowDy: 0.34,
-            shadowWidth: 0.94,
-          ),
-        // 米白编织细绳 + 琥珀坠：去底影并下移避让圆喙
-        2 => _AccessoryPlacement(
+            shadowDy: 0.26,
+            shadowWidth: 0.88,
+          );
+        }(),
+      // 米白编织细绳 + 琥珀坠（去顶扣敞口 U 弧版）：绳端精准落于颈部左右边沿，琥珀珠垂于上胸
+      2 => () {
+          final targetWidth = spec.neckWidthUnits * 0.94;
+          final targetHeight = targetWidth / 2.119;
+          return _AccessoryPlacement(
             asset: 'assets/accessories/neck_2_pendant.png',
-            center: Offset(0, spec.neckYUnits + 18),
-            targetSize: const Size(58, 60),
-            bbox: const Rect.fromLTRB(0.055, 0.035, 0.945, 0.965),
+            center: Offset(0, throatY - 6.0 + targetHeight * 0.50),
+            targetSize: Size(targetWidth, targetHeight),
+            bbox: const Rect.fromLTRB(0.035, 0.279, 0.965, 0.719),
             contactShadow: true,
-            shadowDy: 0.46,
-            shadowWidth: 0.52,
-          ),
-        // 黑陶 / 暖琥珀双色立体领结：去底影居中垂于喙下
-        3 => _AccessoryPlacement(
+            shadowDy: 0.44,
+            shadowWidth: 0.34,
+          );
+        }(),
+      // 黑陶 / 暖琥珀双色立体领结：居中紧贴圆喙正下方喉位，配克制接触柔影
+      3 => () {
+          final targetWidth = (spec.neckWidthUnits * 0.42).clamp(38.0, 46.0);
+          final targetHeight = targetWidth / 1.702;
+          return _AccessoryPlacement(
             asset: 'assets/accessories/neck_3_bowtie.png',
-            center: Offset(0, spec.neckYUnits + 6),
-            targetSize: const Size(40, 23),
-            bbox: const Rect.fromLTRB(0.035, 0.211, 0.965, 0.787),
+            center: Offset(0, throatY + 10.0),
+            targetSize: Size(targetWidth, targetHeight),
+            bbox: const Rect.fromLTRB(0.035, 0.227, 0.965, 0.773),
             contactShadow: true,
-            shadowDy: 0.56,
-            shadowWidth: 1.18,
-          ),
-        // 暖燕麦羊绒圆肩小披肩：去底影并还原自然肩垂弧度
-        4 => _AccessoryPlacement(
+            shadowDy: 0.50,
+            shadowWidth: 1.06,
+          );
+        }(),
+      // 暖燕麦羊绒圆肩小披肩（敞口折领去后壁版）：按 shoulderWidthUnits 完整披覆双肩与翅根
+      4 => () {
+          final targetWidth = spec.shoulderWidthUnits * 1.05;
+          final targetHeight = targetWidth / 1.941;
+          return _AccessoryPlacement(
             asset: 'assets/accessories/neck_4_cape.png',
-            center: Offset(0, spec.neckYUnits + 18),
-            targetSize: const Size(94, 62),
-            bbox: const Rect.fromLTRB(0.035, 0.18, 0.965, 0.818),
+            center: Offset(0, throatY - 5.5 + targetHeight * 0.50),
+            targetSize: Size(targetWidth, targetHeight),
+            bbox: const Rect.fromLTRB(0.035, 0.260, 0.965, 0.738),
             contactShadow: true,
             shadowDy: 0.42,
-            shadowWidth: 0.96,
-          ),
-        // 深石墨黑陶针织三角方巾 + 暖燕麦滚边 + 琥珀小铃铛：保持自然三角垂坠
-        _ => _AccessoryPlacement(
+            shadowWidth: 0.92,
+          );
+        }(),
+      // 深石墨黑陶针织三角方巾（平滑敞口 U 领版）：按 neckWidthUnits 绕颈贴合，铃铛垂落腹上不压爪
+      _ => () {
+          final targetWidth = spec.neckWidthUnits * 1.01;
+          final targetHeight = targetWidth / 1.575;
+          return _AccessoryPlacement(
             asset: 'assets/accessories/neck_5_bandana.png',
-            center: Offset(0, spec.neckYUnits + 16),
-            targetSize: const Size(72, 60),
-            bbox: const Rect.fromLTRB(0.035, 0.066, 0.965, 0.934),
+            center: Offset(0, throatY - 4.5 + targetHeight * 0.48),
+            targetSize: Size(targetWidth, targetHeight),
+            bbox: const Rect.fromLTRB(0.035, 0.205, 0.965, 0.795),
             contactShadow: true,
-            shadowDy: 0.42,
-            shadowWidth: 0.76,
-          ),
-      };
+            shadowDy: 0.36,
+            shadowWidth: 0.74,
+          );
+        }(),
+    };
+  }
 }
 
 /// 单件配饰的目标贴合参数（单位坐标 / 归一化原图包围盒）

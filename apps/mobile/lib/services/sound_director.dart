@@ -136,13 +136,13 @@ class SoundDirector {
     );
   }
 
-  /// 设置页试听专用：绕过免打扰时段与分类开关（便于夜间调音），仍按当前音量缩放
+  /// 设置页试听专用：绕过免打扰时段、分类开关与系统响铃静音键（走媒体音量便于随时调音），仍按当前音量缩放
   bool preview(PetSoundCue cue) {
     final nowMs = _clock().millisecondsSinceEpoch;
     return _dispatch(
       cue,
       nowMs: nowMs,
-      respectSilentMode: _preferences.respectSilentMode,
+      respectSilentMode: false,
     );
   }
 

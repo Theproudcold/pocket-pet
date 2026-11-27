@@ -19,6 +19,7 @@ class Pet3dBodyLayer extends StatelessWidget {
     required this.size,
     this.evolutionPath = 0,
     this.isDarkCanvas = false,
+    this.showGroundShadow = true,
   });
 
   final PetStage stage;
@@ -26,6 +27,9 @@ class Pet3dBodyLayer extends StatelessWidget {
   final double size;
   final int evolutionPath;
   final bool isDarkCanvas;
+
+  /// 是否在主体内部绘制接地柔影（拖拽悬空期间由舞台外层改绘脱离底面柔影）
+  final bool showGroundShadow;
 
   // 生病态釉面降饱和偏雾灰矩阵（对齐 youwan-rive-spec.md §2）
   static const ColorFilter _sickDesaturateFilter = ColorFilter.matrix(<double>[
@@ -91,30 +95,31 @@ class Pet3dBodyLayer extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           // 1. 柔和落地影（浅色画布暖灰接地影 / 纯黑背屏暖琥珀漫反射光斑）
-          Positioned(
-            left: center.dx - shadowWidth / 2,
-            top: shadowTop,
-            width: shadowWidth,
-            height: shadowHeight,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  colors: isDarkCanvas
-                      ? const [
-                          Color(0x3DE39D63),
-                          Color(0x12D97736),
-                          Color(0x00000000),
-                        ]
-                      : const [
-                          Color(0x428B7E6F),
-                          Color(0x148B7E6F),
-                          Color(0x008B7E6F),
-                        ],
-                  stops: const [0.0, 0.65, 1.0],
+          if (showGroundShadow)
+            Positioned(
+              left: center.dx - shadowWidth / 2,
+              top: shadowTop,
+              width: shadowWidth,
+              height: shadowHeight,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    colors: isDarkCanvas
+                        ? const [
+                            Color(0x3DE39D63),
+                            Color(0x12D97736),
+                            Color(0x00000000),
+                          ]
+                        : const [
+                            Color(0x428B7E6F),
+                            Color(0x148B7E6F),
+                            Color(0x008B7E6F),
+                          ],
+                    stops: const [0.0, 0.65, 1.0],
+                  ),
                 ),
               ),
             ),
-          ),
 
           // 2. 3D 棚拍透明底磨砂陶瓷主体
           Positioned(

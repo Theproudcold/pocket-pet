@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../protocol/models.dart';
+import '../../services/ai_model_client.dart';
+import '../../services/app_update_service.dart';
+import '../../services/desktop_pet_controller.dart';
 import '../../services/mac_bridge_client.dart';
 import '../../services/native_bridge.dart';
 import '../../services/notification_models.dart';
@@ -26,6 +29,8 @@ class SettingsViewData {
     required this.onToggleHaptics,
     this.soundPreferences = const SoundPreferences(),
     this.onUpdateSoundPreferences,
+    this.randomActionsEnabled = true,
+    this.onToggleRandomActions,
     required this.onToggleMacBridge,
     required this.onExportRearScreen,
     this.macBridgeConfig,
@@ -50,6 +55,32 @@ class SettingsViewData {
     this.onFastForwardHours,
     this.onInjectDemoDecision,
     this.isActive = true,
+    this.isDesktopMode = false,
+    this.desktopCoexistenceSupported = false,
+    this.desktopMiniMode = false,
+    this.desktopAlwaysOnTop = false,
+    this.desktopPetPreferences = const DesktopPetPreferences(),
+    this.onToggleDesktopMiniMode,
+    this.onToggleDesktopAlwaysOnTop,
+    this.onUpdateDesktopPetPreferences,
+    this.onTeleportDesktopPet,
+    this.onAutoDiscoverLocalBridge,
+    this.onOpenBridgeConsole,
+    this.onSyncPetSnapshotNow,
+    this.onFetchBridgeIntegrations,
+    this.onApplyBridgeIntegration,
+    this.onInstallDesktopService,
+    this.onUninstallDesktopService,
+    this.aiModelConfig = const AiModelConfig(),
+    this.onSaveAiModelConfig,
+    this.onTestAiModelConfig,
+    this.onFetchBridgeAiConfig,
+    this.onDiscoverAiProviders,
+    this.onFetchPairingDetails,
+    this.onRunBridgeQuickstart,
+    this.latestUpdateResult,
+    this.onCheckAppUpdate,
+    this.onOpenExternalUrl,
   });
 
   final PocketPetSnapshot snapshot;
@@ -65,6 +96,8 @@ class SettingsViewData {
   final ValueChanged<bool> onToggleHaptics;
   final SoundPreferences soundPreferences;
   final ValueChanged<SoundPreferences>? onUpdateSoundPreferences;
+  final bool randomActionsEnabled;
+  final ValueChanged<bool>? onToggleRandomActions;
   final VoidCallback onToggleMacBridge;
   final Future<RearScreenExportResult> Function(
     RearScreenCalibration calibration, {
@@ -94,6 +127,42 @@ class SettingsViewData {
   final ValueChanged<int>? onFastForwardHours;
   final ValueChanged<String>? onInjectDemoDecision;
   final bool isActive;
+  final bool isDesktopMode;
+  final bool desktopCoexistenceSupported;
+  final bool desktopMiniMode;
+  final bool desktopAlwaysOnTop;
+  final DesktopPetPreferences desktopPetPreferences;
+  final VoidCallback? onToggleDesktopMiniMode;
+  final ValueChanged<bool>? onToggleDesktopAlwaysOnTop;
+  final ValueChanged<DesktopPetPreferences>? onUpdateDesktopPetPreferences;
+  final ValueChanged<String>? onTeleportDesktopPet;
+  final Future<({bool ok, String message})> Function()?
+      onAutoDiscoverLocalBridge;
+  final Future<bool> Function()? onOpenBridgeConsole;
+  final Future<({bool ok, String message})> Function()? onSyncPetSnapshotNow;
+  final Future<List<BridgeIntegrationItem>?> Function()?
+      onFetchBridgeIntegrations;
+  final Future<List<BridgeIntegrationItem>?> Function(String target)?
+      onApplyBridgeIntegration;
+  final Future<({bool ok, String message, BridgeServiceStatus? status})>
+      Function()? onInstallDesktopService;
+  final Future<({bool ok, String message, BridgeServiceStatus? status})>
+      Function()? onUninstallDesktopService;
+  final AiModelConfig aiModelConfig;
+  final Future<({bool ok, String message})> Function(
+    AiModelConfig config, {
+    bool clearApiKey,
+  })? onSaveAiModelConfig;
+  final Future<AiModelTestResult> Function(AiModelConfig config)?
+      onTestAiModelConfig;
+  final Future<BridgeAiConfigSummary?> Function()? onFetchBridgeAiConfig;
+  final Future<List<DiscoveredAiProvider>> Function()? onDiscoverAiProviders;
+  final Future<BridgePairingDetails?> Function()? onFetchPairingDetails;
+  final Future<BridgeQuickstartResult> Function({bool installService})?
+      onRunBridgeQuickstart;
+  final AppUpdateCheckResult? latestUpdateResult;
+  final Future<AppUpdateCheckResult> Function()? onCheckAppUpdate;
+  final Future<bool> Function(String url)? onOpenExternalUrl;
 }
 
 // 设置分组小标题
@@ -265,7 +334,7 @@ class SettingsNavRow extends StatelessWidget {
   }
 }
 
-// 简洁自适应开关行
+// 简洁自适应开关行（统一使用方向 A 唯一暖琥珀强调色，避免同卡内黑白/琥珀混杂）
 class SettingsSwitchRow extends StatelessWidget {
   const SettingsSwitchRow({
     super.key,
@@ -273,7 +342,7 @@ class SettingsSwitchRow extends StatelessWidget {
     this.subtitle,
     required this.value,
     required this.onChanged,
-    this.activeColor = DirectionATokens.graphiteInk,
+    this.activeColor = DirectionATokens.warmAmber,
   });
 
   final String title;
@@ -360,12 +429,14 @@ class SettingsNotificationBanner extends StatelessWidget {
   const SettingsNotificationBanner({
     super.key,
     required this.permission,
+    this.isDesktop = false,
     this.actionKey,
     this.onRequestPermission,
     this.onTapCard,
   });
 
   final NotificationPermissionStatus permission;
+  final bool isDesktop;
   final Key? actionKey;
   final VoidCallback? onRequestPermission;
   final VoidCallback? onTapCard;
@@ -374,6 +445,9 @@ class SettingsNotificationBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final actionLabel =
         permission == NotificationPermissionStatus.denied ? '去系统设置' : '申请权限';
+    final subtitleText = isDesktop
+        ? '开启后才能在系统通知中心收到待拍板与照料提醒'
+        : '开启后才能在锁屏与通知栏收到提醒';
 
     return GestureDetector(
       onTap: onTapCard,
@@ -382,14 +456,17 @@ class SettingsNotificationBanner extends StatelessWidget {
         decoration: BoxDecoration(
           color: DirectionATokens.warmAmberSoft,
           borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: DirectionATokens.warmAmber.withValues(alpha: 0.16),
+          ),
         ),
         child: Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     '尚未开启系统通知权限',
                     style: TextStyle(
                       fontSize: 12.5,
@@ -397,10 +474,10 @@ class SettingsNotificationBanner extends StatelessWidget {
                       color: DirectionATokens.graphiteInk,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    '开启后才能在锁屏与通知栏收到提醒',
-                    style: TextStyle(
+                    subtitleText,
+                    style: const TextStyle(
                       fontSize: 11,
                       color: DirectionATokens.charcoalSub,
                     ),
@@ -438,7 +515,7 @@ class SettingsNotificationBanner extends StatelessWidget {
   }
 }
 
-// 二级设置子页通用壳层（瓷白渐变基底 + 顶栏返回键 + 充裕滚动空间）
+// 二级设置子页通用壳层（全幅瓷白渐变基底 + 宽屏 780px 居中内容栏 + 顶栏返回键）
 class SettingsSubpageScaffold extends StatelessWidget {
   const SettingsSubpageScaffold({
     super.key,
@@ -450,6 +527,8 @@ class SettingsSubpageScaffold extends StatelessWidget {
   final String title;
   final Widget child;
   final Widget? trailing;
+
+  static const double maxContentWidth = 780;
 
   @override
   Widget build(BuildContext context) {
@@ -463,44 +542,58 @@ class SettingsSubpageScaffold extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 20, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    key: const ValueKey('settings_subpage_back'),
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: 18,
-                      color: DirectionATokens.graphiteInk,
-                    ),
-                    tooltip: '返回设置',
-                  ),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w600,
-                        color: DirectionATokens.graphiteInk,
-                        letterSpacing: -0.3,
+            Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: maxContentWidth),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 20, 8),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('settings_subpage_back'),
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          size: 18,
+                          color: DirectionATokens.graphiteInk,
+                        ),
+                        tooltip: '返回设置',
                       ),
-                    ),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      if (trailing != null) ...[
+                        const SizedBox(width: 8),
+                        trailing!,
+                      ],
+                    ],
                   ),
-                  if (trailing != null) ...[
-                    const SizedBox(width: 8),
-                    trailing!,
-                  ],
-                ],
+                ),
               ),
             ),
             Expanded(
               child: SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(20, 6, 20, 32 + bottomInset),
-                child: child,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: maxContentWidth - 40,
+                    ),
+                    child: child,
+                  ),
+                ),
               ),
             ),
           ],

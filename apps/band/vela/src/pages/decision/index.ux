@@ -2,12 +2,10 @@
   <div class="root">
     <scroll class="scroll-page" scroll-y="true" bounces="true">
       <div class="page">
-        <div class="header">
-          <text class="title">拍板 ({{ pendingCount }})</text>
-          <div class="back-btn" onclick="goBack">
-            <text class="back-text">返回</text>
-          </div>
+        <div class="back-btn" onclick="goBack">
+          <text class="back-text">返回</text>
         </div>
+        <text class="title">拍板 ({{ pendingCount }})</text>
 
         <div if="{{ !hasDecision }}" class="card">
           <text class="card-title">暂无待拍板任务</text>
@@ -83,15 +81,27 @@
         </div>
       </div>
     </scroll>
-
-    <text if="{{ toast }}" class="toast">{{ toast }}</text>
   </div>
 </template>
 
 <script>
 import router from '@system.router';
 import vibrator from '@system.vibrator';
+import prompt from '@system.prompt';
 import { HIGH_RISK_ARM_TTL_MS } from '../../common/bandStore.js';
+
+function resolveStore(vm) {
+  const app = vm && vm.$app;
+  if (app && app.$def && typeof app.$def.getStore === 'function') {
+    return app.$def.getStore();
+  }
+  if (app && app.store) return app.store;
+  if (app && app.$def && app.$def.store) return app.$def.store;
+  if (typeof globalThis !== 'undefined' && globalThis.__POCKET_PET_BAND_STORE__) {
+    return globalThis.__POCKET_PET_BAND_STORE__;
+  }
+  return null;
+}
 
 const RISK_LABELS = {
   low: '低风险',
@@ -114,16 +124,14 @@ export default {
     titleText: '',
     summaryText: '',
     options: [],
-    toast: '',
   },
 
   unsubscribe: null,
   armTimer: null,
-  toastTimer: null,
   backTimer: null,
 
   onInit() {
-    const store = this.$app.$def.store;
+    const store = resolveStore(this);
     if (store) {
       this.applyState(store.getState());
       this.unsubscribe = store.subscribe((state) => this.applyState(state));
@@ -134,14 +142,13 @@ export default {
     // 息屏或切出页面立即复位高危二段解锁态
     if (this.armTimer) clearTimeout(this.armTimer);
     if (this.backTimer) clearTimeout(this.backTimer);
-    const store = this.$app.$def.store;
+    const store = resolveStore(this);
     if (store) store.onHide();
   },
 
   onDestroy() {
     if (this.unsubscribe) this.unsubscribe();
     if (this.armTimer) clearTimeout(this.armTimer);
-    if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.backTimer) clearTimeout(this.backTimer);
   },
 
@@ -167,15 +174,15 @@ export default {
   },
 
   showToast(text) {
-    this.toast = text;
-    if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => {
-      this.toast = '';
-    }, 1600);
+    try {
+      prompt.showToast({ message: text, duration: 0 });
+    } catch (_err) {
+      // 忽略
+    }
   },
 
   armHigh() {
-    const store = this.$app.$def.store;
+    const store = resolveStore(this);
     if (!store) return;
     const top = store.getState().topDecision;
     const arm = store.armHighRisk(top);
@@ -193,7 +200,7 @@ export default {
   },
 
   finishSubmit(outcome, selectedOptionId, okText) {
-    const store = this.$app.$def.store;
+    const store = resolveStore(this);
     if (!store) return;
     const res = store.submitDecision(outcome, selectedOptionId);
     if (!res.allowed) {
@@ -243,45 +250,36 @@ export default {
 
 <style>
 .root {
-  width: 100%;
-  height: 100%;
+  width: 192px;
+  height: 490px;
   background-color: #000000;
   flex-direction: column;
   align-items: center;
 }
 
 .scroll-page {
-  width: 100%;
-  height: 100%;
+  width: 192px;
+  height: 490px;
   flex-direction: column;
 }
 
 .page {
-  width: 100%;
+  width: 192px;
   background-color: #000000;
   flex-direction: column;
   align-items: center;
-  padding: 36px 12px 44px 12px;
-}
-
-.header {
-  width: 100%;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.title {
-  color: #f7f6f2;
-  font-size: 20px;
-  font-weight: bold;
+  padding: 46px 14px 76px 14px;
 }
 
 .back-btn {
-  padding: 6px 12px;
-  border-radius: 99px;
+  width: 84px;
+  height: 36px;
+  border-radius: 18px;
   background-color: #161514;
+  border: 1px solid #2b2926;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
 }
 
 .back-text {
@@ -289,11 +287,20 @@ export default {
   font-size: 16px;
 }
 
+.title {
+  width: 164px;
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
 .card {
-  width: 168px;
+  width: 160px;
   background-color: #161514;
   border: 1px solid #2b2926;
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 12px;
   flex-direction: column;
   margin-bottom: 12px;
@@ -301,7 +308,7 @@ export default {
 
 .meta {
   color: #d97736;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: bold;
   margin-bottom: 4px;
 }
@@ -312,7 +319,7 @@ export default {
 
 .card-title {
   color: #f7f6f2;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: bold;
   lines: 2;
   text-overflow: ellipsis;
@@ -321,28 +328,29 @@ export default {
 .card-summary {
   margin-top: 6px;
   color: #9a948c;
-  font-size: 16px;
+  font-size: 15px;
   lines: 3;
   text-overflow: ellipsis;
 }
 
 .actions {
-  width: 100%;
+  width: 164px;
   flex-direction: column;
   align-items: center;
 }
 
 .warn-hint {
+  width: 158px;
   color: #d64545;
-  font-size: 16px;
+  font-size: 15px;
   text-align: center;
   margin-bottom: 8px;
 }
 
 .btn {
-  width: 164px;
-  height: 64px;
-  border-radius: 24px;
+  width: 156px;
+  height: 58px;
+  border-radius: 22px;
   background-color: #161514;
   border: 1px solid #2b2926;
   align-items: center;
@@ -361,29 +369,20 @@ export default {
 }
 
 .btn-ghost {
-  height: 50px;
-  background-color: #000000;
+  width: 148px;
+  height: 48px;
+  background-color: #0b0a0a;
   margin-bottom: 0;
 }
 
 .btn-text {
   color: #f7f6f2;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: bold;
 }
 
 .ghost-text {
   color: #9a948c;
-  font-size: 17px;
-}
-
-.toast {
-  position: fixed;
-  bottom: 28px;
-  padding: 8px 14px;
-  border-radius: 16px;
-  background-color: #1c1b1a;
-  color: #f7f6f2;
   font-size: 16px;
 }
 </style>

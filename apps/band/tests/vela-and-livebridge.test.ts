@@ -16,23 +16,38 @@ import {
 } from '../vela/src/common/bandStore.js';
 
 describe('Vela 快应用 common/bandStore.js 核心安全与通信不变量', () => {
-  it('联通后自动拉取 sync_req，接收 snapshot，且严格执行高危 4s 复位与 critical 禁批', () => {
+  it('联通后自动拉取 sync_req（对象负载），接收 snapshot，且严格执行高危 4s 复位与 critical 禁批', () => {
     let now = 1_700_000_000_000;
-    const sent: string[] = [];
+    const sent: Array<Record<string, unknown> | string> = [];
     const mockConn: {
       onopen?: () => void;
       onclose?: () => void;
       onerror?: (err: unknown) => void;
       onmessage?: (pkt: { data?: string | Record<string, unknown> }) => void;
-      send: (opts: { data: string }) => void;
+      send: (opts: {
+        data: Record<string, unknown> | string;
+        success?: () => void;
+        fail?: (err: unknown, code?: number) => void;
+      }) => void;
     } = {
-      send: (opts) => sent.push(opts.data),
+      send: (opts) => {
+        sent.push(opts.data);
+        opts.success?.();
+      },
     };
+
+    const parseSent = (entry: Record<string, unknown> | string | undefined): Record<string, any> =>
+      typeof entry === 'string' ? JSON.parse(entry) : ((entry ?? {}) as Record<string, any>);
 
     const store = createBandStore(mockConn, () => now);
     mockConn.onopen?.();
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0] ?? '{}').t).toBe('sync_req');
+    expect(typeof sent[0]).toBe('object');
+    expect(parseSent(sent[0]).t).toBe('sync_req');
+
+    // 手动强制同步应发送 rev: 0
+    store.requestSync(true);
+    expect(parseSent(sent[sent.length - 1]).rev).toBe(0);
 
     // 推送一条极高危任务，直接审批必须拦截
     mockConn.onmessage?.({
@@ -66,11 +81,11 @@ describe('Vela 快应用 common/bandStore.js 核心安全与通信不变量', ()
     const critRes = store.submitDecision('approved');
     expect(critRes.allowed).toBe(false);
     expect(critRes.reason).toBe('critical_forbidden');
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
 
-    // 推送一条高危任务：未二段解锁拒绝；解锁后超时拒绝；重新解锁在 4s 内允许并绑定 resolvedFrom=band
+    // 推送一条高危任务（验证 onmessage 既支持字符串也支持已解析对象）
     mockConn.onmessage?.({
-      data: JSON.stringify({
+      data: {
         t: 'snapshot',
         id: 'snap-2',
         data: {
@@ -86,7 +101,7 @@ describe('Vela 快应用 common/bandStore.js 核心安全与通信不变量', ()
             expAt: now + 60_000,
           },
         },
-      }),
+      },
     });
 
     expect(store.submitDecision('approved').reason).toBe('high_risk_not_armed');
@@ -107,7 +122,7 @@ describe('Vela 快应用 common/bandStore.js 核心安全与通信不变量', ()
     now += 1500;
     const okRes = store.submitDecision('approved');
     expect(okRes.allowed).toBe(true);
-    const payload = JSON.parse(sent[sent.length - 1] ?? '{}');
+    const payload = parseSent(sent[sent.length - 1]);
     expect(payload.t).toBe('action');
     expect(payload.action.type).toBe('resolve_decision');
     expect(payload.action.resolution.resolvedFrom).toBe('band');
@@ -118,6 +133,44 @@ describe('Vela 快应用 common/bandStore.js 核心安全与通信不变量', ()
     expect(
       resolveSpritePath({ pet: { stage: 3, mood: 0, sick: false }, voice: { st: 'listening' } })
     ).toBe('/common/sprites/listening.png');
+  });
+
+  it('未触发 onopen 时收到手机端快照报文后自动置为已连接并正确格式化对象错误回调', () => {
+    let failCb: ((err: unknown, code?: number) => void) | undefined;
+    const mockConn: {
+      onmessage?: (pkt: { data?: string | Record<string, unknown> }) => void;
+      send: (opts: {
+        data: Record<string, unknown> | string;
+        fail?: (err: unknown, code?: number) => void;
+      }) => void;
+    } = {
+      send: (opts) => {
+        failCb = opts.fail;
+      },
+    };
+
+    const store = createBandStore(mockConn, () => 1_700_000_000_000);
+    expect(store.getState().connected).toBe(false);
+
+    // 模拟 Vela 单参对象 fail 回调
+    store.requestSync();
+    failCb?.({ code: 1001, data: 'channel closed' });
+    expect(store.getState().lastError).toBe('同步失败 (1001: channel closed)');
+
+    // 收到手机端推送的快照后自动标记已连接并清空错误
+    mockConn.onmessage?.({
+      data: JSON.stringify({
+        t: 'snapshot',
+        id: 'snap-live',
+        data: {
+          ...store.getState().snapshot,
+          rev: 123456,
+        },
+      }),
+    });
+    expect(store.getState().connected).toBe(true);
+    expect(store.getState().lastError).toBe('');
+    expect(store.getState().snapshot.rev).toBe(123456);
   });
 });
 

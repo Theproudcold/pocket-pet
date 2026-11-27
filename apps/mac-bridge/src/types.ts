@@ -5,6 +5,7 @@ import type {
   DecisionResolution,
   DecisionRiskLevel,
   PendingDecision,
+  PocketPetSnapshot,
   VoiceState,
 } from '@pocket-pet/protocol';
 
@@ -120,7 +121,27 @@ export interface ActiveAgentSummary {
   updatedAt: number;
 }
 
-/** 桥接器对移动端下发的完整状态快照 */
+/** 脱敏运行日志级别 */
+export type BridgeLogLevel = 'info' | 'warn' | 'error';
+
+/** 连接器结构化运行日志条目（绝不包含任何 Token 或 API Key） */
+export interface BridgeLogEntry {
+  id: number;
+  timestamp: number;
+  level: BridgeLogLevel;
+  category: string;
+  message: string;
+}
+
+/** 跨端共享的宠物实时快照封装（手机主屏 <-> 桌面连接器 <-> 桌面版双向同步） */
+export interface PetSnapshotSyncRecord {
+  snapshot: PocketPetSnapshot;
+  updatedAt: number;
+  source: string;
+  revision: number;
+}
+
+/** 桥接器对移动端与桌面端下发的完整状态快照 */
 export interface BridgeStatePayload {
   bridgeId: string;
   serverTimeMs: number;
@@ -136,6 +157,8 @@ export interface BridgeStatePayload {
     llmConfigured: boolean;
     cloudSttConfigured: boolean;
   };
+  /** 最近同步的宠物状态快照（可选，完全向后兼容旧客户端） */
+  petSnapshot?: PetSnapshotSyncRecord;
 }
 
 /** LLM / 规则意图分流结构化结果 */
@@ -165,6 +188,8 @@ export type BridgeWsServerEvent =
   | { type: 'decision.expired'; decisionId: string }
   | { type: 'agent.status'; agentBridge: AgentBridgeStatus; activeAgents?: ActiveAgentSummary[] }
   | { type: 'voice.state'; voice: VoiceState; intent?: VoiceIntentResult }
+  | { type: 'pet.snapshot'; record: PetSnapshotSyncRecord }
+  | { type: 'bridge.log'; entry: BridgeLogEntry }
   | { type: 'pong'; serverTimeMs: number }
   | { type: 'error'; code: string; message: string };
 
@@ -174,6 +199,12 @@ export type BridgeWsClientMessage =
   | { type: 'ping' }
   | { type: 'request_state' }
   | { type: 'resolve_decision'; resolution: DecisionResolution }
+  | {
+      type: 'pet.sync_snapshot';
+      snapshot: PocketPetSnapshot;
+      source?: string;
+      force?: boolean;
+    }
   | {
       type: 'voice.utterance';
       text?: string;

@@ -16,6 +16,10 @@ class Pet3dBodySpec {
     required this.eyeRadiusUnits,
     required this.headTopYUnits,
     required this.neckYUnits,
+    required this.crownWidthUnits,
+    required this.headWidthUnits,
+    required this.neckWidthUnits,
+    required this.shoulderWidthUnits,
   });
 
   final String asset;
@@ -28,6 +32,18 @@ class Pet3dBodySpec {
   final double headTopYUnits;
   final double neckYUnits;
 
+  /// 额顶冠部实测轮廓宽（供渔夫帽、贝雷帽、冠冕随头围贴合）
+  final double crownWidthUnits;
+
+  /// 眼线/太阳穴实测轮廓宽（供正视头戴耳机两侧耳罩紧扣头侧）
+  final double headWidthUnits;
+
+  /// 喙下喉颈实测轮廓宽（供围巾、细绳坠、三角方巾边缘包覆颈侧）
+  final double neckWidthUnits;
+
+  /// 上胸肩翼实测轮廓宽（供羊绒披肩完整覆过双肩与翅根）
+  final double shoulderWidthUnits;
+
   static const Pet3dBodySpec egg = Pet3dBodySpec(
     asset: 'assets/pet/body_egg.png',
     stageScale: 1.0,
@@ -38,6 +54,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 7.4,
     headTopYUnits: -56,
     neckYUnits: 10,
+    crownWidthUnits: 68,
+    headWidthUnits: 78,
+    neckWidthUnits: 92,
+    shoulderWidthUnits: 98,
   );
 
   static const Pet3dBodySpec baby = Pet3dBodySpec(
@@ -50,6 +70,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 7.6,
     headTopYUnits: -50,
     neckYUnits: 8,
+    crownWidthUnits: 74,
+    headWidthUnits: 80,
+    neckWidthUnits: 98,
+    shoulderWidthUnits: 117,
   );
 
   static const Pet3dBodySpec teen = Pet3dBodySpec(
@@ -62,6 +86,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 6.8,
     headTopYUnits: -50,
     neckYUnits: 6,
+    crownWidthUnits: 60,
+    headWidthUnits: 70,
+    neckWidthUnits: 91,
+    shoulderWidthUnits: 104,
   );
 
   static const Pet3dBodySpec adultPlain = Pet3dBodySpec(
@@ -74,6 +102,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 6.8,
     headTopYUnits: -48,
     neckYUnits: 6,
+    crownWidthUnits: 67,
+    headWidthUnits: 73,
+    neckWidthUnits: 98,
+    shoulderWidthUnits: 107,
   );
 
   static const Pet3dBodySpec adultInk = Pet3dBodySpec(
@@ -86,6 +118,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 7.0,
     headTopYUnits: -50,
     neckYUnits: 6,
+    crownWidthUnits: 79.5,
+    headWidthUnits: 91.5,
+    neckWidthUnits: 108,
+    shoulderWidthUnits: 114,
   );
 
   static const Pet3dBodySpec adultKintsugi = Pet3dBodySpec(
@@ -98,6 +134,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 6.8,
     headTopYUnits: -50,
     neckYUnits: 6,
+    crownWidthUnits: 65,
+    headWidthUnits: 75,
+    neckWidthUnits: 98,
+    shoulderWidthUnits: 106.5,
   );
 
   static const Pet3dBodySpec adultCloud = Pet3dBodySpec(
@@ -110,6 +150,10 @@ class Pet3dBodySpec {
     eyeRadiusUnits: 6.8,
     headTopYUnits: -52,
     neckYUnits: -2,
+    crownWidthUnits: 64,
+    headWidthUnits: 73.5,
+    neckWidthUnits: 85,
+    shoulderWidthUnits: 108,
   );
 
   static Pet3dBodySpec of({

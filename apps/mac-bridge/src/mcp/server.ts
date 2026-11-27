@@ -53,7 +53,7 @@ interface JsonRpcResponse {
   error?: { code: number; message: string };
 }
 
-/** 暴露给 T3 Code / Codex / Claude Code 的标准 MCP 工具定义 */
+/** 暴露给 T3 Code / Codex / Claude Code / DeepSeek Harness 等 Agent 的标准 MCP 工具定义 */
 const MCP_TOOLS = [
   {
     name: 'report_agent_status',
@@ -63,7 +63,10 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         agentId: { type: 'string', description: '当前 Agent 会话唯一标识' },
-        source: { type: 'string', description: '来源名称，如 T3 Code / Codex / Claude Code' },
+        source: {
+          type: 'string',
+          description: '来源名称，如 T3 Code / Codex / Claude Code / DeepSeek Harness',
+        },
         state: { type: 'string', enum: ['working', 'idle', 'completed', 'error'] },
         taskSummary: { type: 'string', description: '简洁的伴工摘要（建议 <= 24 字）' },
         earnedCoinsDelta: { type: 'number', description: '可选额外奖励金币' },
@@ -78,7 +81,10 @@ const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        source: { type: 'string', description: '来源名称，如 Codex / Claude Code / T3 Code' },
+        source: {
+          type: 'string',
+          description: '来源名称，如 Codex / Claude Code / T3 Code / DeepSeek Harness',
+        },
         title: { type: 'string', description: '决策标题（建议 <= 22 字）' },
         summary: { type: 'string', description: '1~2 句上下文摘要' },
         riskLevel: { type: 'string', enum: ['low', 'medium', 'high', 'critical'] },

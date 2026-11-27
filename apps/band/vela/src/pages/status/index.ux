@@ -2,12 +2,10 @@
   <div class="root">
     <scroll class="scroll-page" scroll-y="true" bounces="true">
       <div class="page">
-        <div class="header">
-          <text class="title">连接诊断</text>
-          <div class="back-btn" onclick="goBack">
-            <text class="back-text">返回</text>
-          </div>
+        <div class="back-btn" onclick="goBack">
+          <text class="back-text">返回</text>
         </div>
+        <text class="title">连接诊断</text>
 
         <div class="rows">
           <div class="row">
@@ -15,14 +13,19 @@
             <text class="val {{ connected ? 'val-ok' : '' }}">{{ connected ? '已连通' : '未连接' }}</text>
           </div>
           <div class="row">
-            <text class="key">修订号</text>
+            <text class="key">快照修订</text>
             <text class="val">{{ revShort }}</text>
+          </div>
+          <div class="row">
+            <text class="key">上次同步</text>
+            <text class="val">{{ syncTimeText }}</text>
           </div>
           <div class="row">
             <text class="key">Mac 桥接</text>
             <text class="val">{{ agentText }}</text>
           </div>
-          <div if="{{ lastError }}" class="row">
+          <div if="{{ lastError }}" class="row row-err">
+            <text class="key">诊断信息</text>
             <text class="err">{{ lastError }}</text>
           </div>
         </div>
@@ -32,60 +35,90 @@
         </div>
       </div>
     </scroll>
-
-    <text if="{{ toast }}" class="toast">{{ toast }}</text>
   </div>
 </template>
 
 <script>
 import router from '@system.router';
+import prompt from '@system.prompt';
+
+function resolveStore(vm) {
+  const app = vm && vm.$app;
+  if (app && app.$def && typeof app.$def.getStore === 'function') {
+    return app.$def.getStore();
+  }
+  if (app && app.store) return app.store;
+  if (app && app.$def && app.$def.store) return app.$def.store;
+  if (typeof globalThis !== 'undefined' && globalThis.__POCKET_PET_BAND_STORE__) {
+    return globalThis.__POCKET_PET_BAND_STORE__;
+  }
+  return null;
+}
+
+function formatSyncTime(ts) {
+  if (!ts || ts <= 0) return '尚未同步';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
 
 export default {
   private: {
     connected: false,
     revShort: '0',
+    syncTimeText: '尚未同步',
     agentText: '离线',
     lastError: '',
-    toast: '',
   },
 
   unsubscribe: null,
-  toastTimer: null,
 
   onInit() {
-    const store = this.$app.$def.store;
+    const store = resolveStore(this);
     if (store) {
       this.applyState(store.getState());
       this.unsubscribe = store.subscribe((state) => this.applyState(state));
     }
   },
 
+  onShow() {
+    const store = resolveStore(this);
+    if (store) {
+      this.applyState(store.getState());
+    }
+  },
+
   onDestroy() {
     if (this.unsubscribe) this.unsubscribe();
-    if (this.toastTimer) clearTimeout(this.toastTimer);
   },
 
   applyState(state) {
     const snap = state.snapshot;
     this.connected = state.connected;
-    this.revShort = String(snap.rev || 0).slice(-6);
+    this.revShort = snap.rev ? String(snap.rev).slice(-6) : '0';
+    this.syncTimeText = formatSyncTime(state.lastSyncAt);
     this.agentText =
       snap.agent && snap.agent.on ? `在线 (${snap.agent.cnt || 0})` : '离线';
     this.lastError = state.lastError || '';
   },
 
   showToast(text) {
-    this.toast = text;
-    if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => {
-      this.toast = '';
-    }, 1500);
+    try {
+      prompt.showToast({ message: text, duration: 0 });
+    } catch (_err) {
+      // 忽略
+    }
   },
 
   syncNow() {
-    const store = this.$app.$def.store;
-    if (!store) return;
-    const ok = store.requestSync();
+    const store = resolveStore(this);
+    if (!store) {
+      this.showToast('通道未初始化');
+      return;
+    }
+    const ok = store.requestSync(true);
     this.showToast(ok ? '已请求同步快照' : '互联通道未就绪');
   },
 
@@ -97,45 +130,36 @@ export default {
 
 <style>
 .root {
-  width: 100%;
-  height: 100%;
+  width: 192px;
+  height: 490px;
   background-color: #000000;
   flex-direction: column;
   align-items: center;
 }
 
 .scroll-page {
-  width: 100%;
-  height: 100%;
+  width: 192px;
+  height: 490px;
   flex-direction: column;
 }
 
 .page {
-  width: 100%;
+  width: 192px;
   background-color: #000000;
   flex-direction: column;
   align-items: center;
-  padding: 36px 12px 44px 12px;
-}
-
-.header {
-  width: 100%;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 14px;
-}
-
-.title {
-  color: #f7f6f2;
-  font-size: 20px;
-  font-weight: bold;
+  padding: 46px 14px 76px 14px;
 }
 
 .back-btn {
-  padding: 6px 12px;
-  border-radius: 99px;
+  width: 84px;
+  height: 36px;
+  border-radius: 18px;
   background-color: #161514;
+  border: 1px solid #2b2926;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
 }
 
 .back-text {
@@ -143,29 +167,43 @@ export default {
   font-size: 16px;
 }
 
+.title {
+  width: 164px;
+  color: #f7f6f2;
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
 .rows {
-  width: 168px;
+  width: 160px;
   flex-direction: column;
 }
 
 .row {
-  width: 100%;
+  width: 160px;
   background-color: #161514;
+  border: 1px solid #2b2926;
   border-radius: 16px;
-  padding: 10px 12px;
-  flex-direction: row;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  padding: 9px 12px;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+
+.row-err {
+  border-color: #5c2424;
 }
 
 .key {
   color: #9a948c;
-  font-size: 17px;
+  font-size: 14px;
+  margin-bottom: 2px;
 }
 
 .val {
   color: #f7f6f2;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: bold;
 }
 
@@ -175,17 +213,18 @@ export default {
 
 .err {
   color: #d64545;
-  font-size: 15px;
-  lines: 2;
+  font-size: 14px;
+  lines: 4;
   text-overflow: ellipsis;
 }
 
 .btn {
-  width: 164px;
-  height: 64px;
-  border-radius: 24px;
+  width: 156px;
+  height: 58px;
+  border-radius: 22px;
   align-items: center;
   justify-content: center;
+  margin-top: 6px;
 }
 
 .btn-amber {
@@ -194,17 +233,7 @@ export default {
 
 .btn-text {
   color: #f7f6f2;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: bold;
-}
-
-.toast {
-  position: fixed;
-  bottom: 28px;
-  padding: 8px 14px;
-  border-radius: 16px;
-  background-color: #1c1b1a;
-  color: #f7f6f2;
-  font-size: 16px;
 }
 </style>

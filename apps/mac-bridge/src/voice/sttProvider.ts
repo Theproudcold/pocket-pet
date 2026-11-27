@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { getCommandLookupBinary } from '../platform.js';
 import type { SttProviderKind, SttRuntimeConfig } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -91,7 +92,7 @@ export class MlxWhisperSttProvider implements SttProvider {
 
   async isAvailable(): Promise<boolean> {
     try {
-      await this.runner('which', [this.config.mlxCommand], 3_000);
+      await this.runner(getCommandLookupBinary(), [this.config.mlxCommand], 3_000);
       return true;
     } catch {
       return false;

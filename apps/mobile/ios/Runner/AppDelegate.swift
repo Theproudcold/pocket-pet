@@ -279,6 +279,20 @@ import WidgetKit
       pendingNotificationRoute = nil
       result(route)
 
+    case "openExternalUrl":
+      let rawUrl = ((args["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let url = URL(string: rawUrl),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https" else {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.open(url, options: [:]) { success in
+          result(success)
+        }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }

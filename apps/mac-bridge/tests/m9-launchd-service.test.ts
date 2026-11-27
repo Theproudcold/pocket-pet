@@ -41,6 +41,8 @@ describe('M9 Mac 桥接 launchd 守护自启服务', () => {
     expect(xml).toContain('<key>RunAtLoad</key>');
     expect(xml).toContain('<key>KeepAlive</key>');
     expect(xml).toContain('POCKET_PET_BRIDGE_CONFIG');
+    expect(xml).toContain('<key>PATH</key>');
+    expect(xml).toContain('/opt/homebrew/bin');
     expect(xml).not.toContain('pp_');
     expect(xml).not.toContain('bearerToken');
   });

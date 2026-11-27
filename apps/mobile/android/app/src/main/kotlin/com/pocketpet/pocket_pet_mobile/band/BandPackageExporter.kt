@@ -91,10 +91,11 @@ object BandPackageExporter {
         统一包名：com.pocketpet.pocket_pet_mobile
         当前导出状态：${if (hasRpk) "已包含 pocket-pet-band.rpk" else "仅包含 manifest.json 与指引（请先在开发机生成同源签名 .rpk）"}
 
-        方式一 · AstroBox 侧载（推荐）
-        1. 在开发机运行：pnpm band:sync-signing（将当前 Android keystore 同步导出至 apps/band/sign/）。
-        2. 使用 Xiaomi Vela 工具链打包同源签名 pocket-pet-band.rpk（总体积控制 <= 500 KB）。
-        3. 在手机或电脑端打开 AstroBox，连接已配对的小米手环 9 / 9 Pro / 10，选择 pocket-pet-band.rpk 完成安装。
+        方式一 · AstroBox 无损侧载（不掉小米运动健康绑定）
+        1. 切勿在手环点击「连接新手机」，也切勿在「小米运动健康」中点解除绑定。
+        2. 仅在系统设置中对「小米运动健康」点一次「强行停止」（释放蓝牙通道占用）。
+        3. 打开 AstroBox，登录同一小米账号自动同步手环现有 AuthKey，选择 pocket-pet-band.rpk 覆盖安装。
+        4. 装完彻底退出 AstroBox 并重新打开「小米运动健康」，手环会在数秒内无损自动回连。
 
         方式二 · 小米运动健康 Debug 通道（开发者调试）
         1. 打开「小米运动健康」-> 我的 -> 关于 -> 连续点击版本号开启 Debug 菜单。

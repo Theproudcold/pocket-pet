@@ -1,34 +1,44 @@
-# apps/mac-bridge（Mac 协同桥接守护进程）
+# apps/mac-bridge（跨平台桌面连接器 & 内置 Web 控制中心）
 
-运行于电脑端的轻量 Node.js 22 / TypeScript 守护服务（可选组件，未连接时手机端独立离线养宠），基于 Fastify + `ws` 实现，直接复用 `@pocket-pet/protocol` 跨端共享契约。
+运行于电脑端（支持 **macOS / Windows / Linux**）的轻量 Node.js 22 / TypeScript 桌面连接器（可选组件，未连接时手机与桌面版均可独立离线养宠），基于 Fastify + `ws` 实现，直接复用 `@pocket-pet/protocol` 跨端共享契约。
 
 ## 核心能力与通信拓扑
 
-- **安全私网配对与凭据轮换**：仅允许局域网（RFC1918）、回环与 Tailscale（`100.64.0.0/10`）私网访问；首次启动生成随机 `Bearer Token` 落盘 `~/.pocket-pet/bridge-config.json`（`0600`），终端输出二维码与 `pocketpet://pair?...`。支持 `POST /v1/pairing/rotate` 或 `rotate-token` CLI 轮换 Token 并断开旧 WS。
-- **四种 Agent 接入形态**：
-  1. **通用 HTTP Webhook**：`POST /v1/decisions`（支持 `?wait=true` 长轮询）、`POST /v1/decisions/resolve`（兼容主屏 App 与 Android `HardwareActionDispatcher` 息屏直回）、`POST /v1/agent-status`、`GET /v1/agents`、`GET /v1/state`、`GET /v1/decisions/history`。
-  2. **Claude Code Hooks 适配器**：`POST /v1/hooks/claude-code` 与独立脚本 [`bin/claude-code-hook.mjs`](./bin/claude-code-hook.mjs)，支持 `PreToolUse`（`Bash|Write|Edit` 风险分级）、`Notification` 与 `Stop`。
-  3. **内置轻量 MCP Server**：[`bin/mcp-server.mjs`](./bin/mcp-server.mjs)（JSON-RPC 2.0 over stdio），暴露 `report_agent_status`、`request_human_decision`、`list_pending_decisions`，请求前动态读取配置文件中的最新 Token（兼容运行期 Token 轮换）。
-  4. **T3 Code 双向实时同步适配器（`T3CodeBridgeAdapter`）**：当守护进程运行于 T3 Code 环境且存在 `T3_ACP_MCP_NODE` 环境变量（且未设 `POCKET_PET_DISABLE_T3_SYNC=true`）时自动启用，同步运行中线程伴工态与 `t3_pending_request` 待决问题并在手机/背屏拍板后反向 `respond`；普通终端手动启动时自动休眠。
-- **WebSocket 双向协议（`/ws`）**：原生客户端可通过 `Authorization: Bearer <token>` 预鉴权；浏览器客户端（如桌面背屏模拟器）可在建连后 5 秒内发送首帧 `{ "type": "auth", "token": "..." }` 完成鉴权。
+- **内置方向 A Web 控制中心（`GET /` 或 `GET /console`）**：零外部前端框架与 CDN 依赖，静态 HTML 严禁内联密钥；本机回环（`127.0.0.1` / `::1`）支持受 `LOOPBACK_ONLY` 守卫的一键解锁，局域网设备输入配对码解锁。提供高清 SVG 扫码二维码、待拍板中心（高危 1s 长按蓄力 / 极高危二次解锁 / 忽略撤单）、7 大 AI 工具一键接入、跨平台开机常驻开关、釉丸实时快照镜像与脱敏运行日志流。
+- **跨端宠物快照双向同步**：支持 `GET/PUT /v1/pet/snapshot` 与 WS `pet.sync_snapshot` / `pet.snapshot` 实时广播，内置时间戳单调防倒灌保护并落盘 `~/.pocket-pet/pet-snapshot.json`（`0600`），手机主屏与桌面版连线即双向同步进度。
+- **安全私网配对与凭据轮换**：仅允许局域网（RFC1918）、回环与 Tailscale（`100.64.0.0/10`）私网访问；首次启动生成随机 `Bearer Token` 落盘 `~/.pocket-pet/bridge-config.json`（`0600`），终端与 Web 控制台均输出二维码与 `pocketpet://pair?...`。支持 `POST /v1/pairing/rotate` 或 `rotate-token` CLI 轮换 Token 并断开旧 WS。
+- **多生态 AI 工具一键接入**：
+  1. **通用 HTTP Webhook**：`POST /v1/decisions`（支持 `?wait=true` 长轮询）、`POST /v1/decisions/resolve`、`DELETE /v1/decisions/:id`、`POST /v1/agent-status`、`GET /v1/agents`、`GET /v1/state`、`GET /v1/decisions/history`。
+  2. **Claude Code Hooks + MCP**：`POST /v1/hooks/claude-code` 与 [`bin/claude-code-hook.mjs`](./bin/claude-code-hook.mjs)，支持 `PreToolUse`、`Notification`、`Stop`。
+  3. **内置轻量 MCP Server**：[`bin/mcp-server.mjs`](./bin/mcp-server.mjs)（JSON-RPC 2.0 over stdio），暴露 `report_agent_status`、`request_human_decision`、`list_pending_decisions`、`get_decision_status`、`dismiss_decision`，支持 **Claude Code / Codex CLI / Cursor / Windsurf / OpenCode / Antigravity / DeepSeek Harness (`dsh`)** 一键安全合并（自动生成 `.bak` 备份，零明文 Token）。
+  4. **T3 Code 双向实时同步适配器（`T3CodeBridgeAdapter`）**：在 T3 Code 环境下检测到 `T3_ACP_MCP_NODE` 自动启用。
+- **跨平台开机常驻守护与语音**：自动适配 macOS（`launchd` + `sox`/`ffmpeg avfoundation` + `say`）、Linux（`systemd --user` + `sox`/`ffmpeg pulse` + `spd-say`）与 Windows（Startup `.vbs` + `where`/`ffmpeg dshow` + PowerShell Speech）。
 - **高危分级与防重放红线**：每条决策绑定唯一 `decisionId` 与 `expiresAt`，消费一次即失效（重放返回 `409`，超时返回 `410`）；`riskLevel === "critical"` 严禁来自背屏或手环（`rearscreen` / `band`）的 `approved` 回执（服务端返回 `403`）；语音口述同时拦截 `high` / `critical` 的 `approve` 与 `select`。
-- **双路语音管线（`src/voice/pipeline.ts`）**：支持 `POST /v1/voice/utterance`、`POST /v1/voice/capture-mac`（自动探测 `sox` `rec` 或 `ffmpeg`）、`GET/PATCH /v1/voice/config`、`GET /v1/diagnostics`，默认「办公静音仅字幕」。
 
 ## 常用 CLI 命令
 
 ```bash
-# 开发模式启动守护进程（打印二维码与配对链接）
+# 一键开箱（推荐）：自动初始化 0600 配置、仅接入本机已装 AI 工具、探测免 Key 本地模型并启动控制中心
+pnpm quickstart
+
+# 开发模式启动桌面连接器（自动打印控制中心 URL、二维码与配对链接）
 pnpm dev:bridge
 
-# 生产构建并启动
+# 生产构建并启动（可追加 -- --open 自动打开浏览器 Web 控制中心）
 pnpm start:bridge
+pnpm console:bridge
 
-# 打印 Claude Code Hooks & MCP 配置片段 / 自动安全合并到 ~/.claude/settings.json
-pnpm --filter @pocket-pet/mac-bridge start -- setup
-pnpm --filter @pocket-pet/mac-bridge start -- setup --write-claude
+# 智能仅接入本机已安装的 AI 工具（不污染未装目录）；或按需指定 --write-claude/codex/cursor/windsurf/opencode/antigravity/deepseek-harness/all
+pnpm --filter @pocket-pet/mac-bridge start -- setup --write-detected
+pnpm --filter @pocket-pet/mac-bridge start -- setup --write-all
 
-# 本机环境体检（网卡/Tailscale/采音工具/STT/LLM/T3 ACP）
+# 本机跨平台环境体检（平台/网卡/Tailscale/采音工具/STT/LLM/开机守护/AI 工具接入）
 pnpm --filter @pocket-pet/mac-bridge start -- setup --doctor
+
+# 跨平台开机常驻守护管理（macOS launchd / Linux systemd / Windows Startup）
+pnpm --filter @pocket-pet/mac-bridge start -- service status
+pnpm --filter @pocket-pet/mac-bridge start -- service install
+pnpm --filter @pocket-pet/mac-bridge start -- service uninstall
 
 # 轮换 Bearer Token / 端到端安全冒烟自检
 pnpm --filter @pocket-pet/mac-bridge start -- rotate-token

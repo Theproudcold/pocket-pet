@@ -22,7 +22,7 @@ Pocket Pet 的主角「釉丸」是日系窑变白瓷 / 黑陶手办级银喉团
    - 起音平滑包络 `>= 1.8ms` + 收尾余弦淡出 `14ms`，严格消除爆音（Click/Pop）；
    - `120Hz` 一阶高通滤波，保护手机微型扬声器中高频通透不浑浊。
 4. **办公友好与系统尊重**：
-   - **默认遵循系统静音键 / 震动模式**（`respectSilentMode = true`）：iOS 使用 `AVAudioSession.Category.ambient` + `.mixWithOthers`（静音拨片开启即静音，且不打断用户正在播放的音乐/播客）；Android 使用 `USAGE_ASSISTANCE_SONIFICATION` 并在静音/仅震动模式下静默跳过；
+   - **默认遵循系统静音键 / 震动模式**（`respectSilentMode = true`）：iOS 使用 `AVAudioSession.Category.ambient` + `.mixWithOthers`（静音拨片开启即静音，且不打断用户正在播放的音乐/播客）；Android `SoundPool` 使用 `USAGE_GAME` + `CONTENT_TYPE_SONIFICATION` 走媒体音量流（不抢占音频焦点，同时避免 HyperOS 震动/勿扰模式下强制静音 `STREAM_SYSTEM` 导致关闭开关或设置页试听仍无声），在 `respectSilentMode = true` 时按 `AudioManager.ringerMode` 静默跳过，设置页主动试听（`preview`）始终绕过响铃静音键以方便调音；
    - **默认遵循夜间免打扰区间**（`followQuietHours = true`）：复用通知偏好中的免打扰时段（默认 `23:00 – 08:00`），仅当用户明确开启「免打扰穿透高危」时允许高危待拍板声提示；
    - **不干扰双路语音收音**：手机本机语音识别或录音进行时，原生层自动让渡音频会话，不抢占麦克风路由。
 

@@ -67,16 +67,16 @@ object XiaomiBandBridge {
         transport.requestAuth(onComplete)
     }
 
-    /** 主屏状态落盘后主动推送精简快照；未连接或无 AAR 时零成本跳过 */
+    /** 主屏状态落盘后主动推送精简快照；未连接、无 AAR 或内容未变更时零成本跳过 */
     fun pushLatestSnapshotIfConnected() {
         val activeProcessor = processor ?: return
         if (!transport.getConnectionState().isConnected) return
         ioExecutor.execute {
-            activeProcessor.pushLatestSnapshot()
+            activeProcessor.pushLatestSnapshot(force = false)
         }
     }
 
-    /** 手动立即同步：返回是否实际送出报文以及最新状态快照 */
+    /** 手动立即同步：强制推送最新快照并返回是否实际送出报文以及最新状态快照 */
     fun syncSnapshotNow(onComplete: (sent: Boolean, status: BandConnectionSnapshot) -> Unit) {
         ioExecutor.execute {
             val activeProcessor = processor
@@ -85,7 +85,7 @@ object XiaomiBandBridge {
                 onComplete(false, current)
                 return@execute
             }
-            val sent = activeProcessor.pushLatestSnapshot()
+            val sent = activeProcessor.pushLatestSnapshot(force = true)
             onComplete(sent, transport.getConnectionState())
         }
     }

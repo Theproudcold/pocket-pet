@@ -12,6 +12,7 @@ import 'package:pocket_pet_mobile/screens/growth_archive_sheet.dart';
 import 'package:pocket_pet_mobile/widgets/level_crest_badge.dart';
 import 'package:pocket_pet_mobile/widgets/living_room_level_strip.dart';
 import 'package:pocket_pet_mobile/widgets/pet_accessory_layer.dart';
+import 'package:pocket_pet_mobile/widgets/pet_body_spec.dart';
 import 'package:pocket_pet_mobile/widgets/pet_ceramic_painter.dart';
 import 'package:pocket_pet_mobile/widgets/pet_stage_view.dart';
 import 'package:pocket_pet_mobile/widgets/postcard_card.dart';
@@ -1139,23 +1140,44 @@ void main() {
         final stretchRatio = rect.width / rect.height;
         expect(
           stretchRatio,
-          inInclusiveRange(0.90, 1.45),
+          inInclusiveRange(0.95, 1.05),
           reason: '$asset 渲染拉伸比异常 ($stretchRatio)',
         );
 
-        // 圆框眼镜因含右侧镜腿，框体中心应偏右补偿，确保双镜片落在角色水平中轴
-        if (asset == 'face_1_glasses') {
+        // 对称正视眼镜与墨镜框体中心必须严格落在角色水平中轴（无悬空 3/4 右侧镜腿）
+        if (asset == 'face_1_glasses' || asset == 'face_3_shades') {
           expect(
             rect.center.dx,
-            greaterThan(stageRect.center.dx + 6.0),
-            reason: 'face_1_glasses 应右移补偿右侧镜腿宽度以对齐双眼',
+            closeTo(stageRect.center.dx, 1.5),
+            reason: '$asset 应严格水平居中对齐双眼',
           );
         }
 
-        // 所有头饰底边不应压住金缮晴冠雀眼心（faceCenterYUnits = -22）
-        if (asset.startsWith('head_')) {
-          final unit = stageSize / 172.0;
-          final eyeCenterY = stageRect.top + stageSize / 2 + stageSize * 0.04 - 22.0 * unit;
+        final unit = stageSize / 172.0;
+        final eyeCenterY =
+            stageRect.top + stageSize / 2 + stageSize * 0.04 - 22.0 * unit;
+        final headTopY =
+            stageRect.top + stageSize / 2 + stageSize * 0.04 - 50.0 * unit;
+
+        // 头戴耳机为正视包耳穿戴：头梁拱过头顶且双耳罩延展至眼侧太阳穴夹住头两侧
+        if (asset == 'head_1_headphones') {
+          expect(
+            rect.top,
+            lessThan(headTopY),
+            reason: 'head_1_headphones 头梁应越过头顶弧线',
+          );
+          expect(
+            rect.bottom,
+            greaterThan(eyeCenterY),
+            reason: 'head_1_headphones 耳罩应下探至太阳穴/眼侧而非压在额头上方',
+          );
+          expect(
+            rect.width * 0.93,
+            greaterThan(Pet3dBodySpec.adultKintsugi.headWidthUnits * unit),
+            reason: 'head_1_headphones 总宽应大于头宽以从两侧夹贴头部',
+          );
+        } else if (asset.startsWith('head_')) {
+          // 帽饰与冠冕底边不应压住金缮晴冠雀眼心（faceCenterYUnits = -22）
           expect(
             rect.bottom,
             lessThan(eyeCenterY + 6.0),
@@ -1163,6 +1185,108 @@ void main() {
           );
         }
       }
+    });
+
+    testWidgets('颈部与肩部服饰按 6 态真实颈宽/肩宽轮廓动态包覆而非浮贴胸前', (
+      WidgetTester tester,
+    ) async {
+      const stageSize = 240.0;
+      const unit = stageSize / 172.0;
+
+      Future<Rect> measureAccessory({
+        required PetStage stage,
+        required int evolutionPath,
+        required PetAccessories accessories,
+        required String asset,
+      }) async {
+        await tester.pumpWidget(
+          _wrap(
+            Center(
+              child: SizedBox.square(
+                dimension: stageSize,
+                child: PetAccessoryLayer(
+                  accessories: accessories,
+                  stage: stage,
+                  evolutionPath: evolutionPath,
+                  size: stageSize,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final finder = find.byKey(
+          ValueKey('pet_accessory_assets/accessories/$asset.png'),
+        );
+        expect(finder, findsOneWidget);
+        return tester.getRect(finder);
+      }
+
+      // 墨窑守夜枭雀（neckWidth=108）比云团静眠雀（neckWidth=85）更宽，围巾/细绳/方巾必须随体宽自适应
+      final inkScarf = await measureAccessory(
+        stage: PetStage.adult,
+        evolutionPath: 1,
+        accessories: const PetAccessories(neck: 1),
+        asset: 'neck_1_scarf',
+      );
+      final cloudScarf = await measureAccessory(
+        stage: PetStage.adult,
+        evolutionPath: 3,
+        accessories: const PetAccessories(neck: 1),
+        asset: 'neck_1_scarf',
+      );
+      expect(
+        inkScarf.width * 0.93,
+        greaterThanOrEqualTo(Pet3dBodySpec.adultInk.neckWidthUnits * unit * 0.96),
+        reason: '墨窑枭雀围巾内容宽度应包覆完整颈宽（禁止退回 68u 浮贴）',
+      );
+      expect(
+        inkScarf.width,
+        greaterThan(cloudScarf.width + 20.0),
+        reason: '围巾应按不同窑变形态颈宽轮廓动态贴合',
+      );
+
+      final inkCape = await measureAccessory(
+        stage: PetStage.adult,
+        evolutionPath: 1,
+        accessories: const PetAccessories(neck: 4),
+        asset: 'neck_4_cape',
+      );
+      expect(
+        inkCape.width * 0.93,
+        greaterThanOrEqualTo(
+          Pet3dBodySpec.adultInk.shoulderWidthUnits * unit * 1.0,
+        ),
+        reason: '羊绒披肩内容宽度应完整覆过肩翼轮廓',
+      );
+
+      final inkBandana = await measureAccessory(
+        stage: PetStage.adult,
+        evolutionPath: 1,
+        accessories: const PetAccessories(neck: 5),
+        asset: 'neck_5_bandana',
+      );
+      expect(
+        inkBandana.width * 0.93,
+        greaterThanOrEqualTo(
+          Pet3dBodySpec.adultInk.neckWidthUnits * unit * 0.96,
+        ),
+        reason: '墨陶三角方巾内容宽度应完整绕颈贴合',
+      );
+
+      final inkPendant = await measureAccessory(
+        stage: PetStage.adult,
+        evolutionPath: 1,
+        accessories: const PetAccessories(neck: 2),
+        asset: 'neck_2_pendant',
+      );
+      expect(
+        inkPendant.width * 0.93,
+        greaterThanOrEqualTo(
+          Pet3dBodySpec.adultInk.neckWidthUnits * unit * 0.90,
+        ),
+        reason: '细绳琥珀坠两端应贴合颈部左右轮廓而非缩在肚皮中央',
+      );
     });
   });
 }

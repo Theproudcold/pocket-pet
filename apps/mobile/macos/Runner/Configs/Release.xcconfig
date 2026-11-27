@@ -1,0 +1,5 @@
+#include "../../Flutter/Flutter-Release.xcconfig"
+#include "Warnings.xcconfig"
+
+// 兼容 Xcode 27+ lipo 单架构校验，按本机原生架构（arm64 / x86_64）打包 Release
+ARCHS = $(NATIVE_ARCH_ACTUAL)

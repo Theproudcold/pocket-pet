@@ -51,6 +51,11 @@ class NotificationSettingsPage extends StatelessWidget {
         final statusColor =
             granted ? DirectionATokens.warmAmber : DirectionATokens.mutedStone;
 
+        final isDesktop = data.isDesktopMode ||
+            data.capabilities.platform == 'macos' ||
+            data.capabilities.platform == 'windows' ||
+            data.capabilities.platform == 'linux';
+
         return SettingsSubpageScaffold(
           title: '通知与提醒',
           child: Column(
@@ -60,6 +65,7 @@ class NotificationSettingsPage extends StatelessWidget {
                 SettingsNotificationBanner(
                   key: const ValueKey('notification_permission_banner'),
                   permission: permission,
+                  isDesktop: isDesktop,
                   actionKey:
                       const ValueKey('button_request_notification_permission'),
                   onRequestPermission: () =>

@@ -25,8 +25,12 @@ class CeramicSoundPlayer(private val appContext: Context) {
         if (released) return null
         soundPool?.let { return it }
 
+        // 使用 USAGE_GAME + CONTENT_TYPE_SONIFICATION 走媒体流（STREAM_MUSIC）：
+        // 1. 不抢占音频焦点，不打断用户正在播放的音乐/播客；
+        // 2. 避免 HyperOS 震动/勿扰模式下强制静音 STREAM_SYSTEM 导致关闭「跟随系统静音」或设置页试听时无声；
+        // 3. 系统静音/震动联动由 play() 中的 respectSilentMode 显式控制。
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 

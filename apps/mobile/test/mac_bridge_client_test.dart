@@ -10,6 +10,7 @@ class _FakeWebSocketSession implements BridgeWebSocketSession {
   final StreamController<String> _incoming = StreamController<String>.broadcast();
   final Completer<void> _done = Completer<void>();
   final List<String> sent = [];
+  bool closed = false;
 
   void pushServerEvent(Map<String, dynamic> event) {
     _incoming.add(jsonEncode(event));
@@ -28,6 +29,7 @@ class _FakeWebSocketSession implements BridgeWebSocketSession {
 
   @override
   Future<void> close() async {
+    closed = true;
     if (!_done.isCompleted) {
       _done.complete();
     }
@@ -39,6 +41,7 @@ class _FakeBridgeTransport implements MacBridgeTransport {
   final List<({String method, Uri uri, Map<String, String>? headers, String? body})>
       requests = [];
   BridgeHttpResponse Function(String method, Uri uri, String? body)? onRequest;
+  Future<BridgeWebSocketSession> Function(Uri uri)? onConnectWebSocket;
   _FakeWebSocketSession? nextSocket;
 
   @override
@@ -62,6 +65,9 @@ class _FakeBridgeTransport implements MacBridgeTransport {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 6),
   }) async {
+    if (onConnectWebSocket != null) {
+      return onConnectWebSocket!(uri);
+    }
     final socket = nextSocket ?? _FakeWebSocketSession();
     nextSocket = socket;
     return socket;
@@ -242,6 +248,82 @@ void main() {
 
       await repo.saveMacBridgeConfig(null);
       expect(await repo.loadMacBridgeConfig(), isNull);
+    });
+
+    test('rotateBearerToken 正确解析 mac-bridge 真实协议字段 payload.token（回归防断裂）', () async {
+      final transport = _FakeBridgeTransport();
+      transport.onRequest = (method, uri, body) {
+        if (method == 'POST' && uri.path == '/v1/pairing/rotate') {
+          return BridgeHttpResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'ok': true,
+              'payload': {
+                'schemaVersion': 1,
+                'bridgeId': 'mac-real',
+                'lanUrl': 'http://192.168.1.10:18765',
+                'wsPath': '/ws',
+                'token': 'pp_real_wire_token_v2',
+                'createdAt': 1700000100000,
+              },
+              'pairingUri':
+                  'pocketpet://pair?bridgeId=mac-real&url=http%3A%2F%2F192.168.1.10%3A18765&token=pp_real_wire_token_v2',
+            }),
+          );
+        }
+        return const BridgeHttpResponse(statusCode: 200, body: '{"ok":true}');
+      };
+
+      final client = MacBridgeClient(transport: transport);
+      addTearDown(client.dispose);
+      const cfg = MacBridgeConfig(
+        baseUrl: 'http://192.168.1.10:18765',
+        bearerToken: 'pp_old_token',
+      );
+      await client.connect(cfg);
+
+      final rotated = await client.rotateBearerToken();
+      expect(rotated, isNotNull);
+      expect(rotated!.bearerToken, 'pp_real_wire_token_v2');
+      expect(rotated.pairingUri, contains('pp_real_wire_token_v2'));
+    });
+
+    test('并发调用 connect 时自动关闭过期代次 WebSocket，防止残留双连接', () async {
+      final firstCompleter = Completer<BridgeWebSocketSession>();
+      final secondCompleter = Completer<BridgeWebSocketSession>();
+      final firstSocket = _FakeWebSocketSession();
+      final secondSocket = _FakeWebSocketSession();
+      var attempt = 0;
+
+      final transport = _FakeBridgeTransport()
+        ..onConnectWebSocket = (_) {
+          attempt += 1;
+          return attempt == 1 ? firstCompleter.future : secondCompleter.future;
+        };
+
+      final client = MacBridgeClient(transport: transport);
+      addTearDown(client.dispose);
+      const cfg = MacBridgeConfig(
+        baseUrl: 'http://127.0.0.1:18765',
+        bearerToken: 'pp_epoch_test',
+      );
+
+      final f1 = client.connect(cfg);
+      // 等待 f1 进入 connectWebSocket 握手挂起阶段，再发起重叠的 f2 建连
+      await Future<void>.delayed(Duration.zero);
+      expect(attempt, 1);
+      final f2 = client.connect(cfg);
+      await Future<void>.delayed(Duration.zero);
+      expect(attempt, 2);
+
+      // 先完成旧握手，再完成新握手，验证旧会话被立即回收且不会泄露孤儿连接
+      firstCompleter.complete(firstSocket);
+      secondCompleter.complete(secondSocket);
+      await Future.wait([f1, f2]);
+
+      expect(firstSocket.closed, isTrue);
+      expect(secondSocket.closed, isFalse);
+      expect(client.connectionState, MacBridgeConnectionState.connected);
     });
   });
 }

@@ -852,7 +852,7 @@ export class CeramicSvgPetRenderer {
 
   /**
    * 模块化微配饰（仅成年阶段）：高定立体 SVG 分件，材质限定拉丝香槟钛金 / 暖燕麦羊绒 / 暖琥珀。
-   * 几何取自 design/pet-concepts/promotion-redesign-v1.html 第 03 区块，单文件体量保持轻量。
+   * 槽位语义与 design/pet-concepts/youwan-rive-spec.md §1.5 对齐，单文件体量保持轻量。
    */
   private renderAccessories(): string {
     const { accHead, accFace, accNeck } = this.inputs;

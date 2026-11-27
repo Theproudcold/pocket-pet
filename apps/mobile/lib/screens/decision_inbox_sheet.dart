@@ -20,6 +20,7 @@ class DecisionInboxSheet extends StatefulWidget {
     this.onDismiss,
     this.activeAgents = const [],
     this.embedded = false,
+    this.resolvedFromSource = 'mobile_app',
   });
 
   final List<PendingDecision> pendingDecisions;
@@ -30,6 +31,7 @@ class DecisionInboxSheet extends StatefulWidget {
   final ValueChanged<PendingDecision>? onDismiss;
   final void Function(String kind) onInjectDemo;
   final bool embedded;
+  final String resolvedFromSource;
 
   @override
   State<DecisionInboxSheet> createState() => _DecisionInboxSheetState();
@@ -716,7 +718,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                               decisionId: decision.decisionId,
                               outcome: 'denied',
                               voiceNote: _trimmedNoteFor(decision.decisionId),
-                              resolvedFrom: 'mobile_app',
+                              resolvedFrom: widget.resolvedFromSource,
                               resolvedAt: DateTime.now().millisecondsSinceEpoch,
                             ),
                           );
@@ -755,7 +757,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                       outcome: 'approved',
                                       voiceNote:
                                           _trimmedNoteFor(decision.decisionId),
-                                      resolvedFrom: 'mobile_app',
+                                      resolvedFrom: widget.resolvedFromSource,
                                       resolvedAt:
                                           DateTime.now().millisecondsSinceEpoch,
                                     ),
@@ -776,7 +778,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                                     outcome: 'approved',
                                     voiceNote:
                                         _trimmedNoteFor(decision.decisionId),
-                                    resolvedFrom: 'mobile_app',
+                                    resolvedFrom: widget.resolvedFromSource,
                                     resolvedAt:
                                         DateTime.now().millisecondsSinceEpoch,
                                   ),
@@ -816,7 +818,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                   outcome: 'selected',
                   selectedOptionId: opt.id,
                   voiceNote: _trimmedNoteFor(decision.decisionId),
-                  resolvedFrom: 'mobile_app',
+                  resolvedFrom: widget.resolvedFromSource,
                   resolvedAt: DateTime.now().millisecondsSinceEpoch,
                 ),
               );

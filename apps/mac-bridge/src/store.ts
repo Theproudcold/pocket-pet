@@ -6,16 +6,24 @@ import type {
   DecisionOption,
   DecisionResolution,
   PendingDecision,
+  PocketPetSnapshot,
   VoiceState,
 } from '@pocket-pet/protocol';
-import { savePersistedBridgeConfig } from './config.js';
+import {
+  isLlmConfigReady,
+  maskApiKey,
+  savePersistedBridgeConfig,
+} from './config.js';
 import type {
   ActiveAgentSummary,
   AgentStatusReportInput,
   BridgeConfig,
+  BridgeLogEntry,
+  BridgeLogLevel,
   BridgeStatePayload,
   BridgeWsServerEvent,
   CreateDecisionInput,
+  PetSnapshotSyncRecord,
   ResolveDecisionResult,
   ResolvedDecisionRecord,
   VoiceIntentResult,
@@ -34,6 +42,36 @@ interface InternalDecisionMeta {
 const MAX_RECENT_RESOLUTIONS = 50;
 const MAX_OPTION_COUNT = 3;
 const MAX_OPTION_LABEL_LEN = 12;
+const MAX_LOG_ENTRIES = 120;
+
+/** 对日志正文做敏感凭据脱敏，严禁将 Bearer Token / API Key 写入运行日志 */
+export function sanitizeLogMessage(message: string): string {
+  return message
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***REDACTED***')
+    .replace(/\bpp_[A-Za-z0-9_-]{6,}\b/g, 'pp_***REDACTED***')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, 'sk-***REDACTED***')
+    .replace(/([?&]token=)[^&\s]+/gi, '$1***REDACTED***');
+}
+
+/** 校验宠物同步快照的基本结构合法性 */
+function isValidPetSnapshot(value: unknown): value is PocketPetSnapshot {
+  if (!value || typeof value !== 'object') return false;
+  const raw = value as Record<string, unknown>;
+  if (raw.schemaVersion !== 1) return false;
+  const pet = raw.pet as Record<string, unknown> | undefined;
+  const stats = raw.stats as Record<string, unknown> | undefined;
+  const events = raw.events as Record<string, unknown> | undefined;
+  return Boolean(
+    pet &&
+      typeof pet.name === 'string' &&
+      typeof pet.level === 'number' &&
+      stats &&
+      typeof stats.hunger === 'number' &&
+      events &&
+      typeof events.lastTickAt === 'number' &&
+      Number.isFinite(events.lastTickAt),
+  );
+}
 
 /** 截断过长的选项文案以适配小米 17 Pro 背屏安全热区（建议 <= 12 字） */
 function compressDecisionOptions(options?: DecisionOption[]): DecisionOption[] | undefined {
@@ -99,20 +137,26 @@ export class BridgeStore {
   private readonly pending = new Map<string, InternalDecisionMeta>();
   private readonly consumed = new Map<string, ResolvedDecisionRecord>();
   private readonly recentResolutions: ResolvedDecisionRecord[] = [];
+  private readonly logs: BridgeLogEntry[] = [];
   private readonly waiters = new Map<string, Set<DecisionWaiter>>();
   private readonly agents = new Map<string, ActiveAgentSummary>();
   private readonly listeners = new Set<(event: BridgeWsServerEvent) => void>();
   private readonly nowProvider: () => number;
   private readonly callbackDispatcher: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
   private readonly historyFilePath?: string;
+  private readonly petSnapshotFilePath?: string;
   private readonly persistConfigToDisk: boolean;
   private persistInFlight: Promise<void> | null = null;
   private persistDirty = false;
+  private petPersistInFlight: Promise<void> | null = null;
+  private petPersistDirty = false;
   private historyDirReady = false;
+  private logSeq = 0;
 
   private earnedCoinsThisSession = 0;
   private lastAgentUpdatedAt: number;
   private voiceState: VoiceState;
+  private petSnapshotRecord: PetSnapshotSyncRecord | null = null;
 
   constructor(
     config: BridgeConfig,
@@ -120,6 +164,7 @@ export class BridgeStore {
       nowProvider?: () => number;
       callbackDispatcher?: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
       historyFilePath?: string;
+      petSnapshotFilePath?: string;
       persistConfigToDisk?: boolean;
     } = {},
   ) {
@@ -127,6 +172,7 @@ export class BridgeStore {
     this.nowProvider = options.nowProvider ?? (() => Date.now());
     this.callbackDispatcher = options.callbackDispatcher ?? defaultCallbackDispatcher;
     this.historyFilePath = options.historyFilePath;
+    this.petSnapshotFilePath = options.petSnapshotFilePath;
     this.persistConfigToDisk = options.persistConfigToDisk ?? false;
     const now = this.nowProvider();
     this.lastAgentUpdatedAt = now;
@@ -137,6 +183,8 @@ export class BridgeStore {
       updatedAt: now,
     };
     this.loadHistoryFromDisk();
+    this.loadPetSnapshotFromDisk();
+    this.appendLog('info', 'system', `桌面连接器已就绪（节点 ${config.bridgeId}）`);
   }
 
   /** 启动时从本地 JSON 文件恢复最近决策归档（损坏时静默跳过，不阻塞服务） */
@@ -188,11 +236,140 @@ export class BridgeStore {
     }
   }
 
-  /** 等待挂起的异步归档落盘完成（用于优雅停机与单测验证） */
+  /** 等待挂起的异步归档与快照落盘完成（用于优雅停机与单测验证） */
   async flushPendingPersistence(): Promise<void> {
     if (this.persistInFlight) {
       await this.persistInFlight;
     }
+    if (this.petPersistInFlight) {
+      await this.petPersistInFlight;
+    }
+  }
+
+  /** 启动时恢复最近一次跨端同步的宠物状态快照（损坏时静默忽略） */
+  private loadPetSnapshotFromDisk(): void {
+    if (!this.petSnapshotFilePath || !fs.existsSync(this.petSnapshotFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.petSnapshotFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PetSnapshotSyncRecord>;
+      if (isValidPetSnapshot(parsed.snapshot)) {
+        this.petSnapshotRecord = {
+          snapshot: parsed.snapshot,
+          updatedAt:
+            typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+              ? parsed.updatedAt
+              : parsed.snapshot.events.lastTickAt,
+          source: typeof parsed.source === 'string' && parsed.source ? parsed.source : 'disk',
+          revision:
+            typeof parsed.revision === 'number' && Number.isFinite(parsed.revision)
+              ? parsed.revision
+              : 1,
+        };
+      }
+    } catch {
+      // 快照文件损坏不阻塞连接器启动
+    }
+  }
+
+  /** 异步持久化共享宠物快照（权限 0600，避免阻塞实时同步主链路） */
+  private persistPetSnapshotToDisk(): void {
+    if (!this.petSnapshotFilePath || !this.petSnapshotRecord) return;
+    this.petPersistDirty = true;
+    if (this.petPersistInFlight) return;
+    this.petPersistInFlight = this.drainPetPersistQueue().finally(() => {
+      this.petPersistInFlight = null;
+      if (this.petPersistDirty) {
+        this.persistPetSnapshotToDisk();
+      }
+    });
+  }
+
+  private async drainPetPersistQueue(): Promise<void> {
+    const filePath = this.petSnapshotFilePath;
+    if (!filePath) return;
+    while (this.petPersistDirty) {
+      this.petPersistDirty = false;
+      const record = this.petSnapshotRecord;
+      if (!record) return;
+      try {
+        await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+        await fs.promises.writeFile(filePath, `${JSON.stringify(record, null, 2)}\n`, {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      } catch {
+        // 落盘异常不中断实时广播
+      }
+    }
+  }
+
+  /** 追加一条脱敏结构化运行日志并推送给控制台客户端 */
+  appendLog(level: BridgeLogLevel, category: string, message: string): BridgeLogEntry {
+    const entry: BridgeLogEntry = {
+      id: ++this.logSeq,
+      timestamp: this.nowProvider(),
+      level,
+      category,
+      message: sanitizeLogMessage(message),
+    };
+    this.logs.unshift(entry);
+    if (this.logs.length > MAX_LOG_ENTRIES) {
+      this.logs.length = MAX_LOG_ENTRIES;
+    }
+    this.broadcast({ type: 'bridge.log', entry });
+    return entry;
+  }
+
+  /** 读取最近的结构化脱敏运行日志（最新在前） */
+  listLogs(limit = 60): BridgeLogEntry[] {
+    const safeLimit = Math.max(1, Math.min(MAX_LOG_ENTRIES, Math.round(limit)));
+    return this.logs.slice(0, safeLimit).map((item) => ({ ...item }));
+  }
+
+  /** 清空内存日志缓冲 */
+  clearLogs(): void {
+    this.logs.length = 0;
+  }
+
+  /** 读取当前跨端共享的最新宠物快照 */
+  getPetSnapshot(): PetSnapshotSyncRecord | null {
+    return this.petSnapshotRecord ? { ...this.petSnapshotRecord } : null;
+  }
+
+  /**
+   * 同步来自手机主屏或桌面版的宠物快照：
+   * 遵循时间戳单调保护，防止离线旧端重连时倒灌覆盖较新存档；显式 force=true 可用于恢复备份。
+   */
+  syncPetSnapshot(
+    snapshot: unknown,
+    options: { source?: string; force?: boolean } = {},
+  ):
+    | { ok: true; accepted: boolean; record: PetSnapshotSyncRecord }
+    | { ok: false; message: string } {
+    if (!isValidPetSnapshot(snapshot)) {
+      return { ok: false, message: '宠物快照格式无效或缺少必要字段。' };
+    }
+    const existing = this.petSnapshotRecord;
+    const incomingTick = snapshot.events.lastTickAt;
+    if (existing && !options.force && incomingTick < existing.snapshot.events.lastTickAt) {
+      return { ok: true, accepted: false, record: { ...existing } };
+    }
+    const source = (options.source ?? 'unknown').trim() || 'unknown';
+    const nextRecord: PetSnapshotSyncRecord = {
+      snapshot,
+      updatedAt: this.nowProvider(),
+      source,
+      revision: (existing?.revision ?? 0) + 1,
+    };
+    this.petSnapshotRecord = nextRecord;
+    this.persistPetSnapshotToDisk();
+    this.broadcast({ type: 'pet.snapshot', record: nextRecord });
+    this.appendLog(
+      'info',
+      'pet',
+      `已同步宠物快照（${snapshot.pet.name} LV.${snapshot.pet.level} · 来源 ${source} · rev.${nextRecord.revision}）`,
+    );
+    return { ok: true, accepted: true, record: { ...nextRecord } };
   }
 
   /** 订阅桥接事件流（供 WebSocket 广播器挂载） */
@@ -252,6 +429,11 @@ export class BridgeStore {
       callbackUrl: input.callbackUrl,
     });
     this.broadcast({ type: 'decision.created', decision });
+    this.appendLog(
+      decision.riskLevel === 'high' || decision.riskLevel === 'critical' ? 'warn' : 'info',
+      'decision',
+      `新建待拍板 [${decision.riskLevel}] ${decision.source} · ${decision.title}`,
+    );
     return decision;
   }
 
@@ -286,10 +468,12 @@ export class BridgeStore {
    * 仅移除待办并广播 decision.expired，不伪造 approved 记录也不发放额外金币。
    */
   dismissDecision(decisionId: string): boolean {
+    const meta = this.pending.get(decisionId);
     const existed = this.pending.delete(decisionId);
     if (!existed) return false;
     this.settleWaiters(decisionId, null);
     this.broadcast({ type: 'decision.expired', decisionId });
+    this.appendLog('info', 'decision', `已静默忽略待办：${meta?.decision.title ?? decisionId}`);
     return true;
   }
 
@@ -405,6 +589,11 @@ export class BridgeStore {
       agentBridge: this.getAgentBridgeStatus(),
       activeAgents: this.listActiveAgents(),
     });
+    this.appendLog(
+      'info',
+      'decision',
+      `已拍板「${meta.decision.title}」-> ${resolution.outcome}（来自 ${resolution.resolvedFrom}）`,
+    );
 
     if (meta.callbackUrl) {
       void this.callbackDispatcher(meta.callbackUrl, record).catch(() => {
@@ -494,6 +683,11 @@ export class BridgeStore {
       agentBridge: status,
       activeAgents: this.listActiveAgents(),
     });
+    this.appendLog(
+      input.state === 'error' ? 'error' : 'info',
+      'agent',
+      `${input.source} [${input.state}]${input.taskSummary ? ` · ${input.taskSummary}` : ''}`,
+    );
     return status;
   }
 
@@ -571,6 +765,89 @@ export class BridgeStore {
     this.broadcast({ type: 'bridge.state', payload: this.getStatePayload() });
   }
 
+  /** 获取脱敏后的 AI 大模型连接配置摘要（严禁回传明文 API Key） */
+  getAiConfigSummary(): {
+    baseUrl: string;
+    model: string;
+    apiKeyConfigured: boolean;
+    apiKeyMasked?: string;
+    llmReady: boolean;
+  } {
+    const masked = maskApiKey(this.config.llm.apiKey);
+    return {
+      baseUrl: this.config.llm.baseUrl,
+      model: this.config.llm.model,
+      apiKeyConfigured: Boolean(this.config.llm.apiKey?.trim()),
+      ...(masked ? { apiKeyMasked: masked } : {}),
+      llmReady: isLlmConfigReady(this.config.llm),
+    };
+  }
+
+  /** 热更新并持久化 OpenAI 兼容 AI 模型配置（立即可用于对话与意图分流，绝不打印明文密钥） */
+  updateAiConfig(patch: {
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }): { ok: true; summary: ReturnType<BridgeStore['getAiConfigSummary']> } | { ok: false; message: string } {
+    if (patch.baseUrl !== undefined) {
+      const cleaned = patch.baseUrl.trim().replace(/\/+$/, '');
+      if (!cleaned) {
+        return { ok: false, message: 'AI 接口地址（Base URL）不能为空。' };
+      }
+      try {
+        const parsed = new URL(cleaned);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return { ok: false, message: 'AI 接口地址仅支持 http:// 或 https:// 协议。' };
+        }
+      } catch {
+        return { ok: false, message: 'AI 接口地址格式无效，请填写如 https://api.openai.com/v1。' };
+      }
+      this.config.llm.baseUrl = cleaned;
+    }
+
+    if (patch.model !== undefined) {
+      const cleanedModel = patch.model.trim();
+      if (!cleanedModel) {
+        return { ok: false, message: '模型名称不能为空。' };
+      }
+      this.config.llm.model = cleanedModel;
+    }
+
+    const prevKey = this.config.llm.apiKey;
+    if (patch.clearApiKey) {
+      this.config.llm.apiKey = undefined;
+      if (this.config.stt.cloudApiKey === prevKey) {
+        this.config.stt.cloudApiKey = undefined;
+      }
+    } else if (patch.apiKey !== undefined) {
+      const cleanedKey = patch.apiKey.trim();
+      if (cleanedKey.length > 0) {
+        this.config.llm.apiKey = cleanedKey;
+        if (!this.config.stt.cloudApiKey || this.config.stt.cloudApiKey === prevKey) {
+          this.config.stt.cloudApiKey = cleanedKey;
+        }
+      }
+    }
+
+    if (this.persistConfigToDisk) {
+      try {
+        savePersistedBridgeConfig(this.config);
+      } catch {
+        // 落盘失败不阻塞内存热生效
+      }
+    }
+
+    const summary = this.getAiConfigSummary();
+    this.appendLog(
+      'info',
+      'ai',
+      `已更新 AI 大模型配置（${summary.model} @ ${summary.baseUrl}，密钥=${summary.apiKeyConfigured ? '已配置' : '未配置'}）`,
+    );
+    this.broadcast({ type: 'bridge.state', payload: this.getStatePayload() });
+    return { ok: true, summary };
+  }
+
   /** 获取完整状态快照（用于首连同步与 HTTP GET /v1/state） */
   getStatePayload(): BridgeStatePayload {
     this.pruneExpired();
@@ -586,9 +863,10 @@ export class BridgeStore {
         sttProvider: this.config.stt.provider,
         silentSubtitleOnly: this.config.voice.silentSubtitleOnly,
         ttsEnabled: this.config.voice.ttsEnabled,
-        llmConfigured: Boolean(this.config.llm.apiKey),
+        llmConfigured: isLlmConfigReady(this.config.llm),
         cloudSttConfigured: Boolean(this.config.stt.cloudApiKey),
       },
+      ...(this.petSnapshotRecord ? { petSnapshot: { ...this.petSnapshotRecord } } : {}),
     };
   }
 

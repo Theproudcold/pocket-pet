@@ -2,18 +2,37 @@
 import interconnect from '@system.interconnect';
 import { createBandStore } from './common/bandStore.js';
 
-export default {
+// 同时挂载到导出定义对象与全局单例，避免 Vela 运行时 this 与 $app.$def 分离导致页面读到 null
+const appDef = {
   store: null,
 
-  onCreate() {
+  getStore() {
+    if (appDef.store) return appDef.store;
+    if (typeof globalThis !== 'undefined' && globalThis.__POCKET_PET_BAND_STORE__) {
+      appDef.store = globalThis.__POCKET_PET_BAND_STORE__;
+      return appDef.store;
+    }
     const conn = interconnect.instance();
-    this.store = createBandStore(conn);
+    const created = createBandStore(conn);
+    appDef.store = created;
+    if (typeof globalThis !== 'undefined') {
+      globalThis.__POCKET_PET_BAND_STORE__ = created;
+    }
+    return created;
+  },
+
+  onCreate() {
+    const created = appDef.getStore();
+    this.store = created;
   },
 
   onDestroy() {
-    if (this.store) {
-      this.store.onHide();
+    const active = appDef.store || this.store;
+    if (active) {
+      active.onHide();
     }
   },
 };
+
+export default appDef;
 </script>

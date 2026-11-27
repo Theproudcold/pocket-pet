@@ -19,6 +19,7 @@ class BandPacketProcessor(
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() }
 ) {
     private val seenMessageIds = LinkedHashSet<String>(MAX_SEEN_IDS + 4)
+    private var lastPushedFingerprint: String? = null
 
     @Synchronized
     fun handleInboundPacket(rawJson: String): Boolean {
@@ -38,16 +39,36 @@ class BandPacketProcessor(
         }
     }
 
-    /** 主动向手环推送最新精简快照（当主屏存档变更时调用） */
-    fun pushLatestSnapshot(): Boolean {
+    /** 主动向手环推送最新精简快照（自动推送按内容指纹去重防 15s 空转轰炸；手动/sync_req 强制下发） */
+    @Synchronized
+    fun pushLatestSnapshot(force: Boolean = false): Boolean {
         val liteJson = readBandSnapshotLite() ?: return false
         val liteObj = runCatching { JSONObject(liteJson) }.getOrNull() ?: return false
+        val fingerprint = buildContentFingerprint(liteObj)
+        if (!force && fingerprint == lastPushedFingerprint) {
+            return false
+        }
         val envelope = JSONObject().apply {
             put("t", "snapshot")
             put("id", "snap_${nowMsProvider()}")
             put("data", liteObj)
         }
-        return sendPacket(envelope.toString())
+        val sent = sendPacket(envelope.toString())
+        if (sent) {
+            lastPushedFingerprint = fingerprint
+        }
+        return sent
+    }
+
+    private fun buildContentFingerprint(liteObj: JSONObject): String {
+        val stable = JSONObject(liteObj.toString())
+        stable.remove("rev")
+        stable.remove("ts")
+        val voice = stable.optJSONObject("voice")
+        if (voice != null && voice.optString("st", "idle") == "idle") {
+            voice.remove("at")
+        }
+        return stable.toString()
     }
 
     private fun handleSyncRequest(envelope: JSONObject, msgId: String): Boolean {
@@ -73,7 +94,11 @@ class BandPacketProcessor(
             put("id", if (msgId.isNotEmpty()) "snap_$msgId" else "snap_${nowMsProvider()}")
             put("data", liteObj)
         }
-        return sendPacket(packet.toString())
+        val sent = sendPacket(packet.toString())
+        if (sent) {
+            lastPushedFingerprint = buildContentFingerprint(liteObj)
+        }
+        return sent
     }
 
     private fun handleActionEnvelope(envelope: JSONObject, msgId: String): Boolean {

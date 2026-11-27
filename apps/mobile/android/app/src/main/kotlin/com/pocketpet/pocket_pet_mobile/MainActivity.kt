@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -365,6 +366,26 @@ class MainActivity : FlutterActivity() {
 
                 "openMiFitnessApp" -> {
                     result.success(BandPackageExporter.openMiFitnessApp(this))
+                }
+
+                "openExternalUrl" -> {
+                    val rawUrl = (call.argument<String>("url") ?: "").trim()
+                    val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull()
+                    val scheme = parsed?.scheme?.lowercase(Locale.ROOT)
+                    if (parsed == null || (scheme != "http" && scheme != "https")) {
+                        result.success(false)
+                    } else {
+                        val opened = try {
+                            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        }
+                        result.success(opened)
+                    }
                 }
 
                 else -> result.notImplemented()

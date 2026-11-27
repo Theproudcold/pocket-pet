@@ -1,4 +1,5 @@
 import type { PendingDecision } from '@pocket-pet/protocol';
+import { isLlmConfigReady } from '../config.js';
 import type { LlmProviderConfig, VoiceIntentResult } from '../types.js';
 
 /** 语音意图分流上下文 */
@@ -50,7 +51,7 @@ export class VoiceIntentRouter {
     }
 
     let rawResult: VoiceIntentResult | null = null;
-    if (this.config.apiKey) {
+    if (isLlmConfigReady(this.config)) {
       rawResult = await this.tryOpenAiCompatibleRouting(cleaned, ctx).catch(() => null);
     }
 
@@ -65,7 +66,7 @@ export class VoiceIntentRouter {
     const topDecision = ctx.pendingDecisions[0];
     const systemPrompt = [
       `你是桌面陪伴宠物「${ctx.petName ?? '糯米'}」的意图分流器。`,
-      '请把用户口述内容分流为两类之一：',
+      '请把用户口述内容分流为两类之一，并严格返回合法 JSON 对象（字段：intent, action, decisionId, optionId, note, replyText）：',
       '1) 当存在 pendingDecisions 且用户在回应当前任务时，返回 intent="decision"，action 取 approve/deny/select/note 之一；',
       '2) 否则返回 intent="pet"，action 取 feed/snack/clean/medicine/work/study/travel/chat 之一。',
       'replyText 必须简洁温润（不超过 36 个汉字），禁止编造不存在的 optionId。',
@@ -84,19 +85,28 @@ export class VoiceIntentRouter {
         : null,
     });
 
-    const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const apiKey = this.config.apiKey?.trim();
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const basePayload = {
+      model: this.config.model,
+      temperature: 0.1,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    };
+
+    let response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.config.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
-        model: this.config.model,
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
+        ...basePayload,
         response_format: {
           type: 'json_schema',
           json_schema: VOICE_INTENT_JSON_SCHEMA,
@@ -104,6 +114,16 @@ export class VoiceIntentRouter {
       }),
       signal: AbortSignal.timeout(this.config.timeoutMs),
     });
+
+    // 兼容 DeepSeek / Ollama / 部分中转站不支持 strict json_schema 的情况，回退普通 JSON 对话格式
+    if (response.status === 400 || response.status === 422) {
+      response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(basePayload),
+        signal: AbortSignal.timeout(this.config.timeoutMs),
+      });
+    }
 
     if (!response.ok) return null;
     const data = (await response.json()) as {
@@ -115,13 +135,28 @@ export class VoiceIntentRouter {
   }
 }
 
+/** 从模型输出中提取纯 JSON 片段（自动剥离 markdown 代码块围栏） */
+function extractJsonObject(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced && fenced[1]) {
+    return fenced[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
 /** 校验并规范化 LLM 输出的结构化 JSON */
 function parseStructuredIntent(
   rawJson: string,
   pendingDecisions: PendingDecision[],
 ): VoiceIntentResult | null {
   try {
-    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    const parsed = JSON.parse(extractJsonObject(rawJson)) as Record<string, unknown>;
     const replyText =
       typeof parsed.replyText === 'string' && parsed.replyText.trim()
         ? parsed.replyText.trim()

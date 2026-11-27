@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../protocol/models.dart';
 import '../services/haptic_director.dart';
@@ -13,6 +16,8 @@ import 'pet_3d_body_layer.dart';
 import 'pet_accessory_layer.dart';
 import 'pet_ceramic_painter.dart';
 import 'pet_coaster_layer.dart';
+import 'pet_drag_motion.dart';
+import 'pet_roam_motion.dart';
 
 // 宠物舞台专属克制光效事件类型（全部遵循方向 A 暖琥珀 + 象牙柔光 + 仅高危朱红色系）
 enum PetFxKind {
@@ -29,7 +34,7 @@ enum PetFxKind {
   dressUp,
 }
 
-/// 宠物舞台可演绎的物理互动动作（与背屏 PetReactionKind 对齐）
+/// 宠物舞台可演绎的物理互动与自主随机动作（与背屏 PetReactionKind 对齐并扩展桌面/移动随机生活动作）
 enum PetReactionKind {
   none,
   headpat,
@@ -49,6 +54,16 @@ enum PetReactionKind {
   bow,
   fluff,
   peek,
+  yawn,
+  doze,
+  sneeze,
+  hum,
+  flutter,
+  lookAround,
+  wander,
+  ponder,
+  nuzzle,
+  twirl,
 }
 
 class PetFxTrigger {
@@ -59,6 +74,7 @@ class PetFxTrigger {
     this.reaction,
     this.faceOverride,
     this.faceDurationMs = 1050,
+    this.showFxOverlay = true,
   });
 
   final PetFxKind kind;
@@ -67,6 +83,9 @@ class PetFxTrigger {
   final PetReactionKind? reaction;
   final PetFaceOverride? faceOverride;
   final int faceDurationMs;
+
+  /// 是否播放扩散光环粒子；自主随机动作可置为 false，保持方向 A 轻盈安静
+  final bool showFxOverlay;
 }
 
 // 方向 A 磨砂微立体宠物舞台组件（含呼吸、眨眼、连戳物理弹性、虚弱微颤与专属光效粒子层）
@@ -82,6 +101,16 @@ class PetStageView extends StatefulWidget {
     this.onComboEnd,
     this.fxTrigger,
     this.isDarkCanvas = false,
+    this.transparentCanvas = false,
+    this.disablePanGestures = false,
+    this.externalLookOffset,
+    this.externalFaceOverride,
+    this.isDragging = false,
+    this.dragTiltRadians = 0.0,
+    this.dragVelocity = Offset.zero,
+    this.isWalking = false,
+    this.walkPhase = 0.0,
+    this.roamMotionListenable,
     this.isActive = true,
     this.size = 240,
     this.evolutionPath = 0,
@@ -107,6 +136,34 @@ class PetStageView extends StatefulWidget {
 
   final PetFxTrigger? fxTrigger;
   final bool isDarkCanvas;
+
+  /// 桌面端透明无边框桌宠画布：关闭背景瓷白光晕，保留纯透明 3D 陶瓷轮廓与落地柔影
+  final bool transparentCanvas;
+
+  /// 桌面端自由桌宠模式下禁用内部轻抚拖拽，将左键拖拽交由外层执行跨屏自由移动
+  final bool disablePanGestures;
+
+  /// 桌面端全局鼠标光标追随视线偏移（本地点击互动期间自动让位于触点注视）
+  final Offset? externalLookOffset;
+
+  /// 外部流程（如传送门瞬移）临时同步的表情覆盖，优先让位于本地点击反应表情
+  final PetFaceOverride? externalFaceOverride;
+
+  /// 桌面端正在被主人拎起拖拽时的物理悬空态
+  final bool isDragging;
+
+  /// 桌面端拖拽惯性或漫步转向倾角（弧度）
+  final double dragTiltRadians;
+
+  /// 桌面端拖拽二维实时速度向量（pt/frame，+X 向右，+Y 向下）
+  final Offset dragVelocity;
+
+  /// 桌面端自主漫步进行态与步伐相位（兼容传统调用；优先推荐使用 [roamMotionListenable] 走 60/120fps 零重建通道）
+  final bool isWalking;
+  final double walkPhase;
+
+  /// 桌面端自主漫步实时物理帧监听源（支持多步态、起停收势、脱离柔影与视线联动）
+  final ValueListenable<PetRoamMotionFrame>? roamMotionListenable;
 
   /// 所在页面是否处于前台（切走 Tab 时立刻复位连击，避免角标残留）
   final bool isActive;
@@ -183,28 +240,62 @@ class _PetStageViewState extends State<PetStageView>
   late final AnimationController _breatheController;
   late final AnimationController _squishController;
   late final AnimationController _fxController;
+  late final AnimationController _stageScaleController;
+  late final AnimationController _localPanReleaseController;
+  final PetDragMotionController _dragMotion = PetDragMotionController();
+  final ValueNotifier<PetDragMotionFrame> _dragFrameNotifier =
+      ValueNotifier<PetDragMotionFrame>(PetDragMotionFrame.rest);
+  late final Ticker _dragTicker;
+  Duration? _lastDragTickElapsed;
+  late double _stageScaleFrom;
+  late double _stageScaleTo;
   Timer? _blinkTimer;
   Timer? _blinkEndTimer;
   Timer? _comboResetTimer;
   Timer? _faceOverrideTimer;
   Timer? _lookResetTimer;
+  final List<Timer> _reactionSequenceTimers = [];
   bool _isBlinking = false;
   bool _isPressing = false;
   int _tapComboCount = 0;
   int _comboPulseSeed = 0;
   int _activeComboBurst = 0;
   int _playfulGestureSeq = 0;
+  int _wanderSeq = 0;
+  double _wanderDirSign = 1.0;
+  bool _roamLastActive = false;
+  PetFaceOverride? _roamLastFace;
+  Offset? _roamLastLook;
   ComboAnchorPlacement? _comboAnchor;
   PetFxKind _activeFxKind = PetFxKind.tap;
   PetReactionKind _activeReaction = PetReactionKind.none;
   PetFaceOverride? _faceOverride;
+  PetFaceOverride? _localPanFace;
   Offset _lookOffset = Offset.zero;
+  Offset? _pointerDownLocal;
   Offset? _panStartLocal;
+  Offset _localPanOffset = Offset.zero;
+  Offset _localPanDecayFrom = Offset.zero;
+  List<Offset> _localPanTrail = const [];
   int _captionSeq = 0;
   final List<_FloatingCaptionEntry> _floatingCaptions = [];
   int _burstSeq = 0;
   final List<_TapBurstEntry> _tapBursts = [];
   Offset _tapOriginNorm = const Offset(0.5, 0.5);
+
+  static double _stageScaleFor(PetStage stage) => 0.88 + stage.riveIndex * 0.06;
+
+  double _currentStageScale() {
+    final t = _stageScaleController.value;
+    if (t >= 1.0 || (_stageScaleTo - _stageScaleFrom).abs() < 0.0001) {
+      return _stageScaleTo;
+    }
+    final eased = Curves.easeOutBack.transform(t);
+    return (_stageScaleFrom + (_stageScaleTo - _stageScaleFrom) * eased).clamp(
+      0.75,
+      1.25,
+    );
+  }
 
   @override
   void initState() {
@@ -217,14 +308,140 @@ class _PetStageViewState extends State<PetStageView>
     _squishController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 660),
-    );
+    )..addStatusListener((status) {
+      if (status == AnimationStatus.completed &&
+          _activeReaction == PetReactionKind.wander &&
+          mounted) {
+        setState(() => _activeReaction = PetReactionKind.none);
+      }
+    });
 
     _fxController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 820),
     );
 
+    _stageScaleFrom = _stageScaleFor(widget.stage);
+    _stageScaleTo = _stageScaleFrom;
+    _stageScaleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+      value: 1.0,
+    );
+
+    _localPanReleaseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    )..addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() {
+          _localPanDecayFrom = Offset.zero;
+          _localPanTrail = const [];
+        });
+      }
+    });
+
+    _dragTicker = createTicker(_onDragTick);
+    if (widget.isDragging) {
+      _dragMotion.beginDrag(
+        velocity: widget.dragVelocity,
+        tiltRadians: widget.dragTiltRadians,
+      );
+      _dragFrameNotifier.value = _dragMotion.frame;
+    }
+
+    _attachRoamListener(widget.roamMotionListenable);
     _syncActiveAnimations(widget.isActive);
+  }
+
+  void _attachRoamListener(ValueListenable<PetRoamMotionFrame>? listenable) {
+    if (listenable == null) {
+      _roamLastActive = false;
+      _roamLastFace = null;
+      _roamLastLook = null;
+      return;
+    }
+    final initial = listenable.value;
+    _roamLastActive = initial.isActive;
+    _roamLastFace = initial.faceOverride;
+    _roamLastLook = initial.lookOverride;
+    listenable.addListener(_onRoamMotionChanged);
+  }
+
+  void _detachRoamListener(ValueListenable<PetRoamMotionFrame>? listenable) {
+    listenable?.removeListener(_onRoamMotionChanged);
+  }
+
+  void _onRoamMotionChanged() {
+    final listenable = widget.roamMotionListenable;
+    if (listenable == null || !mounted) return;
+    final next = listenable.value;
+    final activeChanged = next.isActive != _roamLastActive;
+    final faceChanged = next.faceOverride != _roamLastFace;
+    final lookChanged = _dragLookChanged(_roamLastLook, next.lookOverride);
+    if (activeChanged || faceChanged || lookChanged) {
+      _roamLastActive = next.isActive;
+      _roamLastFace = next.faceOverride;
+      _roamLastLook = next.lookOverride;
+      setState(() {});
+    }
+  }
+
+  PetRoamMotionFrame _resolveCurrentRoamFrame() {
+    final listenable = widget.roamMotionListenable;
+    if (listenable != null) {
+      return listenable.value;
+    }
+    if (!widget.isWalking) {
+      return PetRoamMotionFrame.rest;
+    }
+    return PetRoamMotionFrame.fromLegacyWalk(
+      isWalking: true,
+      walkPhase: widget.walkPhase,
+      leanRadians: widget.isDragging ? 0.0 : widget.dragTiltRadians,
+      stage: widget.stage,
+    );
+  }
+
+  void _ensureDragTickerRunning() {
+    if (!widget.isActive || !_dragMotion.isActive) return;
+    if (!_dragTicker.isActive) {
+      _lastDragTickElapsed = null;
+      _dragTicker.start();
+    }
+  }
+
+  static bool _dragLookChanged(Offset? a, Offset? b) {
+    if (a == null && b == null) return false;
+    if (a == null || b == null) return true;
+    return (a - b).distance >= 0.40;
+  }
+
+  void _onDragTick(Duration elapsed) {
+    final prev = _lastDragTickElapsed;
+    _lastDragTickElapsed = elapsed;
+    final dt = prev == null
+        ? (1.0 / 60.0)
+        : ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.001, 0.05);
+    final prevFrame = _dragFrameNotifier.value;
+    final nextFrame = _dragMotion.step(dt);
+    _dragFrameNotifier.value = nextFrame;
+
+    // 仅在拖拽表情档位、离地开关或显著视线偏移变化时刷新静态缓存层，60/120fps 形变走合成通道
+    final faceChanged = prevFrame.faceOverride != nextFrame.faceOverride;
+    final activeChanged = prevFrame.isActive != nextFrame.isActive;
+    final lookChanged = _dragLookChanged(
+      prevFrame.lookOverride,
+      nextFrame.lookOverride,
+    );
+    if ((faceChanged || activeChanged || lookChanged) && mounted) {
+      setState(() {});
+    }
+
+    if (!nextFrame.isActive && _dragTicker.isActive) {
+      _dragTicker.stop();
+      _lastDragTickElapsed = null;
+    }
   }
 
   /// 仅在舞台处于当前可见前台时运行呼吸 Ticker 与眨眼定时器，杜绝后台 Tab 空转耗电
@@ -236,9 +453,16 @@ class _PetStageViewState extends State<PetStageView>
       if (_blinkTimer == null) {
         _scheduleBlink();
       }
+      if (_dragMotion.isActive) {
+        _ensureDragTickerRunning();
+      }
     } else {
       if (_breatheController.isAnimating) {
         _breatheController.stop(canceled: false);
+      }
+      if (_dragTicker.isActive) {
+        _dragTicker.stop();
+        _lastDragTickElapsed = null;
       }
       _blinkTimer?.cancel();
       _blinkTimer = null;
@@ -251,8 +475,37 @@ class _PetStageViewState extends State<PetStageView>
   @override
   void didUpdateWidget(covariant PetStageView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.roamMotionListenable != oldWidget.roamMotionListenable) {
+      _detachRoamListener(oldWidget.roamMotionListenable);
+      _attachRoamListener(widget.roamMotionListenable);
+    }
     if (widget.isActive != oldWidget.isActive) {
       _syncActiveAnimations(widget.isActive);
+    }
+    if (widget.isDragging && !oldWidget.isDragging) {
+      _dragMotion.beginDrag(
+        velocity: widget.dragVelocity,
+        tiltRadians: widget.dragTiltRadians,
+      );
+      _dragFrameNotifier.value = _dragMotion.frame;
+      _ensureDragTickerRunning();
+    } else if (!widget.isDragging && oldWidget.isDragging) {
+      _dragMotion.endDrag();
+      _dragFrameNotifier.value = _dragMotion.frame;
+      _ensureDragTickerRunning();
+    } else if (widget.isDragging &&
+        (widget.dragVelocity != oldWidget.dragVelocity ||
+            widget.dragTiltRadians != oldWidget.dragTiltRadians)) {
+      _dragMotion.updateTelemetry(
+        velocity: widget.dragVelocity,
+        tiltRadians: widget.dragTiltRadians,
+      );
+      _ensureDragTickerRunning();
+    }
+    if (widget.stage != oldWidget.stage) {
+      _stageScaleFrom = _currentStageScale();
+      _stageScaleTo = _stageScaleFor(widget.stage);
+      _stageScaleController.forward(from: 0.0);
     }
     if (widget.fxTrigger != null &&
         widget.fxTrigger?.id != oldWidget.fxTrigger?.id) {
@@ -300,6 +553,7 @@ class _PetStageViewState extends State<PetStageView>
         face: trigger.faceOverride ?? defaultFace,
         faceDurationMs: trigger.faceDurationMs,
         caption: trigger.caption,
+        showFxOverlay: trigger.showFxOverlay,
       );
     }
     if (widget.expression == PetMoodExpression.sick &&
@@ -313,6 +567,28 @@ class _PetStageViewState extends State<PetStageView>
     }
   }
 
+  int _reactionDurationMs(PetReactionKind reaction) {
+    return switch (reaction) {
+      PetReactionKind.doze => 2050,
+      PetReactionKind.lookAround => 1900,
+      PetReactionKind.wander => PetWanderReactionEvaluator.durationMs,
+      PetReactionKind.hum => 1800,
+      PetReactionKind.ponder => 1700,
+      PetReactionKind.yawn => 1550,
+      PetReactionKind.nuzzle => 1450,
+      PetReactionKind.flutter => 1350,
+      PetReactionKind.twirl => 1150,
+      PetReactionKind.stretch => 1050,
+      PetReactionKind.sneeze => 1050,
+      PetReactionKind.dance => 1020,
+      PetReactionKind.roll => 940,
+      PetReactionKind.fluff => 880,
+      PetReactionKind.bow => 860,
+      PetReactionKind.peek => 900,
+      _ => 660,
+    };
+  }
+
   void _playReaction({
     required PetReactionKind reaction,
     required PetFxKind fxKind,
@@ -320,14 +596,24 @@ class _PetStageViewState extends State<PetStageView>
     int faceDurationMs = 950,
     String? caption,
     int comboBurst = 0,
+    bool showFxOverlay = true,
   }) {
     _faceOverrideTimer?.cancel();
+    _cancelReactionSequenceTimers();
+    _squishController.duration = Duration(
+      milliseconds: _reactionDurationMs(reaction),
+    );
+    if (reaction == PetReactionKind.wander) {
+      _wanderSeq++;
+      _wanderDirSign = _wanderSeq.isEven ? 1.0 : -1.0;
+    }
     setState(() {
       _activeReaction = reaction;
       _activeFxKind = fxKind;
       _faceOverride = face;
       _activeComboBurst = comboBurst;
     });
+    _scheduleReactionGazeChoreography(reaction);
     if (face != null) {
       _faceOverrideTimer = Timer(Duration(milliseconds: faceDurationMs), () {
         if (!mounted) return;
@@ -338,7 +624,77 @@ class _PetStageViewState extends State<PetStageView>
       _spawnFloatingCaption(caption, fxKind);
     }
     _squishController.forward(from: 0);
-    _fxController.forward(from: 0);
+    if (showFxOverlay) {
+      _fxController.forward(from: 0);
+    }
+  }
+
+  void _cancelReactionSequenceTimers() {
+    for (final t in _reactionSequenceTimers) {
+      t.cancel();
+    }
+    _reactionSequenceTimers.clear();
+  }
+
+  /// 为东张西望、歪头沉思、打盹等动作编排自然眼动扫视关键帧（零逐帧重建负担）
+  void _scheduleReactionGazeChoreography(PetReactionKind reaction) {
+    if (reaction == PetReactionKind.lookAround) {
+      _setScriptedLook(const Offset(-5.6, -0.6));
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 620), () {
+          _setScriptedLook(const Offset(5.6, -0.8));
+        }),
+      );
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 1280), () {
+          _setScriptedLook(const Offset(0.0, -3.4));
+        }),
+      );
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 1850), () {
+          _setScriptedLook(Offset.zero);
+        }),
+      );
+    } else if (reaction == PetReactionKind.ponder) {
+      _setScriptedLook(const Offset(4.4, -3.6));
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 1620), () {
+          _setScriptedLook(Offset.zero);
+        }),
+      );
+    } else if (reaction == PetReactionKind.peek) {
+      _setScriptedLook(const Offset(4.8, -1.2));
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 880), () {
+          _setScriptedLook(Offset.zero);
+        }),
+      );
+    } else if (reaction == PetReactionKind.wander) {
+      // 五段式踱步眼动：先望去向 → 侧边停驻好奇抬头瞄一眼 → 转望回程方向 → 收势回中
+      final dir = _wanderDirSign;
+      _setScriptedLook(Offset(dir * 5.2, -0.4));
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 1080), () {
+          _setScriptedLook(Offset(dir * 2.4, -2.6));
+        }),
+      );
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 1480), () {
+          _setScriptedLook(Offset(-dir * 5.0, -0.4));
+        }),
+      );
+      _reactionSequenceTimers.add(
+        Timer(const Duration(milliseconds: 2240), () {
+          _setScriptedLook(Offset.zero);
+        }),
+      );
+    }
+  }
+
+  void _setScriptedLook(Offset offset) {
+    if (!mounted) return;
+    _lookResetTimer?.cancel();
+    setState(() => _lookOffset = offset);
   }
 
   void _spawnFloatingCaption(String text, PetFxKind kind) {
@@ -402,14 +758,20 @@ class _PetStageViewState extends State<PetStageView>
 
   @override
   void dispose() {
+    _detachRoamListener(widget.roamMotionListenable);
     _blinkTimer?.cancel();
     _blinkEndTimer?.cancel();
     _comboResetTimer?.cancel();
     _faceOverrideTimer?.cancel();
     _lookResetTimer?.cancel();
+    _cancelReactionSequenceTimers();
+    _dragTicker.dispose();
+    _dragFrameNotifier.dispose();
     _breatheController.dispose();
     _squishController.dispose();
     _fxController.dispose();
+    _stageScaleController.dispose();
+    _localPanReleaseController.dispose();
     for (final entry in _floatingCaptions) {
       entry.controller.dispose();
     }
@@ -436,6 +798,7 @@ class _PetStageViewState extends State<PetStageView>
 
   void _handleTapDown(TapDownDetails details) {
     final local = details.localPosition;
+    _pointerDownLocal = local;
     _tapOriginNorm = Offset(
       (local.dx / widget.size).clamp(0.0, 1.0),
       (local.dy / widget.size).clamp(0.0, 1.0),
@@ -486,6 +849,7 @@ class _PetStageViewState extends State<PetStageView>
   }
 
   void _handleTap() {
+    _pointerDownLocal = null;
     if (_isPressing) {
       setState(() => _isPressing = false);
     }
@@ -632,26 +996,86 @@ class _PetStageViewState extends State<PetStageView>
     }
   }
 
+  static double _rubberBandClamp(double value, double maxSpan) {
+    if (maxSpan <= 0) return 0.0;
+    return maxSpan * (value / (value.abs() + maxSpan * 0.72));
+  }
+
+  void _releaseLocalPanMotion() {
+    final prevOffset = _localPanOffset;
+    final hasTrail = _localPanTrail.length >= 2;
+    if (prevOffset.distance > 0.4 || hasTrail) {
+      _localPanDecayFrom = prevOffset;
+      _localPanOffset = Offset.zero;
+      _localPanFace = null;
+      _localPanReleaseController.forward(from: 0.0);
+    } else {
+      _localPanDecayFrom = Offset.zero;
+      _localPanOffset = Offset.zero;
+      _localPanFace = null;
+      _localPanTrail = const [];
+    }
+  }
+
+  void _applyLocalPanSample(Offset localPosition) {
+    final start = _panStartLocal;
+    if (start == null) return;
+    final raw = localPosition - start;
+    final nextOffset = Offset(
+      _rubberBandClamp(raw.dx * 0.28, 14.0),
+      _rubberBandClamp(raw.dy * 0.24, 11.0),
+    );
+    PetFaceOverride? nextFace = _localPanFace;
+    if (raw.dx.abs() >= 14 && raw.dx.abs() > raw.dy.abs() * 1.1) {
+      nextFace = PetFaceOverride.cozy;
+    } else if (raw.dy <= -16 && raw.dy.abs() > raw.dx.abs() * 1.1) {
+      nextFace = PetFaceOverride.wow;
+    } else if (raw.dy >= 16 && raw.dy.abs() > raw.dx.abs() * 1.1) {
+      nextFace = PetFaceOverride.drowsy;
+    }
+    final trail = List<Offset>.of(_localPanTrail);
+    if (trail.isEmpty || (trail.last - localPosition).distance >= 3.0) {
+      trail.add(localPosition);
+      while (trail.length > 10) {
+        trail.removeAt(0);
+      }
+    }
+    setState(() {
+      _isPressing = true;
+      _localPanOffset = nextOffset;
+      _localPanDecayFrom = Offset.zero;
+      _localPanFace = nextFace;
+      _localPanTrail = trail;
+    });
+  }
+
   void _handlePanStart(DragStartDetails details) {
-    _panStartLocal = details.localPosition;
+    _localPanReleaseController.stop();
+    final origin = _pointerDownLocal ?? details.localPosition;
+    _panStartLocal = origin;
     _tapOriginNorm = Offset(
       (details.localPosition.dx / widget.size).clamp(0.15, 0.85),
       (details.localPosition.dy / widget.size).clamp(0.15, 0.85),
     );
-    setState(() => _isPressing = true);
+    _localPanTrail = [origin];
+    _localPanFace = null;
+    _applyLocalPanSample(details.localPosition);
     _updateLookFromLocal(details.localPosition);
   }
 
   void _handlePanUpdate(DragUpdateDetails details) {
+    _applyLocalPanSample(details.localPosition);
     _updateLookFromLocal(details.localPosition);
   }
 
   void _handlePanEnd(DragEndDetails details) {
+    _pointerDownLocal = null;
     final start = _panStartLocal;
     _panStartLocal = null;
-    if (_isPressing) {
-      setState(() => _isPressing = false);
-    }
+    setState(() {
+      _isPressing = false;
+      _releaseLocalPanMotion();
+    });
     if (start == null) return;
     final velocity = details.velocity.pixelsPerSecond;
     final vx = velocity.dx;
@@ -703,13 +1127,18 @@ class _PetStageViewState extends State<PetStageView>
       return;
     }
 
-    // 斜向轻划 → 轮播俏皮互动动作（小舞步 / 抖羽毛 / 礼貌鞠躬 / 俏皮打滚 / 好奇探头）
+    // 斜向轻划 → 轮播俏皮随机互动动作（覆盖 10 种生动物理表演）
     if (velocity.distance >= 180) {
       const playfulCycle = [
         (PetReactionKind.dance, PetFaceOverride.wink, '哒哒哒~'),
         (PetReactionKind.fluff, PetFaceOverride.cozy, '蓬松暖呼呼'),
+        (PetReactionKind.flutter, PetFaceOverride.sparkle, '扑棱扑棱~'),
+        (PetReactionKind.hum, PetFaceOverride.happySquint, '哼着小曲~'),
         (PetReactionKind.bow, PetFaceOverride.proud, '多谢款待~'),
         (PetReactionKind.roll, PetFaceOverride.dizzy, '打个小滚~'),
+        (PetReactionKind.twirl, PetFaceOverride.proud, '优雅转圈!'),
+        (PetReactionKind.sneeze, PetFaceOverride.shy, '啊啾~'),
+        (PetReactionKind.nuzzle, PetFaceOverride.cozy, '贴贴~'),
         (PetReactionKind.peek, PetFaceOverride.sparkle, '发现什么啦?'),
       ];
       final (reaction, face, note) =
@@ -721,7 +1150,7 @@ class _PetStageViewState extends State<PetStageView>
         reaction: reaction,
         fxKind: PetFxKind.dressUp,
         face: face,
-        faceDurationMs: 1250,
+        faceDurationMs: 1350,
         caption: note,
       );
       widget.onTapSettled?.call(1);
@@ -729,10 +1158,12 @@ class _PetStageViewState extends State<PetStageView>
   }
 
   void _handlePanCancel() {
+    _pointerDownLocal = null;
     _panStartLocal = null;
-    if (_isPressing) {
-      setState(() => _isPressing = false);
-    }
+    setState(() {
+      _isPressing = false;
+      _releaseLocalPanMotion();
+    });
   }
 
   _ReactionTransform _computeReactionTransform(double t) {
@@ -842,13 +1273,149 @@ class _PetStageViewState extends State<PetStageView>
         sx: 1.0 - math.sin(t * math.pi) * 0.03,
         sy: 1.0 + math.sin(t * math.pi) * 0.05,
       ),
+      // 犯困大哈欠：缓慢吸气舒展张嘴，再慵懒软糯回落
+      PetReactionKind.yawn => _ReactionTransform(
+        dy: t < 0.55
+            ? -math.sin((t / 0.55) * math.pi * 0.5) * 9.0
+            : -math.cos(((t - 0.55) / 0.45) * math.pi * 0.5) * 9.0 +
+                math.sin(((t - 0.55) / 0.45) * math.pi) * 4.0,
+        rotate: math.sin(t * math.pi) * -0.08,
+        sx: 1.0 - math.sin(t * math.pi) * 0.06,
+        sy: 1.0 + math.sin(t * math.pi) * 0.12,
+      ),
+      // 打盹小憩：缓慢低头两次点头犯困，尾段 0.72 起忽然小惊醒弹回
+      PetReactionKind.doze => () {
+        if (t < 0.72) {
+          final p = t / 0.72;
+          final nod = math.sin(p * math.pi * 2).abs();
+          return _ReactionTransform(
+            dy: 6.0 * p + nod * 6.5,
+            rotate: 0.13 * p + nod * 0.09,
+            sx: 1.0 + 0.05 * p,
+            sy: 1.0 - 0.07 * p,
+          );
+        }
+        final wake = (t - 0.72) / 0.28;
+        return _ReactionTransform(
+          dy: -math.sin(wake * math.pi) * 14.0,
+          rotate: -math.sin(wake * math.pi * 2) * 0.08 * (1 - wake),
+          sx: 1.0 - math.sin(wake * math.pi) * 0.05,
+          sy: 1.0 + math.sin(wake * math.pi) * 0.09,
+        );
+      }(),
+      // 小喷嚏：0~0.44 吸气缩紧微微发颤，0.44~1.0 啊啾一声猛然弹出再 Q 弹复位
+      PetReactionKind.sneeze => () {
+        if (t < 0.44) {
+          final p = t / 0.44;
+          return _ReactionTransform(
+            dx: math.sin(p * math.pi * 8) * 1.8 * p,
+            dy: -5.5 * p,
+            rotate: -0.11 * p,
+            sx: 1.0 - 0.08 * p,
+            sy: 1.0 + 0.08 * p,
+          );
+        }
+        final p = (t - 0.44) / 0.56;
+        final impulse = math.sin(p * math.pi) * (1.0 - p * 0.45);
+        return _ReactionTransform(
+          dx: -impulse * 11.0,
+          dy: impulse * 12.0,
+          rotate: impulse * 0.26,
+          sx: 1.0 + impulse * 0.16,
+          sy: 1.0 - impulse * 0.14,
+        );
+      }(),
+      // 哼着小曲：四拍柔和左右摇摆配轻盈小律动
+      PetReactionKind.hum => _ReactionTransform(
+        dx: math.sin(t * math.pi * 4) * 8.5 * math.sin(t * math.pi),
+        dy: -math.sin(t * math.pi * 4).abs() * 6.5 * math.sin(t * math.pi),
+        rotate: math.sin(t * math.pi * 4) * 0.14 * math.sin(t * math.pi),
+        sx: 1.0 + math.cos(t * math.pi * 8) * 0.035 * decay,
+        sy: 1.0 - math.cos(t * math.pi * 8) * 0.035 * decay,
+      ),
+      // 扑棱小飞：先微蹲蓄力，再连拍短翼原地悬空轻浮，柔和落地回弹
+      PetReactionKind.flutter => () {
+        if (t < 0.18) {
+          final p = t / 0.18;
+          return _ReactionTransform(
+            dy: math.sin(p * math.pi) * 6.0,
+            sx: 1.0 + math.sin(p * math.pi) * 0.10,
+            sy: 1.0 - math.sin(p * math.pi) * 0.10,
+          );
+        }
+        final air = (t - 0.18) / 0.82;
+        final lift = math.sin(air * math.pi);
+        final flap = math.sin(air * math.pi * 10);
+        return _ReactionTransform(
+          dx: math.sin(air * math.pi * 2) * 5.0 * lift,
+          dy: -(lift * 24.0 + flap.abs() * 4.5 * lift),
+          rotate: flap * 0.06 * lift,
+          sx: 1.0 + flap * 0.045 * lift,
+          sy: 1.0 - flap * 0.04 * lift,
+        );
+      }(),
+      // 好奇东张西望：先向左倾看，再向右倾看，最后轻快回正
+      PetReactionKind.lookAround => () {
+        final wave = math.sin(t * math.pi * 2) * math.sin(t * math.pi);
+        return _ReactionTransform(
+          dx: wave * 11.0,
+          dy: -math.sin(t * math.pi * 2).abs() * 4.0,
+          rotate: wave * 0.13,
+          sx: 1.0 - wave.abs() * 0.03,
+          sy: 1.0 + wave.abs() * 0.04,
+        );
+      }(),
+      // 客厅/原地小踱步：五段故事化弹性漫步（微蹲蓄力 → 去程 3 小蹦 → 侧边停驻张望 → 回程 3 小蹦 → Q 弹收势）
+      PetReactionKind.wander => () {
+        final wf = PetWanderReactionEvaluator.evaluate(
+          t,
+          dirSign: _wanderDirSign,
+        );
+        return _ReactionTransform(
+          dx: wf.dx,
+          dy: wf.dy,
+          rotate: wf.rotate,
+          sx: wf.sx,
+          sy: wf.sy,
+        );
+      }(),
+      // 歪头沉思发呆：柔和单侧歪头定格片刻，尾段轻点一下头回正
+      PetReactionKind.ponder => () {
+        final envelope = math.sin(t * math.pi);
+        final hold = math.pow(envelope, 0.55).toDouble();
+        return _ReactionTransform(
+          dx: hold * 5.5,
+          dy: -hold * 3.0,
+          rotate: hold * 0.21,
+          sx: 1.0 - hold * 0.025,
+          sy: 1.0 + hold * 0.03,
+        );
+      }(),
+      // 暖心蹭蹭撒娇：柔和下沉伴随甜蜜左右轻蹭
+      PetReactionKind.nuzzle => _ReactionTransform(
+        dx: math.sin(t * math.pi * 4) * 7.5 * math.sin(t * math.pi),
+        dy: math.sin(t * math.pi) * 5.5,
+        rotate: math.sin(t * math.pi * 4) * 0.14 * math.sin(t * math.pi),
+        sx: 1.0 + math.sin(t * math.pi) * 0.08,
+        sy: 1.0 - math.sin(t * math.pi) * 0.06,
+      ),
+      // 开心旋风转圈：轻盈腾空配顺滑水平压扁翻面错觉，Q 弹落地
+      PetReactionKind.twirl => () {
+        final spinCos = math.cos(t * math.pi * 2);
+        final squeezeX = 0.62 + 0.42 * spinCos.abs();
+        return _ReactionTransform(
+          dy: -math.sin(t * math.pi) * 24.0,
+          rotate: math.sin(t * math.pi * 2) * 0.16,
+          sx: squeezeX,
+          sy: 1.0 + math.sin(t * math.pi) * 0.09,
+        );
+      }(),
       PetReactionKind.none => const _ReactionTransform(),
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    final stageScale = 0.88 + widget.stage.riveIndex * 0.06;
     final tiltRadians = switch (widget.expression) {
       PetMoodExpression.waitingDecision => 0.14,
       PetMoodExpression.sick => 0.07,
@@ -865,6 +1432,26 @@ class _PetStageViewState extends State<PetStageView>
           widget.size,
         );
 
+    final currentDragFrame = _dragFrameNotifier.value;
+    final currentRoamFrame = _resolveCurrentRoamFrame();
+    final isWanderActive =
+        _activeReaction == PetReactionKind.wander &&
+        _squishController.value > 0 &&
+        _squishController.value < 1;
+    final effectiveLookOffset =
+        currentDragFrame.lookOverride ??
+        (_lookOffset != Offset.zero
+            ? _lookOffset
+            : (currentRoamFrame.lookOverride ??
+                  widget.externalLookOffset ??
+                  Offset.zero));
+    final effectiveFaceOverride =
+        _faceOverride ??
+        widget.externalFaceOverride ??
+        _localPanFace ??
+        currentDragFrame.faceOverride ??
+        currentRoamFrame.faceOverride;
+
     // 静态 3D 棚拍陶瓷主体、活体动态五官与 3D 配饰层：包入 RepaintBoundary 并作为
     // AnimatedBuilder.child 缓存，呼吸动画 60/120fps 运行期间完全不重建 Widget 树与贴图。
     final staticPetOverlay = RepaintBoundary(
@@ -879,6 +1466,10 @@ class _PetStageViewState extends State<PetStageView>
               size: petDimension,
               evolutionPath: widget.evolutionPath,
               isDarkCanvas: widget.isDarkCanvas,
+              showGroundShadow:
+                  !currentDragFrame.isActive &&
+                  !currentRoamFrame.isActive &&
+                  !isWanderActive,
             ),
           ),
           // 2. 活体动态五官层（眼窝 AO + 黑曜石玻璃瞳 + 暖琥珀雕塑喙 + 9 表情 + 眨眼 + 视线视差）
@@ -891,8 +1482,8 @@ class _PetStageViewState extends State<PetStageView>
                   isDarkCanvas: widget.isDarkCanvas,
                   isBlinking: _isBlinking,
                   pulsePhase: 0,
-                  faceOverride: _faceOverride,
-                  lookOffset: _lookOffset,
+                  faceOverride: effectiveFaceOverride,
+                  lookOffset: effectiveLookOffset,
                   evolutionPath: widget.evolutionPath,
                   ascensionTier: widget.ascensionTier,
                   layer: CeramicPetPaintLayer.faceOnly,
@@ -906,7 +1497,7 @@ class _PetStageViewState extends State<PetStageView>
             stage: widget.stage,
             size: petDimension,
             evolutionPath: widget.evolutionPath,
-            lookOffset: _lookOffset,
+            lookOffset: effectiveLookOffset,
             isDarkCanvas: widget.isDarkCanvas,
           ),
         ],
@@ -915,14 +1506,17 @@ class _PetStageViewState extends State<PetStageView>
 
     return RepaintBoundary(
       child: GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
         onTapDown: _handleTapDown,
         onTapCancel: _handleTapCancel,
         onTap: _handleTap,
-        onPanStart: _handlePanStart,
-        onPanUpdate: _handlePanUpdate,
-        onPanEnd: _handlePanEnd,
-        onPanCancel: _handlePanCancel,
-        behavior: HitTestBehavior.opaque,
+        onPanStart: widget.disablePanGestures ? null : _handlePanStart,
+        onPanUpdate: widget.disablePanGestures ? null : _handlePanUpdate,
+        onPanEnd: widget.disablePanGestures ? null : _handlePanEnd,
+        onPanCancel: widget.disablePanGestures ? null : _handlePanCancel,
+        behavior: widget.transparentCanvas
+            ? HitTestBehavior.translucent
+            : HitTestBehavior.opaque,
         child: SizedBox(
           width: widget.size,
           height: widget.size,
@@ -930,19 +1524,29 @@ class _PetStageViewState extends State<PetStageView>
             clipBehavior: Clip.none,
             alignment: Alignment.center,
             children: [
-              // 1. 空气感柔光晕 + 磨砂微立体主体（仅此子树响应呼吸与挤压动画）
+              // 1. 空气感柔光晕 + 磨砂微立体主体（仅此子树响应呼吸、挤压、拖拽与漫步动画）
               AnimatedBuilder(
                 animation: Listenable.merge([
                   _breatheController,
                   _squishController,
                   _fxController,
+                  _stageScaleController,
+                  _dragFrameNotifier,
+                  _localPanReleaseController,
+                  if (widget.roamMotionListenable != null)
+                    widget.roamMotionListenable!,
                 ]),
                 child: staticPetOverlay,
                 builder: (context, cachedStaticPet) {
+                  final stageScale = _currentStageScale();
+                  final dragFrame = _dragFrameNotifier.value;
+                  final roamFrame = _resolveCurrentRoamFrame();
                   final breathe = Curves.easeInOut.transform(
                     _breatheController.value,
                   );
-                  final dy = (breathe - 0.5) * -7.0;
+                  // 漫步期间柔和收减静态呼吸上下浮动，避免与弹性步态起跳相干叠加
+                  final dy =
+                      (breathe - 0.5) * (roamFrame.isActive ? -2.2 : -7.0);
 
                   // 虚弱态间歇性克制轻颤（呼应 PRD 虚弱发抖状态）
                   final isSickShiverWindow =
@@ -966,8 +1570,87 @@ class _PetStageViewState extends State<PetStageView>
                   final pressSx = _isPressing ? 1.06 : 1.0;
                   final pressSy = _isPressing ? 0.925 : 1.0;
                   final pressDy = _isPressing ? 3.5 : 0.0;
-                  final sx = reactSx * pressSx * stageScale;
-                  final sy = reactSy * pressSy * stageScale;
+
+                  // 客厅原地轻抚 / 拽动弹性跟随与回弹
+                  final panDecay = _localPanReleaseController.isAnimating
+                      ? (1.0 -
+                            Curves.easeOutBack
+                                .transform(_localPanReleaseController.value)
+                                .clamp(0.0, 1.08))
+                      : 0.0;
+                  final activePanOffset = _panStartLocal != null
+                      ? _localPanOffset
+                      : Offset(
+                          _localPanDecayFrom.dx * panDecay,
+                          _localPanDecayFrom.dy * panDecay,
+                        );
+                  final localPanDx = activePanOffset.dx;
+                  final localPanDy = activePanOffset.dy;
+                  final localPanRotate = (localPanDx * 0.011).clamp(
+                    -0.16,
+                    0.16,
+                  );
+                  final localPanSx =
+                      (1.0 +
+                              (localPanDx.abs() - localPanDy.abs()) * 0.0045)
+                          .clamp(0.93, 1.08);
+                  final localPanSy =
+                      (1.0 +
+                              (localPanDy.abs() - localPanDx.abs()) * 0.0045)
+                          .clamp(0.92, 1.09);
+
+                  // 桌面自由桌宠：二阶弹簧钟摆拎起悬空与 Q 弹落地；自主漫步五幕弹性步态与脱离贴地柔影
+                  final nonDragTilt =
+                      widget.isDragging || roamFrame.isActive
+                          ? 0.0
+                          : widget.dragTiltRadians;
+                  final roamActiveForStage =
+                      roamFrame.isActive && !dragFrame.isActive;
+                  final wanderFrame =
+                      _activeReaction == PetReactionKind.wander &&
+                              _squishController.value > 0 &&
+                              _squishController.value < 1
+                          ? PetWanderReactionEvaluator.evaluate(
+                              _squishController.value,
+                              dirSign: _wanderDirSign,
+                            )
+                          : null;
+                  final sx =
+                      reactSx *
+                      pressSx *
+                      dragFrame.scaleX *
+                      localPanSx *
+                      (roamActiveForStage ? roamFrame.scaleX : 1.0) *
+                      stageScale;
+                  final sy =
+                      reactSy *
+                      pressSy *
+                      dragFrame.scaleY *
+                      localPanSy *
+                      (roamActiveForStage ? roamFrame.scaleY : 1.0) *
+                      stageScale;
+
+                  final spec = Pet3dBodySpec.of(
+                    stage: widget.stage,
+                    evolutionPath: widget.evolutionPath,
+                  );
+                  final shadowUnit = petDimension / 172.0;
+                  final shadowScaledUnit =
+                      shadowUnit * spec.stageScale * stageScale;
+                  final detachedShadowW =
+                      (widget.stage == PetStage.egg ? 82.0 : 106.0) *
+                      shadowScaledUnit;
+                  final detachedShadowH =
+                      (widget.stage == PetStage.egg ? 18.0 : 21.0) *
+                      shadowUnit *
+                      stageScale;
+                  final detachedShadowTop =
+                      widget.size / 2 +
+                      petDimension * 0.04 +
+                      (widget.stage == PetStage.egg ? 57.0 : 56.0) *
+                          shadowUnit *
+                          stageScale -
+                      detachedShadowH / 2;
 
                   final fxT = _fxController.value;
                   final fxVisible = fxT > 0 && fxT < 1;
@@ -982,99 +1665,213 @@ class _PetStageViewState extends State<PetStageView>
                       (0.96 +
                           (fxVisible ? fxT * 0.12 : 0) +
                           comboTierIndex * 0.03);
+                  final showAmbientHalo =
+                      !widget.transparentCanvas ||
+                      _tapComboCount >= kComboBadgeMinCount;
 
                   return Stack(
                     clipBehavior: Clip.none,
                     alignment: Alignment.center,
                     children: [
-                      // 空气感柔光晕（随连击档位切换色相并扩张增亮）
-                      Container(
-                        width: haloDim,
-                        height: haloDim,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            colors: widget.isDarkCanvas
-                                ? [
-                                    (_tapComboCount >= kComboBadgeMinCount
-                                            ? comboPalette.haloColor
-                                            : const Color(0xFFF7CE9B))
-                                        .withValues(
-                                          alpha: (0.19 + comboGlowBoost)
-                                              .clamp(0.0, 0.54),
-                                        ),
-                                    (_tapComboCount >= kComboBadgeMinCount
-                                            ? comboPalette.primary
-                                            : DirectionATokens.warmAmber)
-                                        .withValues(
-                                          alpha: (0.05 + comboGlowBoost * 0.65)
-                                              .clamp(0.0, 0.32),
-                                        ),
-                                    Colors.transparent,
-                                  ]
-                                : [
-                                    Colors.white.withValues(alpha: 0.94),
-                                    // 连击时在瓷白画布上染出柔和对应窑火色光晕，层次分明
-                                    _tapComboCount >= kComboBadgeMinCount
-                                        ? comboPalette.haloColor.withValues(
-                                            alpha:
-                                                (0.16 + comboGlowBoost * 0.88)
-                                                    .clamp(0.0, 0.46),
-                                          )
-                                        : Colors.white.withValues(alpha: 0.36),
-                                    Colors.transparent,
-                                  ],
-                            stops: const [0.0, 0.58, 1.0],
+                      // 空气感柔光晕（透明桌面桌宠模式下仅在连击期间浮现克制窑火柔光，常态保持 0 白边透明轮廓）
+                      if (showAmbientHalo)
+                        Container(
+                          width: haloDim,
+                          height: haloDim,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              colors: widget.transparentCanvas
+                                  ? [
+                                      comboPalette.haloColor.withValues(
+                                        alpha: (0.14 + comboGlowBoost * 0.6)
+                                            .clamp(0.0, 0.34),
+                                      ),
+                                      comboPalette.primary.withValues(
+                                        alpha: (0.04 + comboGlowBoost * 0.35)
+                                            .clamp(0.0, 0.18),
+                                      ),
+                                      Colors.transparent,
+                                    ]
+                                  : widget.isDarkCanvas
+                                  ? [
+                                      (_tapComboCount >= kComboBadgeMinCount
+                                              ? comboPalette.haloColor
+                                              : const Color(0xFFF7CE9B))
+                                          .withValues(
+                                            alpha: (0.19 + comboGlowBoost)
+                                                .clamp(0.0, 0.54),
+                                          ),
+                                      (_tapComboCount >= kComboBadgeMinCount
+                                              ? comboPalette.primary
+                                              : DirectionATokens.warmAmber)
+                                          .withValues(
+                                            alpha: (0.05 + comboGlowBoost * 0.65)
+                                                .clamp(0.0, 0.32),
+                                          ),
+                                      Colors.transparent,
+                                    ]
+                                  : [
+                                      Colors.white.withValues(alpha: 0.94),
+                                      // 连击时在瓷白画布上染出柔和对应窑火色光晕，层次分明
+                                      _tapComboCount >= kComboBadgeMinCount
+                                          ? comboPalette.haloColor.withValues(
+                                              alpha:
+                                                  (0.16 + comboGlowBoost * 0.88)
+                                                      .clamp(0.0, 0.46),
+                                            )
+                                          : Colors.white.withValues(alpha: 0.36),
+                                      Colors.transparent,
+                                    ],
+                              stops: const [0.0, 0.58, 1.0],
+                            ),
                           ),
                         ),
-                      ),
 
-                      // 客厅陶瓷茶托底座（安静承托于釉丸之下，不随呼吸上下抖动）
-                      if (widget.equippedCoaster != 'none')
+                      // 拖拽悬空、自主漫步与原地踱步期间脱离主体的底面贴地柔影（跃起缩轻、落地舒展）
+                      if (dragFrame.isActive ||
+                          roamActiveForStage ||
+                          wanderFrame != null)
                         Positioned(
-                          bottom: widget.size * 0.03,
-                          child: PetCoasterLayer(
-                            coasterId: widget.equippedCoaster,
-                            stageSize: widget.size,
-                            isDarkCanvas: widget.isDarkCanvas,
+                          key: ValueKey(
+                            dragFrame.isActive
+                                ? 'pet_drag_detached_shadow'
+                                : 'pet_roam_detached_shadow',
                           ),
-                        ),
-
-                      // 磨砂微立体主体：背后轻动态层 + 纹理缓存的静态前景与配饰层
-                      Transform.translate(
-                        offset: Offset(
-                          sickJitterX + reactDx,
-                          dy + reactDy + pressDy,
-                        ),
-                        child: Transform.rotate(
-                          angle: tiltRadians + reactRotate,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.diagonal3Values(sx, sy, 1),
-                            child: SizedBox.square(
-                              dimension: petDimension,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Positioned.fill(
-                                    child: CustomPaint(
-                                      painter: MatteCeramicPetPainter(
-                                        expression: widget.expression,
-                                        stage: widget.stage,
-                                        isDarkCanvas: widget.isDarkCanvas,
-                                        isBlinking: _isBlinking,
-                                        pulsePhase: breathe,
-                                        faceOverride: _faceOverride,
-                                        lookOffset: _lookOffset,
-                                        evolutionPath: widget.evolutionPath,
-                                        ascensionTier: widget.ascensionTier,
-                                        layer: CeramicPetPaintLayer.dynamicBack,
-                                        use3dBodyBackdrop: true,
+                          left: (widget.size - detachedShadowW) * 0.5,
+                          top: detachedShadowTop,
+                          width: detachedShadowW,
+                          height: detachedShadowH,
+                          child: IgnorePointer(
+                            child: Transform.translate(
+                              offset: Offset(
+                                dragFrame.isActive
+                                    ? dragFrame.shadowOffsetX
+                                    : roamActiveForStage
+                                    ? roamFrame.shadowOffsetX
+                                    : wanderFrame!.shadowOffsetX,
+                                0.0,
+                              ),
+                              child: Transform.scale(
+                                scale: dragFrame.isActive
+                                    ? dragFrame.shadowScale
+                                    : roamActiveForStage
+                                    ? roamFrame.shadowScale
+                                    : wanderFrame!.shadowScale,
+                                child: Opacity(
+                                  opacity: dragFrame.isActive
+                                      ? dragFrame.shadowOpacity
+                                      : roamActiveForStage
+                                      ? roamFrame.shadowOpacity
+                                      : wanderFrame!.shadowOpacity,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: RadialGradient(
+                                        colors: widget.isDarkCanvas
+                                            ? const [
+                                                Color(0x3DE39D63),
+                                                Color(0x12D97736),
+                                                Color(0x00000000),
+                                              ]
+                                            : const [
+                                                Color(0x428B7E6F),
+                                                Color(0x148B7E6F),
+                                                Color(0x008B7E6F),
+                                              ],
+                                        stops: const [0.0, 0.65, 1.0],
                                       ),
                                     ),
                                   ),
-                                  Positioned.fill(child: cachedStaticPet!),
-                                ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // 客厅陶瓷茶托底座（安静承托于釉丸之下，被拎起或漫步时柔和淡隐，避免硬切闪烁）
+                      if (widget.equippedCoaster != 'none')
+                        Positioned(
+                          bottom: widget.size * 0.03,
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            opacity:
+                                (!widget.isDragging &&
+                                        !dragFrame.isActive &&
+                                        !roamFrame.isActive &&
+                                        !widget.isWalking)
+                                    ? 1.0
+                                    : 0.0,
+                            child: PetCoasterLayer(
+                              coasterId: widget.equippedCoaster,
+                              stageSize: widget.size,
+                              isDarkCanvas: widget.isDarkCanvas,
+                            ),
+                          ),
+                        ),
+
+                      // 磨砂微立体主体：外层顶部锚定拖拽钟摆 + 底部脚底支点漫步摇摆 + 内层居中表情/动作变换
+                      Transform.translate(
+                        key: const ValueKey('pet_drag_motion_transform'),
+                        offset: Offset(
+                          sickJitterX +
+                              reactDx +
+                              dragFrame.offsetX +
+                              (roamActiveForStage ? roamFrame.offsetX : 0.0) +
+                              localPanDx,
+                          dy +
+                              reactDy +
+                              pressDy +
+                              dragFrame.offsetY +
+                              (roamActiveForStage ? roamFrame.offsetY : 0.0) +
+                              localPanDy,
+                        ),
+                        child: Transform.rotate(
+                          key: const ValueKey('pet_drag_pendulum_rotate'),
+                          alignment: const Alignment(0.0, -0.56),
+                          angle: dragFrame.rotation,
+                          child: Transform.rotate(
+                            key: const ValueKey('pet_roam_pivot_rotate'),
+                            alignment: const Alignment(0.0, 0.56),
+                            angle: roamActiveForStage
+                                ? roamFrame.rotation
+                                : 0.0,
+                            child: Transform.rotate(
+                              angle:
+                                  tiltRadians +
+                                  reactRotate +
+                                  nonDragTilt +
+                                  localPanRotate,
+                              child: Transform(
+                                alignment: Alignment.center,
+                                transform: Matrix4.diagonal3Values(sx, sy, 1),
+                                child: SizedBox.square(
+                                  dimension: petDimension,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Positioned.fill(
+                                        child: CustomPaint(
+                                          painter: MatteCeramicPetPainter(
+                                            expression: widget.expression,
+                                            stage: widget.stage,
+                                            isDarkCanvas: widget.isDarkCanvas,
+                                            isBlinking: _isBlinking,
+                                            pulsePhase: breathe,
+                                            faceOverride: effectiveFaceOverride,
+                                            lookOffset: effectiveLookOffset,
+                                            evolutionPath: widget.evolutionPath,
+                                            ascensionTier: widget.ascensionTier,
+                                            layer:
+                                                CeramicPetPaintLayer.dynamicBack,
+                                            use3dBodyBackdrop: true,
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned.fill(child: cachedStaticPet!),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1084,6 +1881,75 @@ class _PetStageViewState extends State<PetStageView>
                   );
                 },
               ),
+
+              // 1.5 拖拽专属方向 A 动效层（拎起暖琥珀环 / 悬空风纹 / 高速拖尾 / 晕眩微弧 / 落地缓冲环）
+              IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _dragFrameNotifier,
+                  builder: (context, _) {
+                    final df = _dragFrameNotifier.value;
+                    if (!df.isActive) return const SizedBox.shrink();
+                    return CustomPaint(
+                      key: const ValueKey('pet_drag_motion_fx'),
+                      size: Size.square(widget.size),
+                      painter: PetDragMotionFxPainter(
+                        frame: df,
+                        isDarkCanvas: widget.isDarkCanvas,
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // 1.55 自主漫步方向 A 地面微反馈层（起步轻尘 / 落地极柔微痕 / 小跑风纹 / 收势缓冲环，常态零绘制）
+              IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([
+                    _dragFrameNotifier,
+                    if (widget.roamMotionListenable != null)
+                      widget.roamMotionListenable!,
+                  ]),
+                  builder: (context, _) {
+                    if (_dragFrameNotifier.value.isActive) {
+                      return const SizedBox.shrink();
+                    }
+                    final rf = _resolveCurrentRoamFrame();
+                    if (!rf.isActive) return const SizedBox.shrink();
+                    return CustomPaint(
+                      key: const ValueKey('pet_roam_motion_fx'),
+                      size: Size.square(widget.size),
+                      painter: PetRoamMotionFxPainter(
+                        frame: rf,
+                        isDarkCanvas: widget.isDarkCanvas,
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // 1.6 客厅原地轻抚拖动丝带柔光层（常态零绘制）
+              if (_localPanTrail.length >= 2)
+                IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _localPanReleaseController,
+                    builder: (context, _) {
+                      final opacity = _panStartLocal != null
+                          ? 1.0
+                          : (1.0 - _localPanReleaseController.value)
+                              .clamp(0.0, 1.0);
+                      if (opacity <= 0.01) return const SizedBox.shrink();
+                      return CustomPaint(
+                        key: const ValueKey('pet_local_pan_trail'),
+                        size: Size.square(widget.size),
+                        painter: PetLocalPanTrailPainter(
+                          points: _localPanTrail,
+                          opacity: opacity,
+                          isDarkCanvas: widget.isDarkCanvas,
+                        ),
+                      );
+                    },
+                  ),
+                ),
 
               // 2. 并发点击冲击波与暖金火花层（独立动画，不随呼吸帧重建）
               for (final burst in _tapBursts)
@@ -1121,6 +1987,29 @@ class _PetStageViewState extends State<PetStageView>
                         originNorm: _tapOriginNorm,
                         isDarkCanvas: widget.isDarkCanvas,
                         comboBurst: _activeComboBurst,
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // 3.5 方向 A 极简随机动作微情绪符号层（打盹 zZ / 哼歌音符 / 沉思三点 / 喷嚏气流 / 悬空风纹 / 贴贴微心）
+              IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _squishController,
+                  builder: (context, _) {
+                    final t = _squishController.value;
+                    if (t <= 0 || t >= 1) return const SizedBox.shrink();
+                    if (!_ReactionEmotePainter.supports(_activeReaction)) {
+                      return const SizedBox.shrink();
+                    }
+                    return CustomPaint(
+                      size: Size.square(widget.size),
+                      painter: _ReactionEmotePainter(
+                        reaction: _activeReaction,
+                        progress: t,
+                        isDarkCanvas: widget.isDarkCanvas,
+                        wanderDirSign: _wanderDirSign,
                       ),
                     );
                   },
@@ -1676,4 +2565,362 @@ class _TapBurstPainter extends CustomPainter {
     return oldDelegate.progress != progress ||
         oldDelegate.tierIndex != tierIndex;
   }
+}
+
+/// 方向 A 极简微情绪符号层（仅用暖琥珀 / 香槟金 / 暖石色，零杂乱贴纸感）
+class _ReactionEmotePainter extends CustomPainter {
+  const _ReactionEmotePainter({
+    required this.reaction,
+    required this.progress,
+    required this.isDarkCanvas,
+    this.wanderDirSign = 1.0,
+  });
+
+  final PetReactionKind reaction;
+  final double progress;
+  final bool isDarkCanvas;
+  final double wanderDirSign;
+
+  static bool supports(PetReactionKind kind) => switch (kind) {
+    PetReactionKind.doze ||
+    PetReactionKind.hum ||
+    PetReactionKind.ponder ||
+    PetReactionKind.sneeze ||
+    PetReactionKind.flutter ||
+    PetReactionKind.nuzzle ||
+    PetReactionKind.yawn ||
+    PetReactionKind.wander ||
+    PetReactionKind.twirl => true,
+    _ => false,
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fade = math.sin(progress * math.pi).clamp(0.0, 1.0);
+    if (fade <= 0.01) return;
+    final unit = size.width / 220.0;
+    final stoneColor = isDarkCanvas
+        ? const Color(0xFFE7DFD4)
+        : DirectionATokens.mutedStone;
+
+    switch (reaction) {
+      case PetReactionKind.doze:
+        // 0 ~ 0.72 轻柔飘出两枚极简 z / Z，惊醒瞬间消散
+        if (progress >= 0.76) return;
+        final sleepP = (progress / 0.72).clamp(0.0, 1.0);
+        final sleepAlpha = math.sin(sleepP * math.pi) * 0.78;
+        _drawMinimalZ(
+          canvas,
+          Offset(
+            size.width * 0.67 + sleepP * 10 * unit,
+            size.height * 0.30 - sleepP * 24 * unit,
+          ),
+          7.0 * unit,
+          stoneColor.withValues(alpha: sleepAlpha),
+          1.7 * unit,
+        );
+        if (sleepP > 0.25) {
+          final p2 = ((sleepP - 0.25) / 0.75).clamp(0.0, 1.0);
+          _drawMinimalZ(
+            canvas,
+            Offset(
+              size.width * 0.74 + p2 * 12 * unit,
+              size.height * 0.24 - p2 * 22 * unit,
+            ),
+            9.2 * unit,
+            DirectionATokens.warmAmber.withValues(
+              alpha: math.sin(p2 * math.pi) * 0.72,
+            ),
+            1.9 * unit,
+          );
+        }
+
+      case PetReactionKind.hum:
+        // 两枚极简暖琥珀八分音符随律动轻盈上浮
+        for (var i = 0; i < 2; i++) {
+          final localP = ((progress - i * 0.22) / 0.78).clamp(0.0, 1.0);
+          if (localP <= 0 || localP >= 1) continue;
+          final noteFade = math.sin(localP * math.pi) * 0.88;
+          final baseX = size.width * (i == 0 ? 0.26 : 0.74);
+          final swayX = math.sin(localP * math.pi * 2.5) * 7.0 * unit;
+          final y = size.height * (0.34 - localP * 0.20);
+          _drawMinimalNote(
+            canvas,
+            Offset(baseX + swayX, y),
+            (i == 0 ? 7.5 : 6.4) * unit,
+            (i == 0 ? DirectionATokens.warmAmber : const Color(0xFFE69D5E))
+                .withValues(alpha: noteFade),
+          );
+        }
+
+      case PetReactionKind.ponder:
+        // 右上方三枚克制暖琥珀小圆点依次亮起
+        for (var i = 0; i < 3; i++) {
+          final delay = i * 0.14;
+          final p = ((progress - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+          if (p <= 0) continue;
+          final dotAlpha = math.sin(p * math.pi) * 0.82;
+          final r = (2.1 + i * 0.7) * unit;
+          final center = Offset(
+            size.width * (0.66 + i * 0.052),
+            size.height * (0.28 - i * 0.042) - math.sin(p * math.pi) * 4 * unit,
+          );
+          canvas.drawCircle(
+            center,
+            r,
+            Paint()
+              ..color =
+                  (i == 2 ? DirectionATokens.warmAmber : stoneColor).withValues(
+                    alpha: dotAlpha,
+                  ),
+          );
+        }
+
+      case PetReactionKind.sneeze:
+        // 0.44 喷嚏爆发瞬间向右前方吐出三道极细气流弧
+        if (progress < 0.42 || progress > 0.90) return;
+        final p = ((progress - 0.42) / 0.48).clamp(0.0, 1.0);
+        final alpha = (1.0 - p) * 0.80;
+        final paint = Paint()
+          ..color = stoneColor.withValues(alpha: alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8 * unit
+          ..strokeCap = StrokeCap.round;
+        final origin = Offset(size.width * 0.64, size.height * 0.48);
+        for (var i = -1; i <= 1; i++) {
+          final angle = i * 0.34;
+          final startDist = (6 + p * 12) * unit;
+          final endDist = (16 + p * 26) * unit;
+          canvas.drawLine(
+            origin + Offset(math.cos(angle) * startDist, math.sin(angle) * startDist),
+            origin + Offset(math.cos(angle) * endDist, math.sin(angle) * endDist),
+            paint,
+          );
+        }
+
+      case PetReactionKind.flutter:
+        // 悬空期脚下两道柔和风纹细弧
+        if (progress < 0.18 || progress > 0.92) return;
+        final p = ((progress - 0.18) / 0.74).clamp(0.0, 1.0);
+        final alpha = math.sin(p * math.pi) * 0.56;
+        final paint = Paint()
+          ..color = DirectionATokens.warmAmber.withValues(alpha: alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6 * unit
+          ..strokeCap = StrokeCap.round;
+        for (var i = 0; i < 2; i++) {
+          final w = (46 + i * 20 + math.sin(p * math.pi * 6) * 5) * unit;
+          final y = size.height * (0.78 + i * 0.055);
+          canvas.drawArc(
+            Rect.fromCenter(center: Offset(size.width * 0.5, y), width: w, height: 12 * unit),
+            0.18,
+            math.pi - 0.36,
+            false,
+            paint,
+          );
+        }
+
+      case PetReactionKind.nuzzle:
+        // 两枚极简暖琥珀微心轻飘
+        for (var i = 0; i < 2; i++) {
+          final p = ((progress - i * 0.24) / 0.76).clamp(0.0, 1.0);
+          if (p <= 0 || p >= 1) continue;
+          final a = math.sin(p * math.pi) * 0.85;
+          final c = Offset(
+            size.width * (i == 0 ? 0.30 : 0.70) + (i == 0 ? -1 : 1) * p * 8 * unit,
+            size.height * 0.30 - p * 22 * unit,
+          );
+          _drawMinimalHeart(
+            canvas,
+            c,
+            (i == 0 ? 6.2 : 5.2) * unit,
+            DirectionATokens.warmAmber.withValues(alpha: a),
+          );
+        }
+
+      case PetReactionKind.yawn:
+        // 柔和上浮的两道温润细气泡环
+        final ringCenter = Offset(
+          size.width * 0.58,
+          size.height * (0.36 - progress * 0.14),
+        );
+        canvas.drawCircle(
+          ringCenter,
+          (4.5 + progress * 4.5) * unit,
+          Paint()
+            ..color = stoneColor.withValues(alpha: fade * 0.45)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5 * unit,
+        );
+
+      case PetReactionKind.wander:
+        // 原地五段式小踱步：每步落地脚底泛起极克制触地轻尘，侧边停顿亮起一粒暖金好奇微星
+        final wf = PetWanderReactionEvaluator.evaluate(
+          progress,
+          dirSign: wanderDirSign,
+        );
+        final footY = size.height * 0.79;
+        final footX = size.width * 0.5 + wf.stepOriginX;
+        if (wf.stepImpact > 0.01 && wf.stepImpact < 1.0) {
+          final p = wf.stepImpact;
+          final eased = Curves.easeOutCubic.transform(p);
+          final dustFade = (1.0 - p).clamp(0.0, 1.0);
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(footX, footY + 1.5 * unit),
+              width: (30.0 + eased * 28.0) * unit,
+              height: (7.5 + eased * 7.5) * unit,
+            ),
+            Paint()
+              ..color = DirectionATokens.warmAmber.withValues(
+                alpha: dustFade * 0.34,
+              )
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.3 * unit,
+          );
+          for (var i = 0; i < 2; i++) {
+            final px =
+                footX -
+                wf.facingSign * (12.0 + eased * (18.0 + i * 8.0)) * unit;
+            final py = footY - math.sin(p * math.pi) * (5.5 + i * 3.0) * unit;
+            canvas.drawCircle(
+              Offset(px, py),
+              (1.9 * (1.0 - p * 0.5)) * unit,
+              Paint()
+                ..color = (i == 0 ? const Color(0xFFF3C38E) : stoneColor)
+                    .withValues(alpha: dustFade * 0.54),
+            );
+          }
+        }
+        if (wf.isPausing) {
+          final starAlpha = math.sin(wf.pauseProgress * math.pi) * 0.72;
+          final starCenter = Offset(
+            size.width * 0.5 + wf.dx + wf.facingSign * 36.0 * unit,
+            size.height * 0.30 - math.sin(wf.pauseProgress * math.pi) * 4.0 * unit,
+          );
+          final r = 3.6 * unit;
+          final starPaint = Paint()
+            ..color = DirectionATokens.warmAmber.withValues(alpha: starAlpha)
+            ..strokeWidth = 1.4 * unit
+            ..strokeCap = StrokeCap.round;
+          canvas.drawLine(
+            Offset(starCenter.dx - r, starCenter.dy),
+            Offset(starCenter.dx + r, starCenter.dy),
+            starPaint,
+          );
+          canvas.drawLine(
+            Offset(starCenter.dx, starCenter.dy - r),
+            Offset(starCenter.dx, starCenter.dy + r),
+            starPaint,
+          );
+        }
+
+      case PetReactionKind.twirl:
+        // 转圈香槟金细光轨
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(size.width * 0.5, size.height * 0.52),
+            width: size.width * 0.74,
+            height: size.height * 0.30,
+          ),
+          progress * math.pi * 2,
+          math.pi * 0.85,
+          false,
+          Paint()
+            ..color = const Color(0xFFF3C38E).withValues(alpha: fade * 0.72)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.8 * unit
+            ..strokeCap = StrokeCap.round,
+        );
+
+      default:
+        break;
+    }
+  }
+
+  void _drawMinimalZ(
+    Canvas canvas,
+    Offset center,
+    double size,
+    Color color,
+    double strokeWidth,
+  ) {
+    final half = size * 0.5;
+    final path = Path()
+      ..moveTo(center.dx - half, center.dy - half)
+      ..lineTo(center.dx + half, center.dy - half)
+      ..lineTo(center.dx - half, center.dy + half)
+      ..lineTo(center.dx + half, center.dy + half);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  void _drawMinimalNote(
+    Canvas canvas,
+    Offset headCenter,
+    double r,
+    Color color,
+  ) {
+    canvas.drawOval(
+      Rect.fromCenter(center: headCenter, width: r * 1.15, height: r * 0.85),
+      Paint()..color = color,
+    );
+    final stemTop = Offset(headCenter.dx + r * 0.48, headCenter.dy - r * 2.1);
+    final stemPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (r * 0.24).clamp(1.3, 2.2)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(headCenter.dx + r * 0.48, headCenter.dy),
+      stemTop,
+      stemPaint,
+    );
+    final flag = Path()
+      ..moveTo(stemTop.dx, stemTop.dy)
+      ..quadraticBezierTo(
+        stemTop.dx + r * 1.1,
+        stemTop.dy + r * 0.3,
+        stemTop.dx + r * 0.75,
+        stemTop.dy + r * 1.05,
+      );
+    canvas.drawPath(flag, stemPaint);
+  }
+
+  void _drawMinimalHeart(Canvas canvas, Offset c, double s, Color color) {
+    final path = Path()
+      ..moveTo(c.dx, c.dy + s * 0.62)
+      ..cubicTo(
+        c.dx - s * 1.0,
+        c.dy - s * 0.08,
+        c.dx - s * 0.86,
+        c.dy - s * 1.05,
+        c.dx,
+        c.dy - s * 0.36,
+      )
+      ..cubicTo(
+        c.dx + s * 0.86,
+        c.dy - s * 1.05,
+        c.dx + s * 1.0,
+        c.dy - s * 0.08,
+        c.dx,
+        c.dy + s * 0.62,
+      )
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReactionEmotePainter oldDelegate) =>
+      oldDelegate.reaction != reaction ||
+      oldDelegate.progress != progress ||
+      oldDelegate.isDarkCanvas != isDarkCanvas ||
+      oldDelegate.wanderDirSign != wanderDirSign;
 }

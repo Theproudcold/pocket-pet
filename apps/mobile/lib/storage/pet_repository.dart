@@ -9,6 +9,8 @@ import '../engine/band_projection.dart';
 import '../engine/pet_engine.dart';
 import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
+import '../services/ai_model_client.dart';
+import '../services/desktop_pet_controller.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
@@ -46,9 +48,13 @@ class PetRepository {
   static const String macBridgeConfigKey = 'mac_bridge_config';
   static const String voiceTimelineKey = 'voice_timeline';
   static const String bandSnapshotLiteKey = 'band_snapshot_lite_json';
+  static const String desktopPetPreferencesKey = 'desktop_pet_preferences';
+  static const String randomActionsEnabledKey = 'pet_random_actions_enabled';
+  static const String aiModelConfigKey = 'ai_model_config';
   final bool useMemoryOnly;
 
   Database? _db;
+  Future<Database?>? _openingDb;
   PocketPetSnapshot? _memorySnapshot;
   String? _lastSavedSnapshotJson;
   String? _memoryBandSnapshotLiteJson;
@@ -56,19 +62,38 @@ class PetRepository {
   List<VoiceTimelineEntry> _memoryVoiceTimeline = const [];
   NotificationPreferences? _memoryNotificationPrefs;
   SoundPreferences? _memorySoundPrefs;
+  DesktopPetPreferences? _memoryDesktopPetPrefs;
+  bool? _memoryRandomActionsEnabled;
   MacBridgeConfig? _memoryMacBridgeConfig;
+  AiModelConfig? _memoryAiModelConfig;
   bool _appPreferencesEnsured = false;
 
   bool get _shouldUseSqflite =>
       !useMemoryOnly &&
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
 
   Future<Database?> _openDb() async {
     if (!_shouldUseSqflite) return null;
     if (_db != null) return _db;
+    final inFlight = _openingDb;
+    if (inFlight != null) return inFlight;
 
+    // 合并冷启动并发开库请求，防止多路同时执行 WAL 切换与建表产生锁竞争
+    final future = _openDbInternal();
+    _openingDb = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_openingDb, future)) {
+        _openingDb = null;
+      }
+    }
+  }
+
+  Future<Database?> _openDbInternal() async {
     try {
       final dbDir = await getDatabasesPath();
       final dbPath = p.join(dbDir, dbFileName);
@@ -229,6 +254,119 @@ class PetRepository {
       {
         'pref_key': soundPreferencesKey,
         'pref_value': jsonEncode(prefs.toJson()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机桌面端自由桌宠偏好（漫步开关、巡游方式、体型缩放、光标追随等）
+  Future<DesktopPetPreferences> loadDesktopPetPreferences() async {
+    final db = await _openDb();
+    if (db == null) {
+      return _memoryDesktopPetPrefs ?? const DesktopPetPreferences();
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [desktopPetPreferencesKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const DesktopPetPreferences();
+    final raw = rows.first['pref_value'] as String?;
+    if (raw == null || raw.isEmpty) return const DesktopPetPreferences();
+    try {
+      return DesktopPetPreferences.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return const DesktopPetPreferences();
+    }
+  }
+
+  /// 持久化本机桌面端自由桌宠偏好
+  Future<void> saveDesktopPetPreferences(DesktopPetPreferences prefs) async {
+    _memoryDesktopPetPrefs = prefs;
+    final db = await _openDb();
+    if (db == null) return;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': desktopPetPreferencesKey,
+        'pref_value': jsonEncode(prefs.toJson()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机宠物自主随机动作开关（全端共用，默认开启）
+  Future<bool> loadRandomActionsEnabled() async {
+    final db = await _openDb();
+    if (db == null) {
+      return _memoryRandomActionsEnabled ?? true;
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [randomActionsEnabledKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return true;
+    return rows.first['pref_value'] != 'false';
+  }
+
+  /// 持久化本机宠物自主随机动作开关
+  Future<void> saveRandomActionsEnabled(bool enabled) async {
+    _memoryRandomActionsEnabled = enabled;
+    final db = await _openDb();
+    if (db == null) return;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': randomActionsEnabledKey,
+        'pref_value': enabled ? 'true' : 'false',
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机保存的 OpenAI 兼容 AI 大模型连接配置（仅存本地数据库，绝不导出至存档备份）
+  Future<AiModelConfig> loadAiModelConfig() async {
+    final db = await _openDb();
+    if (db == null) {
+      return _memoryAiModelConfig ?? const AiModelConfig();
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [aiModelConfigKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const AiModelConfig();
+    final raw = rows.first['pref_value'] as String?;
+    if (raw == null || raw.isEmpty) return const AiModelConfig();
+    try {
+      return AiModelConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const AiModelConfig();
+    }
+  }
+
+  /// 持久化本机 OpenAI 兼容 AI 大模型连接配置
+  Future<void> saveAiModelConfig(AiModelConfig config) async {
+    _memoryAiModelConfig = config;
+    final db = await _openDb();
+    if (db == null) return;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': aiModelConfigKey,
+        'pref_value': jsonEncode(config.toJson()),
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,

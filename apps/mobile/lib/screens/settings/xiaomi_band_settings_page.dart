@@ -294,7 +294,7 @@ class _XiaomiBandSettingsPageState extends State<XiaomiBandSettingsPage> {
               ),
 
               const SizedBox(height: 16),
-              const SettingsGroupHeader('路线 A · L0 腕上强提醒（全系通用）'),
+              const SettingsGroupHeader('路线 A · L0 腕上强提醒（默认推荐 · 零侧载）'),
               const SizedBox(height: 8),
               SettingsCard(
                 padding: const EdgeInsets.all(16),
@@ -304,7 +304,7 @@ class _XiaomiBandSettingsPageState extends State<XiaomiBandSettingsPage> {
                     const _BandStepRow(
                       step: '1',
                       title: '保持本应用系统通知与待拍板提醒开启',
-                      detail: '通知已显式允许穿戴转发，且严禁在通知栏暴露命令与 Diff 明文。',
+                      detail: '全程走官方小米运动健康连接、零侧载且绝不掉绑定；高优决策提醒会立即震动手环，且不在通知栏暴露命令与 Diff 明文。',
                     ),
                     const SizedBox(height: 12),
                     const _BandStepRow(
@@ -372,7 +372,7 @@ class _XiaomiBandSettingsPageState extends State<XiaomiBandSettingsPage> {
               ),
 
               const SizedBox(height: 16),
-              const SettingsGroupHeader('路线 B · 小米手环 9 Vela 双向交互'),
+              const SettingsGroupHeader('路线 B · 小米手环 9 Vela 双向交互（可选进阶）'),
               const SizedBox(height: 8),
               SettingsCard(
                 padding: const EdgeInsets.all(16),
@@ -429,7 +429,7 @@ class _XiaomiBandSettingsPageState extends State<XiaomiBandSettingsPage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Text(
-                        '同包名：com.pocketpet.pocket_pet_mobile · 同源签名工具：pnpm band:sync-signing；通过 AstroBox 或小米运动健康 Debug 通道侧载 .rpk。',
+                        '可选极客通道（同包名 com.pocketpet.pocket_pet_mobile）：通过 AstroBox 侧载 .rpk。切勿在手环点「连接新手机」或解绑小米运动健康——仅强行停止小米运动健康、用同账号 AuthKey 覆盖装包后重开即可无损回连。',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: DirectionATokens.charcoalSub,

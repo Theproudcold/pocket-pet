@@ -138,7 +138,7 @@ void main() {
 
     test('分类开关、夜间免打扰与高危穿透及设置试听 preview 规则', () {
       var now = DateTime(2026, 11, 25, 23, 30); // 落入默认 23:00-08:00 免打扰
-      final played = <String>[];
+      final played = <({String key, bool silent})>[];
 
       final director = SoundDirector(
         clock: () => now,
@@ -147,13 +147,16 @@ void main() {
           required double volume,
           required bool respectSilentMode,
         }) async {
-          played.add(cueKey);
+          played.add((key: cueKey, silent: respectSilentMode));
           return true;
         },
         preloadDelegate: (_) async {},
       );
       director.updatePreferences(
-        const SoundPreferences(followQuietHours: true),
+        const SoundPreferences(
+          respectSilentMode: true,
+          followQuietHours: true,
+        ),
       );
       director.updateNotificationPreferences(
         const NotificationPreferences(
@@ -176,11 +179,13 @@ void main() {
       );
       expect(director.play(PetSoundCue.petTap), isFalse);
       expect(director.play(PetSoundCue.decisionHighRisk), isTrue);
-      expect(played, ['decision_high_risk']);
+      expect(played.map((e) => e.key).toList(), ['decision_high_risk']);
+      expect(played.last.silent, isTrue);
 
-      // 设置页主动试听（preview）始终允许发声，便于夜间调音
+      // 设置页主动试听（preview）始终允许发声且绕过系统响铃静音键（走媒体音量），便于夜间/震动下调音
       expect(director.preview(PetSoundCue.levelUp), isTrue);
-      expect(played, ['decision_high_risk', 'level_up']);
+      expect(played.map((e) => e.key).toList(), ['decision_high_risk', 'level_up']);
+      expect(played.last.silent, isFalse);
 
       // 白天关闭互动轻音分类后，仅抑制互动类，保留决策提示音
       now = DateTime(2026, 11, 25, 11, 0);
@@ -192,7 +197,7 @@ void main() {
       );
       expect(director.play(PetSoundCue.careFeed), isFalse);
       expect(director.play(PetSoundCue.decisionArrive), isTrue);
-      expect(played.last, 'decision_arrive');
+      expect(played.last.key, 'decision_arrive');
     });
   });
 

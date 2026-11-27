@@ -1,6 +1,9 @@
 export * from './types.js';
 export * from './auth.js';
 export * from './config.js';
+export * from './platform.js';
+export * from './launchd.js';
+export * from './serviceManager.js';
 export * from './store.js';
 export * from './server.js';
 export * from './adapters/claudeCodeHook.js';
@@ -11,3 +14,5 @@ export * from './voice/micRecorder.js';
 export * from './voice/intentRouter.js';
 export * from './voice/ttsProvider.js';
 export * from './setup.js';
+export * from './aiDiscovery.js';
+export * from './console/consoleHtml.js';

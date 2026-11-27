@@ -24,6 +24,7 @@ local.properties
 
 # Android / Gradle / Kotlin
 .gradle/
+.kotlin/
 *.apk
 *.aab
 *.ap_
@@ -52,3 +53,8 @@ apps/band/vela/sign/
 
 # Local device rearscreen backups
 .cache/
+
+# Non-open-source promotional materials & large media binaries
+design/promo/
+*.mp4
+*.mov

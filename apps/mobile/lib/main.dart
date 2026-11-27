@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +14,12 @@ import 'protocol/models.dart';
 import 'screens/decision_inbox_sheet.dart';
 import 'screens/device_sync_sheet.dart';
 import 'screens/growth_archive_sheet.dart';
+import 'screens/settings/settings_widgets.dart';
 import 'screens/shop_sheet.dart';
+import 'services/ai_model_client.dart';
+import 'services/app_update_service.dart';
+import 'services/desktop_pet_controller.dart';
+import 'services/desktop_pet_overlay_bridge.dart';
 import 'services/feedback_choreographer.dart';
 import 'services/haptic_director.dart';
 import 'services/mac_bridge_client.dart';
@@ -20,6 +27,7 @@ import 'services/native_bridge.dart';
 import 'services/notification_coordinator.dart';
 import 'services/notification_models.dart';
 import 'services/notification_planner.dart';
+import 'services/pet_autonomy_engine.dart';
 import 'services/sound_director.dart';
 import 'services/sound_models.dart';
 import 'services/voice_timeline.dart';
@@ -28,23 +36,36 @@ import 'storage/pet_repository.dart';
 import 'theme/direction_a_theme.dart';
 import 'widgets/achievement_banner_overlay.dart';
 import 'widgets/combo_badge_overlay.dart';
+import 'widgets/desktop_pet_overlay.dart';
+import 'widgets/desktop_pet_window_app.dart';
+import 'widgets/desktop_workspace_shell.dart';
 import 'widgets/floating_tab_dock.dart';
 import 'widgets/frosted_surface.dart';
 import 'widgets/glaze_coin_icon.dart';
 import 'widgets/living_room_care_bar.dart';
 import 'widgets/living_room_level_strip.dart';
 import 'widgets/living_room_overlays.dart';
+import 'widgets/pet_ceramic_painter.dart';
 import 'widgets/pet_rive_contract.dart';
+import 'widgets/pet_roam_motion.dart';
 import 'widgets/pet_stage_view.dart';
 import 'widgets/pet_status_detail_sheet.dart';
 import 'widgets/pet_status_strip.dart';
+import 'widgets/pet_teleport_portal.dart';
 import 'widgets/postcard_card.dart';
 import 'widgets/promotion_ceremony_overlay.dart';
+import 'widgets/quick_setup_sheet.dart';
 import 'widgets/voice_overlay_sheet.dart';
 import 'widgets/whisper_toast.dart';
 
 void main() {
   runApp(const PocketPetApp());
+}
+
+/// macOS 独立无边框透明自由桌宠窗口专属入口（与控制台工作台主窗口完全并存）
+@pragma('vm:entry-point')
+void desktopPetOverlayMain() {
+  runApp(const DesktopPetWindowApp());
 }
 
 // Pocket Pet 跨端主屏 App（Android + iOS，方向 A · 温润极简）
@@ -71,11 +92,15 @@ class LivingRoomScreen extends StatefulWidget {
 }
 
 class _LivingRoomScreenState extends State<LivingRoomScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   final PetRepository _repository = PetRepository();
   final FeedbackChoreographer _choreographer = FeedbackChoreographer();
   late final NotificationCoordinator _notificationCoordinator;
   late final MacBridgeClient _bridgeClient;
+  final AiModelClient _aiModelClient = AiModelClient();
+  final AppUpdateService _updateService = AppUpdateService();
+  AiModelConfig _aiModelConfig = const AiModelConfig();
+  AppUpdateCheckResult? _latestUpdateResult;
   MacBridgeConfig? _bridgeConfig;
   MacBridgeConnectionState _bridgeConnectionState =
       MacBridgeConnectionState.disconnected;
@@ -97,9 +122,56 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   bool _settingsInSubpage = false;
   bool _iosLiveActivityEnabled = true;
   bool _hapticsEnabled = true;
+  bool _petRandomActionsEnabled = true;
+  bool _appInForeground = true;
+  bool _desktopMiniMode = false;
+  bool _desktopPetWindowVisible = false;
+  bool _desktopWorkbenchVisible = true;
+  bool _hasBootstrappedDualPet = false;
+  bool _overlayPushScheduled = false;
+  String? _lastPushedOverlaySignature;
+  bool _desktopAlwaysOnTop = false;
+  bool _desktopStandardAlwaysOnTop = false;
+  DesktopPetPreferences _desktopPetPrefs = const DesktopPetPreferences();
+  bool _desktopPetHovering = false;
+  bool _desktopPetDragging = false;
+  bool _desktopNativeDragActive = false;
+  double _desktopPetDragTilt = 0.0;
+  Offset _desktopPetDragVelocity = Offset.zero;
+  Offset _desktopCursorLookOffset = Offset.zero;
+  Timer? _livingRoomAutonomyTimer;
+  Timer? _desktopRoamPauseTimer;
+  late final DesktopPetRoamDriver _desktopRoamDriver;
+  int _strollSeq = 0;
+  final List<String> _recentAutonomousActionIds = [];
+  final math.Random _roamRandom = math.Random();
+  late final AnimationController _teleportAnimController;
+  final ValueNotifier<DesktopPetTeleportState> _teleportState =
+      ValueNotifier<DesktopPetTeleportState>(DesktopPetTeleportState.idle);
+  int _teleportSessionId = 0;
+  String _teleportTargetAnchor = 'bottom_right';
+  bool _teleportMidCueFired = false;
+  double? _nativePetWindowScale;
+  double? _pendingNativeShrinkScale;
+  Timer? _desktopScaleShrinkFallbackTimer;
   Timer? _tapPersistTimer;
   Timer? _calibrationPersistTimer;
+  Timer? _remoteSnapshotSyncTimer;
+  String? _lastRemoteSyncedSnapshotJson;
   int _fxSeq = 0;
+  ValueNotifier<SettingsViewData>? _quickSetupNotifier;
+
+  bool get _isDesktopHost =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  /// 当前桌面宿主是否支持控制台与独立透明自由桌宠双窗口并存
+  bool get _supportsIndependentPetWindow =>
+      _isDesktopHost && _capabilities.desktopMultiWindowSupported;
+
+  String get _clientDeviceSource => _isDesktopHost ? 'mac' : 'mobile_app';
   PetFxTrigger? _fxTrigger;
   PetPromotionEvent? _ceremony;
   TravelPostcard? _unreadPostcard;
@@ -110,7 +182,23 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     HapticDirector.instance.lastPulse.removeListener(_onHapticPulse);
+    _choreographer.whisper.removeListener(_onWhisperChangedForOverlay);
     NativeBridge.instance.setNotificationTapHandler(null);
+    NativeBridge.instance.setDesktopCommandHandler(null);
+    NativeBridge.instance.setDesktopPetOverlayEventHandler(null);
+    NativeBridge.instance.setDesktopCursorLookHandler(null);
+    NativeBridge.instance.setDesktopPetHoverHandler(null);
+    NativeBridge.instance.setDesktopPetDragStateHandler(null);
+    _stopLivingRoomAutonomyLoop();
+    _stopDesktopRoamLoop();
+    _desktopRoamDriver.dispose();
+    _cancelPendingDesktopScaleShrink();
+    _cancelDesktopTeleport();
+    _teleportAnimController.dispose();
+    _teleportState.dispose();
+    _remoteSnapshotSyncTimer?.cancel();
+    _quickSetupNotifier?.dispose();
+    _quickSetupNotifier = null;
     unawaited(_bridgeClient.dispose());
     // 退出前把尚未合并落盘的连击收益与校准微调立即写入，避免丢最后一轮互动
     _flushPendingPersists();
@@ -120,14 +208,19 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 进入后台前先合并落盘本轮连击收益与校准微调，再在恢复前台时合并背屏离线队列
+    // 进入后台前先合并落盘本轮连击收益与校准微调，并暂停客厅随机动作以杜绝后台耗电
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _appInForeground = false;
+      _stopLivingRoomAutonomyLoop();
       _flushPendingPersists();
     }
-    // 每次从后台或息屏恢复前台时，自动合并小米背屏离线期间写入的动作队列并推进离线结算
+    // 每次从后台或息屏恢复前台时，自动合并小米背屏离线期间写入的动作队列并恢复客厅随机动作
     if (state == AppLifecycleState.resumed) {
+      _appInForeground = true;
       unawaited(_hydrateFromStorage());
+      _syncLivingRoomAutonomyLoop();
     }
   }
 
@@ -137,9 +230,24 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     _choreographer.handleHapticPulse(pulse);
   }
 
-  void _emitFx(PetFxKind kind, {String? caption}) {
+  void _emitFx(
+    PetFxKind kind, {
+    String? caption,
+    PetReactionKind? reaction,
+    PetFaceOverride? faceOverride,
+    int faceDurationMs = 1050,
+    bool showFxOverlay = true,
+  }) {
     _fxSeq++;
-    _fxTrigger = PetFxTrigger(kind: kind, id: _fxSeq, caption: caption);
+    _fxTrigger = PetFxTrigger(
+      kind: kind,
+      id: _fxSeq,
+      caption: caption,
+      reaction: reaction,
+      faceOverride: faceOverride,
+      faceDurationMs: faceDurationMs,
+      showFxOverlay: showFxOverlay,
+    );
   }
 
   /// 对比前后快照：统一检测晋升演出、新签发明信片与新解锁轻成就（所有状态跃迁共享）
@@ -239,8 +347,45 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _teleportAnimController = AnimationController(
+      vsync: this,
+      duration: TeleportPortalTimeline.departDuration,
+    )..addListener(_onTeleportAnimTick);
+    _desktopRoamDriver = DesktopPetRoamDriver(
+      vsync: this,
+      canContinueMoving: () =>
+          mounted &&
+          _desktopMiniMode &&
+          _desktopPetPrefs.roamingEnabled &&
+          !_desktopPetDragging &&
+          !_desktopPetHovering &&
+          !_teleportState.value.isActive &&
+          _snapshot.pendingDecisions.isEmpty,
+      canContinueBraking: () =>
+          mounted &&
+          _desktopMiniMode &&
+          !_desktopPetDragging &&
+          !_teleportState.value.isActive,
+      onMoveWindow: (x, y) =>
+          unawaited(NativeBridge.instance.moveDesktopWindow(x, y)),
+      onSettled: ({required bool arrivedNaturally}) {
+        if (!mounted || !_desktopMiniMode) return;
+        if (arrivedNaturally) {
+          _strollSeq++;
+          if (_strollSeq.isEven) {
+            _triggerDesktopIdleBeat(avoidWander: true);
+          }
+          _syncDesktopRoamLoop();
+        } else if (!_desktopPetHovering &&
+            !_desktopPetDragging &&
+            _desktopPetPrefs.roamingEnabled) {
+          _syncDesktopRoamLoop(initialDelaySec: 8);
+        }
+      },
+    );
     HapticDirector.instance.enabled = _hapticsEnabled;
     HapticDirector.instance.lastPulse.addListener(_onHapticPulse);
+    _choreographer.whisper.addListener(_onWhisperChangedForOverlay);
     SoundDirector.instance.updatePreferences(_soundPrefs);
     SoundDirector.instance.updateNotificationPreferences(_notificationPrefs);
     _notificationCoordinator = NotificationCoordinator();
@@ -252,6 +397,15 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     NativeBridge.instance.setRearActionHandler((actionType) {
       unawaited(_hydrateFromStorage(liveRearActionType: actionType));
     });
+    NativeBridge.instance.setDesktopCommandHandler(_handleDesktopCommand);
+    NativeBridge.instance.setDesktopPetOverlayEventHandler(
+      _handleDesktopPetOverlayEvent,
+    );
+    NativeBridge.instance.setDesktopCursorLookHandler(_handleDesktopCursorLook);
+    NativeBridge.instance.setDesktopPetHoverHandler(_handleDesktopPetHover);
+    NativeBridge.instance.setDesktopPetDragStateHandler(
+      _handleDesktopPetDragState,
+    );
     final now = DateTime.now().millisecondsSinceEpoch;
     _snapshot = _buildDefaultSnapshot(now);
     unawaited(_hydrateFromStorage());
@@ -291,7 +445,10 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     );
     final prefsFuture = _repository.loadNotificationPreferences();
     final soundPrefsFuture = _repository.loadSoundPreferences();
+    final desktopPetPrefsFuture = _repository.loadDesktopPetPreferences();
+    final randomActionsFuture = _repository.loadRandomActionsEnabled();
     final bridgeCfgFuture = _repository.loadMacBridgeConfig();
+    final aiModelCfgFuture = _repository.loadAiModelConfig();
     final voiceTimelineFuture = _repository.loadVoiceTimeline();
     final permissionFuture = _notificationCoordinator.refreshPermissionStatus();
     final initialRouteFuture =
@@ -301,7 +458,10 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final hydrated = await hydratedFuture;
     final prefs = await prefsFuture;
     final soundPrefs = await soundPrefsFuture;
+    final desktopPetPrefs = await desktopPetPrefsFuture;
+    final randomActionsEnabled = await randomActionsFuture;
     final bridgeCfg = await bridgeCfgFuture;
+    final aiModelCfg = await aiModelCfgFuture;
     final voiceTimeline = await voiceTimelineFuture;
     final permission = await permissionFuture;
     final initialRoute = await initialRouteFuture;
@@ -318,8 +478,11 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         ..addAll(hydrated.history);
       _notificationPrefs = prefs;
       _soundPrefs = soundPrefs;
+      _desktopPetPrefs = desktopPetPrefs;
+      _petRandomActionsEnabled = randomActionsEnabled;
       _notificationPermission = permission;
       _bridgeConfig = bridgeCfg;
+      _aiModelConfig = aiModelCfg;
       _voiceTimeline = voiceTimeline;
       if (hydrated.mergedRearActionCount > 0 || liveRearActionType != null) {
         final hardwareName =
@@ -344,9 +507,46 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       );
       if (bridgeCfg.enabled &&
           _bridgeConnectionState == MacBridgeConnectionState.disconnected) {
-        unawaited(_bridgeClient.connect(bridgeCfg));
+        if (_isDesktopHost &&
+            (bridgeCfg.normalizedBaseUrl.contains('127.0.0.1') ||
+                bridgeCfg.normalizedBaseUrl.contains('localhost'))) {
+          unawaited(_autoBootstrapDesktopBridge(existingCfg: bridgeCfg));
+        } else {
+          unawaited(_bridgeClient.connect(bridgeCfg));
+        }
+      }
+    } else if (_isDesktopHost) {
+      // 桌面版首次打开未手动配对时，零终端命令后台自动检测/拉起本机连接器并建连
+      unawaited(_autoBootstrapDesktopBridge());
+    }
+    if (_isDesktopHost) {
+      unawaited(
+        NativeBridge.instance.syncDesktopPetNativeConfig(
+          followCursor: desktopPetPrefs.followCursor,
+          closeWorkbenchToPet: desktopPetPrefs.closeWorkbenchToPet,
+          roamingEnabled: desktopPetPrefs.roamingEnabled,
+          petAlwaysOnTop: desktopPetPrefs.petAlwaysOnTop,
+        ),
+      );
+      // macOS 双窗口并存宿主：冷启动按用户上次开关状态自动放出独立桌宠，与控制台工作台同时可见
+      if (caps.desktopMultiWindowSupported && !_hasBootstrappedDualPet) {
+        _hasBootstrappedDualPet = true;
+        if (desktopPetPrefs.petWindowVisible) {
+          setState(() => _desktopPetWindowVisible = true);
+          unawaited(
+            NativeBridge.instance.setDesktopPetVisible(
+              visible: true,
+              petScale: desktopPetPrefs.petScale,
+              petAlwaysOnTop: desktopPetPrefs.petAlwaysOnTop,
+            ),
+          );
+          _pushDesktopPetOverlayStateNow(force: true);
+        }
+      } else if (caps.desktopMultiWindowSupported && _desktopPetWindowVisible) {
+        _schedulePushDesktopPetOverlayState();
       }
     }
+    _syncLivingRoomAutonomyLoop();
     // 背屏离线拍板回流后幂等补发给 Mac 桥接，防止网络抖动丢回执
     for (final resolution in hydrated.resolvedRearDecisions) {
       unawaited(_bridgeClient.sendDecisionResolution(resolution));
@@ -418,7 +618,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     }
   }
 
-  void _persistSnapshot() {
+  void _persistSnapshot({bool pushToBridge = true}) {
     unawaited(_repository.saveSnapshot(_snapshot));
     // 仅在 iOS 平台下序列化并同步灵动岛/小组件，避免 Android 端重复 JSON 编解码
     if (_iosLiveActivityEnabled &&
@@ -431,7 +631,1472 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         ),
       );
     }
+    if (pushToBridge) {
+      _scheduleRemoteSnapshotSync();
+    }
     unawaited(_syncNotifications());
+  }
+
+  /// 连上桌面连接器时防抖同步本端宠物快照，实现手机主屏 <-> 连接器 <-> 桌面版双向陪伴
+  void _scheduleRemoteSnapshotSync({bool force = false}) {
+    if (_bridgeConnectionState != MacBridgeConnectionState.connected) return;
+    _remoteSnapshotSyncTimer?.cancel();
+    _remoteSnapshotSyncTimer = Timer(const Duration(milliseconds: 600), () {
+      _remoteSnapshotSyncTimer = null;
+      if (!mounted ||
+          _bridgeConnectionState != MacBridgeConnectionState.connected) {
+        return;
+      }
+      final encoded = jsonEncode(_snapshot.toJson());
+      if (!force && encoded == _lastRemoteSyncedSnapshotJson) return;
+      _lastRemoteSyncedSnapshotJson = encoded;
+      unawaited(
+        _bridgeClient.syncPetSnapshot(
+          _snapshot,
+          source: _clientDeviceSource,
+          force: force,
+        ),
+      );
+    });
+  }
+
+  /// 合并来自另一端（手机主屏 / 桌面版）的最新宠物快照：遵循时间戳单调保护并经 settleState 归一化
+  void _applyRemotePetSnapshot(
+    RemotePetSnapshotRecord remote, {
+    required bool announce,
+  }) {
+    if (remote.source == _clientDeviceSource) return;
+    final remoteTick = remote.snapshot.events.lastTickAt;
+    if (remoteTick <= _snapshot.events.lastTickAt) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final mergedRaw = remote.snapshot.copyWith(
+      agentBridge: _snapshot.agentBridge,
+      pendingDecisions: _snapshot.pendingDecisions,
+      voice: _snapshot.voice,
+      calibration: _snapshot.calibration,
+    );
+    final settled = settleState(mergedRaw, now);
+    final encoded = jsonEncode(settled.toJson());
+    if (encoded == _lastRemoteSyncedSnapshotJson) return;
+    _lastRemoteSyncedSnapshotJson = encoded;
+
+    setState(() {
+      _maybeDetectPromotion(settled);
+      _snapshot = settled;
+    });
+    _persistSnapshot(pushToBridge: false);
+    if (announce) {
+      final fromLabel = remote.source == 'mac' ? '桌面端' : '手机主屏';
+      _showWhisper(
+        '已同步$fromLabel宠物进度 · ${settled.pet.name} LV.${settled.pet.level}',
+        tone: WhisperTone.sync,
+        targets: const [LinkageTarget.statusBadge, LinkageTarget.levelStrip],
+      );
+    }
+  }
+
+  void _onWhisperChangedForOverlay() {
+    if (!mounted ||
+        !_supportsIndependentPetWindow ||
+        !_desktopPetWindowVisible) {
+      return;
+    }
+    _schedulePushDesktopPetOverlayState();
+  }
+
+  void _schedulePushDesktopPetOverlayState() {
+    if (!_supportsIndependentPetWindow ||
+        !_desktopPetWindowVisible ||
+        _overlayPushScheduled) {
+      return;
+    }
+    _overlayPushScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _overlayPushScheduled = false;
+      if (!mounted ||
+          !_supportsIndependentPetWindow ||
+          !_desktopPetWindowVisible) {
+        return;
+      }
+      _pushDesktopPetOverlayStateNow();
+    });
+  }
+
+  void _pushDesktopPetOverlayStateNow({bool force = false}) {
+    if (!_supportsIndependentPetWindow || !_desktopPetWindowVisible) return;
+    final whisper = _choreographer.whisper.value;
+    final payload = DesktopPetOverlayStatePayload(
+      snapshot: _snapshot,
+      preferences: _desktopPetPrefs,
+      alwaysOnTop: _desktopPetPrefs.petAlwaysOnTop,
+      workbenchVisible: _desktopWorkbenchVisible,
+      randomActionsEnabled: _petRandomActionsEnabled,
+      hapticsEnabled: _hapticsEnabled,
+      soundPreferences: _soundPrefs,
+      notificationPreferences: _notificationPrefs,
+      whisperMessage: whisper.visible ? whisper.message : null,
+      whisperTone: whisper.tone,
+      whisperRevision: whisper.revision,
+      fxTrigger: _fxTrigger,
+    );
+    final signature = jsonEncode(payload.toJson());
+    if (!force && signature == _lastPushedOverlaySignature) return;
+    _lastPushedOverlaySignature = signature;
+    unawaited(NativeBridge.instance.pushDesktopPetOverlayState(payload));
+  }
+
+  void _setDesktopPetWindowVisible(
+    bool visible, {
+    required bool syncNativeWindow,
+    bool announce = true,
+  }) {
+    final prevVisible = _desktopPetWindowVisible;
+    final nextPrefs = _desktopPetPrefs.copyWith(petWindowVisible: visible);
+    setState(() {
+      _desktopPetWindowVisible = visible;
+      _desktopPetPrefs = nextPrefs;
+      if (visible) {
+        _lastPushedOverlaySignature = null;
+      }
+    });
+    unawaited(_repository.saveDesktopPetPreferences(nextPrefs));
+    if (syncNativeWindow) {
+      unawaited(
+        NativeBridge.instance.setDesktopPetVisible(
+          visible: visible,
+          petScale: nextPrefs.petScale,
+          petAlwaysOnTop: nextPrefs.petAlwaysOnTop,
+        ),
+      );
+    }
+    if (visible) {
+      _pushDesktopPetOverlayStateNow(force: true);
+      if (announce && !prevVisible) {
+        _showWhisper(
+          '自由桌宠已放出，可与控制台同时使用~ 拖我可放到屏幕任意位置',
+          tone: WhisperTone.calm,
+        );
+      }
+    } else if (announce && prevVisible) {
+      _showWhisper('已收起桌面自由桌宠', tone: WhisperTone.calm);
+    }
+  }
+
+  /// 处理独立透明桌宠副引擎回传的用户交互事件（拍拍、照料、拍板、打开控制台/信箱/语音等）
+  void _handleDesktopPetOverlayEvent(DesktopPetOverlayEvent event) {
+    if (!mounted) return;
+    switch (event) {
+      case DesktopPetOverlayReadyEvent():
+        _lastPushedOverlaySignature = null;
+        if (_desktopPetWindowVisible) {
+          _pushDesktopPetOverlayStateNow(force: true);
+        }
+      case DesktopPetOverlayTapSettledEvent(comboCount: final combo):
+        _handlePetTapSettled(combo);
+      case DesktopPetOverlayComboMilestoneEvent(count: final count):
+        if (count >= 99 && count % 50 == 0) {
+          _showWhisper(
+            '${_snapshot.pet.name}满格心动 ×$count',
+            tone: WhisperTone.celebrate,
+            targets: const [LinkageTarget.levelStrip],
+          );
+        }
+      case DesktopPetOverlayComboEndEvent(finalCount: final finalCount):
+        _handleComboEnd(finalCount);
+      case DesktopPetOverlayCareActionEvent(action: final action):
+        _handleDesktopPetCareAction(action);
+      case DesktopPetOverlayResolveDecisionEvent(
+        decisionId: final decisionId,
+        resolution: final resolution,
+      ):
+        PendingDecision? target;
+        for (final d in _snapshot.pendingDecisions) {
+          if (d.decisionId == decisionId) {
+            target = d;
+            break;
+          }
+        }
+        if (target != null) {
+          _handleResolveDecision(target, resolution);
+        }
+      case DesktopPetOverlayOpenWorkbenchEvent():
+        setState(() => _desktopWorkbenchVisible = true);
+        unawaited(NativeBridge.instance.showDesktopWorkbench());
+      case DesktopPetOverlayOpenInboxEvent():
+        setState(() => _desktopWorkbenchVisible = true);
+        unawaited(NativeBridge.instance.showDesktopWorkbench());
+        _selectTab(PocketPetTab.inbox);
+      case DesktopPetOverlayOpenVoiceEvent():
+        setState(() => _desktopWorkbenchVisible = true);
+        unawaited(NativeBridge.instance.showDesktopWorkbench());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openVoiceOverlay();
+        });
+      case DesktopPetOverlayToggleRoamingEvent():
+        _handleUpdateDesktopPetPreferences(
+          _desktopPetPrefs.copyWith(
+            roamingEnabled: !_desktopPetPrefs.roamingEnabled,
+          ),
+          whisper: !_desktopPetPrefs.roamingEnabled
+              ? '开始在屏幕上自由漫步啦~'
+              : '已暂停自主漫步',
+        );
+      case DesktopPetOverlayRequestContextMenuEvent():
+        unawaited(_handleOpenDesktopPetContextMenu());
+      case DesktopPetOverlayHidePetEvent():
+        _setDesktopPetWindowVisible(
+          false,
+          syncNativeWindow: true,
+          announce: true,
+        );
+    }
+  }
+
+  /// 响应 macOS 顶部菜单栏、关闭窗口与原生 QQ 宠物右键菜单指令
+  void _handleDesktopCommand(String command) {
+    if (!mounted) return;
+    switch (command) {
+      case 'pet_visible_on':
+        if (_supportsIndependentPetWindow) {
+          _setDesktopPetWindowVisible(
+            true,
+            syncNativeWindow: false,
+            announce: false,
+          );
+        } else {
+          _applyDesktopPetModeLocal(enabled: true, syncNativeWindow: false);
+        }
+      case 'pet_visible_off':
+        if (_supportsIndependentPetWindow) {
+          _setDesktopPetWindowVisible(
+            false,
+            syncNativeWindow: false,
+            announce: false,
+          );
+        } else {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: false);
+        }
+      case 'workbench_shown':
+        setState(() => _desktopWorkbenchVisible = true);
+      case 'workbench_hidden':
+        setState(() => _desktopWorkbenchVisible = false);
+      case 'open_workbench':
+        setState(() => _desktopWorkbenchVisible = true);
+        if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: false);
+        }
+      case 'window_mode_pet':
+      case 'window_mode_mini':
+        if (_supportsIndependentPetWindow) {
+          _setDesktopPetWindowVisible(
+            true,
+            syncNativeWindow: false,
+            announce: false,
+          );
+        } else {
+          _applyDesktopPetModeLocal(enabled: true, syncNativeWindow: false);
+        }
+      case 'window_mode_standard':
+        if (_supportsIndependentPetWindow) {
+          setState(() => _desktopWorkbenchVisible = true);
+        } else {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: false);
+        }
+      case 'pet_always_on_top_on':
+        setState(() {
+          _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: true);
+          if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+            _desktopAlwaysOnTop = true;
+          }
+        });
+        unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+        _schedulePushDesktopPetOverlayState();
+      case 'pet_always_on_top_off':
+        setState(() {
+          _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: false);
+          if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+            _desktopAlwaysOnTop = false;
+          }
+        });
+        unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+        _schedulePushDesktopPetOverlayState();
+      case 'workbench_always_on_top_on':
+        setState(() {
+          _desktopStandardAlwaysOnTop = true;
+          _desktopAlwaysOnTop = true;
+        });
+      case 'workbench_always_on_top_off':
+        setState(() {
+          _desktopStandardAlwaysOnTop = false;
+          _desktopAlwaysOnTop = false;
+        });
+      case 'always_on_top_on':
+        setState(() {
+          _desktopAlwaysOnTop = true;
+          if (_desktopMiniMode) {
+            _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: true);
+          } else {
+            _desktopStandardAlwaysOnTop = true;
+          }
+        });
+        unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+      case 'always_on_top_off':
+        setState(() {
+          _desktopAlwaysOnTop = false;
+          if (_desktopMiniMode) {
+            _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: false);
+          } else {
+            _desktopStandardAlwaysOnTop = false;
+          }
+        });
+        unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+      case 'pet_roam_on':
+        _handleUpdateDesktopPetPreferences(
+          _desktopPetPrefs.copyWith(roamingEnabled: true),
+          whisper: '桌宠自主漫步已开启',
+        );
+      case 'pet_roam_off':
+        _handleUpdateDesktopPetPreferences(
+          _desktopPetPrefs.copyWith(roamingEnabled: false),
+          whisper: '已暂停自主漫步，会乖乖待在这里',
+        );
+      case 'pet_follow_cursor_on':
+        _handleUpdateDesktopPetPreferences(
+          _desktopPetPrefs.copyWith(followCursor: true),
+          whisper: '目光会跟着你的光标走喔',
+        );
+      case 'pet_follow_cursor_off':
+        _handleUpdateDesktopPetPreferences(
+          _desktopPetPrefs.copyWith(followCursor: false),
+          whisper: '已关闭全局目光追随',
+        );
+      case 'pet_feed':
+        _handleDesktopPetCareAction(const FeedAction());
+      case 'pet_snack':
+        _handleDesktopPetCareAction(const SnackAction());
+      case 'pet_clean':
+        _handleDesktopPetCareAction(const CleanAction());
+      case 'pet_medicine':
+        _handleDesktopPetCareAction(const MedicineAction());
+      case 'pet_collect_coins':
+        _handleDesktopPetCareAction(const CollectCoinsAction());
+      case 'pet_activity_cancel':
+        _handleCareAction(const CancelActivityAction());
+      case 'open_inbox':
+        if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+        }
+        _selectTab(PocketPetTab.inbox);
+      case 'open_settings':
+        if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+        }
+        _selectTab(PocketPetTab.settings);
+      case 'open_voice':
+        if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openVoiceOverlay();
+        });
+      case 'open_archive':
+        if (!_supportsIndependentPetWindow && _desktopMiniMode) {
+          _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_openGrowthArchive());
+        });
+      case 'open_console':
+        unawaited(_handleOpenBridgeConsole());
+      default:
+        if (command.startsWith('pet_roam_style:')) {
+          final raw = command.substring('pet_roam_style:'.length);
+          final style = DesktopRoamingStyle.fromWire(raw);
+          _handleUpdateDesktopPetPreferences(
+            _desktopPetPrefs.copyWith(
+              roamingEnabled: true,
+              roamingStyle: style,
+            ),
+            whisper: '漫步方式：${style.label}',
+          );
+        } else if (command.startsWith('pet_scale:')) {
+          final parsed = double.tryParse(
+            command.substring('pet_scale:'.length),
+          );
+          if (parsed != null) {
+            final preset = DesktopPetScalePreset.fromScale(parsed);
+            _handleUpdateDesktopPetPreferences(
+              _desktopPetPrefs.copyWith(petScale: preset.scale),
+              whisper: '桌宠体型已调整为${preset.label}',
+            );
+          }
+        } else if (command.startsWith('pet_teleport:')) {
+          final anchor = command.substring('pet_teleport:'.length);
+          _handleTeleportDesktopPet(anchor);
+        } else if (command.startsWith('pet_teleport_arrive:')) {
+          final anchor = command.substring('pet_teleport_arrive:'.length);
+          _handleTeleportDesktopPet(anchor, arriveOnly: true);
+        } else if (command.startsWith('pet_trick:')) {
+          _performDesktopPetTrick(command.substring('pet_trick:'.length));
+        } else if (command.startsWith('pet_activity:')) {
+          _startDesktopPetActivity(command.substring('pet_activity:'.length));
+        }
+    }
+  }
+
+  void _handleDesktopCursorLook(double nx, double ny) {
+    if (!mounted || !_desktopMiniMode || !_desktopPetPrefs.followCursor) return;
+    final next = Offset(
+      (nx.clamp(-1.0, 1.0)) * 5.8,
+      (ny.clamp(-1.0, 1.0)) * 4.2,
+    );
+    if ((next - _desktopCursorLookOffset).distance < 0.25) return;
+    setState(() => _desktopCursorLookOffset = next);
+  }
+
+  void _handleDesktopPetHover(bool hovering) {
+    if (!mounted || !_desktopMiniMode) return;
+    if (_desktopPetHovering == hovering) return;
+    setState(() {
+      _desktopPetHovering = hovering;
+    });
+    if (hovering) {
+      _desktopRoamPauseTimer?.cancel();
+      _desktopRoamPauseTimer = null;
+      _desktopRoamDriver.interruptAndBrake();
+    } else if (_desktopPetPrefs.roamingEnabled && !_desktopPetDragging) {
+      _syncDesktopRoamLoop(initialDelaySec: 8);
+    }
+  }
+
+  void _handleDesktopPetDragState(
+    bool dragging,
+    double tilt,
+    double vx,
+    double vy,
+  ) {
+    if (!mounted) return;
+    if (!dragging) {
+      _completeDesktopPetDrag(notifyNative: false);
+      return;
+    }
+    _desktopRoamDriver.stopImmediately();
+    setState(() {
+      _desktopPetDragging = true;
+      _desktopNativeDragActive = true;
+      _desktopPetDragTilt = tilt.clamp(-0.34, 0.34);
+      _desktopPetDragVelocity = Offset(
+        vx.clamp(-80.0, 80.0),
+        vy.clamp(-80.0, 80.0),
+      );
+    });
+  }
+
+  void _handleDesktopPetDragStart() {
+    if (!_desktopMiniMode || _teleportState.value.isActive) return;
+    _stopDesktopRoamLoop();
+    setState(() {
+      _desktopPetDragging = true;
+      _desktopNativeDragActive = false;
+      _desktopPetDragTilt = 0.0;
+      _desktopPetDragVelocity = Offset.zero;
+    });
+    HapticDirector.instance.play(PetHapticPattern.petTap);
+    _showWhisper('拎起来啦~ 拖到屏幕任意位置放手', tone: WhisperTone.calm);
+    unawaited(
+      NativeBridge.instance.beginDesktopPetDrag().then((started) {
+        if (!mounted || !_desktopPetDragging) return;
+        _desktopNativeDragActive = started;
+      }),
+    );
+  }
+
+  void _handleDesktopPetDragUpdate(Offset delta) {
+    if (!_desktopPetDragging || _desktopNativeDragActive) return;
+    final nextVel = Offset(
+      (_desktopPetDragVelocity.dx * 0.55 + delta.dx * 0.45).clamp(-80.0, 80.0),
+      (_desktopPetDragVelocity.dy * 0.55 + delta.dy * 0.45).clamp(-80.0, 80.0),
+    );
+    final nextTilt = (nextVel.dx * 0.017).clamp(-0.34, 0.34);
+    setState(() {
+      _desktopPetDragVelocity = nextVel;
+      _desktopPetDragTilt = nextTilt;
+    });
+  }
+
+  void _handleDesktopPetDragEnd() {
+    _completeDesktopPetDrag(notifyNative: true);
+  }
+
+  void _completeDesktopPetDrag({required bool notifyNative}) {
+    final wasDragging = _desktopPetDragging;
+    _desktopNativeDragActive = false;
+    if (!wasDragging) return;
+    setState(() {
+      _desktopPetDragging = false;
+      _desktopPetDragTilt = 0.0;
+      _desktopPetDragVelocity = Offset.zero;
+    });
+    if (notifyNative) {
+      unawaited(NativeBridge.instance.endDesktopPetDrag());
+    }
+    if (_desktopMiniMode) {
+      HapticDirector.instance.play(PetHapticPattern.petTap);
+      SoundDirector.instance.play(PetSoundCue.petTap);
+      _showWhisper('安家在这里啦~', tone: WhisperTone.calm);
+      _syncDesktopRoamLoop(initialDelaySec: 14);
+    }
+  }
+
+  void _recordAutonomousActionId(String id) {
+    _recentAutonomousActionIds.remove(id);
+    _recentAutonomousActionIds.add(id);
+    while (_recentAutonomousActionIds.length > 4) {
+      _recentAutonomousActionIds.removeAt(0);
+    }
+  }
+
+  void _performDesktopPetTrick(String trickKey) {
+    final action = trickKey == 'random'
+        ? PetAutonomyEngine.pickRandomTrick(
+            random: _roamRandom,
+            recentIds: _recentAutonomousActionIds,
+          )
+        : (PetAutonomyEngine.findById(trickKey) ??
+              PetAutonomyEngine.trickCatalog.first);
+    _recordAutonomousActionId(action.id);
+    final cue = switch (action.reaction) {
+      PetReactionKind.dance ||
+      PetReactionKind.roll ||
+      PetReactionKind.twirl => PetSoundCue.petCombo,
+      PetReactionKind.toss => PetSoundCue.coinDrop,
+      _ => PetSoundCue.petTap,
+    };
+    SoundDirector.instance.play(cue);
+    HapticDirector.instance.play(PetHapticPattern.petTap);
+    setState(() {
+      _emitFx(
+        action.fxKind,
+        caption: action.caption,
+        reaction: action.reaction,
+        faceOverride: action.face,
+        faceDurationMs: action.faceDurationMs,
+        showFxOverlay: action.showFxOverlay,
+      );
+    });
+    _showWhisper(action.whisper, tone: WhisperTone.calm);
+  }
+
+  void _startDesktopPetActivity(String kind) {
+    switch (kind) {
+      case 'work':
+        _handleCareAction(
+          const StartActivityAction(
+            activityType: PetActivityType.working,
+            label: '咖啡馆安静打工中',
+            durationHours: 2,
+          ),
+        );
+      case 'study':
+        _handleCareAction(
+          const StartActivityAction(
+            activityType: PetActivityType.studying,
+            label: '窗边安静学习中',
+            durationHours: 2,
+          ),
+        );
+      case 'travel':
+        _handleCareAction(
+          const StartActivityAction(
+            activityType: PetActivityType.traveling,
+            label: '轻装出门小旅行',
+            durationHours: 3,
+          ),
+        );
+    }
+  }
+
+  /// 桌宠浮窗上的照料入口：缺货时在气泡温和提醒，不强行切走桌宠形态
+  void _handleDesktopPetCareAction(PetAction action) {
+    final (outOfStock, hint) = switch (action) {
+      FeedAction() => (_snapshot.inventory.food <= 0, '正餐用完啦，点「工作台」去商场补货~'),
+      SnackAction() => (_snapshot.inventory.snack <= 0, '零食吃光啦，点「工作台」去商场补货~'),
+      MedicineAction() => (
+        _snapshot.inventory.medicine <= 0,
+        '药剂用完啦，点「工作台」去商场补货~',
+      ),
+      _ => (false, ''),
+    };
+    if (outOfStock) {
+      _showWhisper(hint, tone: WhisperTone.notice);
+      return;
+    }
+    _handleCareAction(action);
+  }
+
+  Future<void> _handleOpenDesktopPetContextMenu() async {
+    final pet = _snapshot.pet;
+    final stats = _snapshot.stats;
+    final summary =
+        '${pet.name} · LV.${pet.level} · 饱食 ${stats.hunger}% · 心情 ${stats.mood}% · ${pet.coins} 釉币';
+    await NativeBridge.instance.showDesktopPetContextMenu({
+      'summary': summary,
+      'foodCount': _snapshot.inventory.food,
+      'snackCount': _snapshot.inventory.snack,
+      'medicineCount': _snapshot.inventory.medicine,
+      'poopCount': _snapshot.events.poopCount,
+      'coinDrop': _snapshot.events.coinDrop,
+      'isSick': stats.isSick,
+      'isBusyActivity': _snapshot.activity.type != PetActivityType.idle,
+      'activityLabel': _snapshot.activity.label ?? '',
+      'roamingEnabled': _desktopPetPrefs.roamingEnabled,
+      'roamingStyle': _desktopPetPrefs.roamingStyle.wireValue,
+      'followCursorEnabled': _desktopPetPrefs.followCursor,
+      'alwaysOnTop': _supportsIndependentPetWindow
+          ? _desktopPetPrefs.petAlwaysOnTop
+          : _desktopAlwaysOnTop,
+      'scale': _desktopPetPrefs.petScale,
+      'pendingDecisionCount': _snapshot.pendingDecisions.length,
+    });
+  }
+
+  void _applyDesktopPetModeLocal({
+    required bool enabled,
+    required bool syncNativeWindow,
+  }) {
+    setState(() {
+      _desktopMiniMode = enabled;
+      if (enabled) {
+        _currentTab = PocketPetTab.livingRoom;
+        _desktopAlwaysOnTop = _desktopPetPrefs.petAlwaysOnTop;
+      } else {
+        _desktopAlwaysOnTop = _desktopStandardAlwaysOnTop;
+        _desktopPetHovering = false;
+        _desktopPetDragging = false;
+        _desktopNativeDragActive = false;
+        _desktopPetDragTilt = 0.0;
+        _desktopPetDragVelocity = Offset.zero;
+        _desktopCursorLookOffset = Offset.zero;
+      }
+    });
+    if (syncNativeWindow) {
+      unawaited(
+        NativeBridge.instance.setDesktopWindowMode(
+          enabled ? DesktopWindowMode.pet : DesktopWindowMode.standard,
+          petScale: _desktopPetPrefs.petScale,
+          petAlwaysOnTop: _desktopPetPrefs.petAlwaysOnTop,
+        ),
+      );
+    }
+    _cancelPendingDesktopScaleShrink();
+    _nativePetWindowScale = _desktopPetPrefs.scalePreset.scale;
+    if (enabled) {
+      _stopLivingRoomAutonomyLoop();
+      _syncDesktopRoamLoop(initialDelaySec: 8);
+      _showWhisper(
+        '到桌面上陪你啦~ 拖我可放到屏幕任意位置，右键打开菜单',
+        tone: WhisperTone.calm,
+      );
+    } else {
+      _cancelDesktopTeleport();
+      _stopDesktopRoamLoop();
+      _syncLivingRoomAutonomyLoop(initialDelaySec: 9);
+      _showWhisper('已展开桌面工作台', tone: WhisperTone.calm);
+    }
+  }
+
+  Future<void> _handleToggleDesktopMiniMode() async {
+    if (_supportsIndependentPetWindow) {
+      _setDesktopPetWindowVisible(
+        !_desktopPetWindowVisible,
+        syncNativeWindow: true,
+        announce: true,
+      );
+      return;
+    }
+    final nextPet = !_desktopMiniMode;
+    _applyDesktopPetModeLocal(enabled: nextPet, syncNativeWindow: true);
+  }
+
+  Future<void> _handleToggleDesktopAlwaysOnTop(
+    bool enabled, {
+    String? target,
+  }) async {
+    if (_supportsIndependentPetWindow) {
+      final effectiveTarget = target ?? 'workbench';
+      if (effectiveTarget == 'pet') {
+        setState(() {
+          _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: enabled);
+        });
+        unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+        await NativeBridge.instance.setDesktopAlwaysOnTop(
+          enabled,
+          target: 'pet',
+        );
+        _schedulePushDesktopPetOverlayState();
+        if (!mounted) return;
+        _showWhisper(
+          enabled ? '桌宠已始终置顶，浮于其他应用之上' : '已取消桌宠始终置顶',
+          tone: WhisperTone.calm,
+        );
+        return;
+      }
+      setState(() {
+        _desktopStandardAlwaysOnTop = enabled;
+        _desktopAlwaysOnTop = enabled;
+      });
+      await NativeBridge.instance.setDesktopAlwaysOnTop(
+        enabled,
+        target: 'workbench',
+      );
+      if (!mounted) return;
+      _showWhisper(
+        enabled ? '控制台已始终置顶' : '已取消控制台置顶',
+        tone: WhisperTone.calm,
+      );
+      return;
+    }
+
+    setState(() {
+      _desktopAlwaysOnTop = enabled;
+      if (_desktopMiniMode) {
+        _desktopPetPrefs = _desktopPetPrefs.copyWith(petAlwaysOnTop: enabled);
+      } else {
+        _desktopStandardAlwaysOnTop = enabled;
+      }
+    });
+    unawaited(_repository.saveDesktopPetPreferences(_desktopPetPrefs));
+    await NativeBridge.instance.setDesktopAlwaysOnTop(enabled);
+    if (!mounted) return;
+    _showWhisper(
+      enabled ? '已始终置顶，浮于其他应用之上' : '已取消窗口置顶',
+      tone: WhisperTone.calm,
+    );
+  }
+
+  void _cancelPendingDesktopScaleShrink() {
+    _desktopScaleShrinkFallbackTimer?.cancel();
+    _desktopScaleShrinkFallbackTimer = null;
+    _pendingNativeShrinkScale = null;
+  }
+
+  void _flushPendingDesktopScaleShrink() {
+    final pendingScale = _pendingNativeShrinkScale;
+    _desktopScaleShrinkFallbackTimer?.cancel();
+    _desktopScaleShrinkFallbackTimer = null;
+    _pendingNativeShrinkScale = null;
+    if (pendingScale == null) return;
+    _nativePetWindowScale = pendingScale;
+    unawaited(NativeBridge.instance.setDesktopPetScale(pendingScale));
+  }
+
+  /// 协调原生透明窗口与 Flutter 缩放动画时序：
+  /// 放大时立刻扩窗防裁切；缩小时先保持大画布播完弹性缩小动画，再静默收窗实现 0px 跳变。
+  void _scheduleDesktopPetScaleWindowSync({
+    required DesktopPetScalePreset prevPreset,
+    required DesktopPetScalePreset nextPreset,
+  }) {
+    if (!_desktopMiniMode) {
+      _cancelPendingDesktopScaleShrink();
+      _nativePetWindowScale = nextPreset.scale;
+      unawaited(NativeBridge.instance.setDesktopPetScale(nextPreset.scale));
+      return;
+    }
+
+    HapticDirector.instance.play(PetHapticPattern.petTap);
+    SoundDirector.instance.play(PetSoundCue.petTap);
+    if (_desktopRoamDriver.isActive) {
+      _stopDesktopRoamLoop();
+    }
+
+    final currentWindowScale = _nativePetWindowScale ?? prevPreset.scale;
+    if (nextPreset.scale > currentWindowScale + 0.001) {
+      _cancelPendingDesktopScaleShrink();
+      _nativePetWindowScale = nextPreset.scale;
+      unawaited(NativeBridge.instance.setDesktopPetScale(nextPreset.scale));
+      return;
+    }
+    if (nextPreset.scale < currentWindowScale - 0.001) {
+      _desktopScaleShrinkFallbackTimer?.cancel();
+      _pendingNativeShrinkScale = nextPreset.scale;
+      _desktopScaleShrinkFallbackTimer = Timer(
+        DesktopPetScaleTransition.duration + const Duration(milliseconds: 140),
+        _flushPendingDesktopScaleShrink,
+      );
+      return;
+    }
+    _cancelPendingDesktopScaleShrink();
+  }
+
+  void _handleDesktopScaleTransitionComplete(
+    DesktopPetScalePreset settledPreset,
+  ) {
+    final pendingScale = _pendingNativeShrinkScale;
+    if (pendingScale != null &&
+        (pendingScale - settledPreset.scale).abs() < 0.001) {
+      _flushPendingDesktopScaleShrink();
+    }
+  }
+
+  void _handleUpdateDesktopPetPreferences(
+    DesktopPetPreferences next, {
+    String? whisper,
+  }) {
+    final prev = _desktopPetPrefs;
+    if (prev == next) return;
+    setState(() {
+      _desktopPetPrefs = next;
+      if (!next.followCursor) {
+        _desktopCursorLookOffset = Offset.zero;
+      }
+      if (!next.roamingEnabled) {
+        _desktopRoamDriver.stopImmediately();
+      }
+    });
+    unawaited(_repository.saveDesktopPetPreferences(next));
+    unawaited(
+      NativeBridge.instance.syncDesktopPetNativeConfig(
+        followCursor: next.followCursor,
+        closeWorkbenchToPet: next.closeWorkbenchToPet,
+        roamingEnabled: next.roamingEnabled,
+        petAlwaysOnTop: next.petAlwaysOnTop,
+      ),
+    );
+    if ((prev.petScale - next.petScale).abs() > 0.001) {
+      if (_supportsIndependentPetWindow) {
+        if (_desktopPetWindowVisible) {
+          // 双窗并存时由独立桌宠浮窗自身编排「放大先扩窗、缩小后缩窗」动画时序
+          HapticDirector.instance.play(PetHapticPattern.petTap);
+          SoundDirector.instance.play(PetSoundCue.petTap);
+        } else {
+          unawaited(
+            NativeBridge.instance.setDesktopPetScale(next.scalePreset.scale),
+          );
+        }
+      } else {
+        _scheduleDesktopPetScaleWindowSync(
+          prevPreset: prev.scalePreset,
+          nextPreset: next.scalePreset,
+        );
+      }
+    }
+    if (_supportsIndependentPetWindow) {
+      _schedulePushDesktopPetOverlayState();
+    } else if (next.roamingEnabled || _petRandomActionsEnabled) {
+      _syncDesktopRoamLoop(initialDelaySec: next.roamingEnabled ? 4 : 9);
+    } else {
+      _stopDesktopRoamLoop();
+    }
+    if (whisper != null && whisper.isNotEmpty) {
+      _showWhisper(whisper, tone: WhisperTone.calm);
+    }
+  }
+
+  void _handleToggleRandomActions(bool enabled) {
+    if (_petRandomActionsEnabled == enabled) return;
+    setState(() => _petRandomActionsEnabled = enabled);
+    unawaited(_repository.saveRandomActionsEnabled(enabled));
+    if (_desktopMiniMode) {
+      _syncDesktopRoamLoop(initialDelaySec: 7);
+    } else {
+      _syncLivingRoomAutonomyLoop(initialDelaySec: 6);
+    }
+    _showWhisper(
+      enabled ? '已开启自主随机动作，待机时会自己玩耍喔' : '已关闭自主随机动作，保持安静陪伴',
+      tone: WhisperTone.calm,
+    );
+  }
+
+  void _stopLivingRoomAutonomyLoop() {
+    _livingRoomAutonomyTimer?.cancel();
+    _livingRoomAutonomyTimer = null;
+  }
+
+  /// 移动端与桌面工作台客厅统一自主随机动作循环：
+  /// 仅在前台且停留在客厅时低频自然触发，绝不修改状态机数值、绝不打断用户连击互动。
+  void _syncLivingRoomAutonomyLoop({int? initialDelaySec}) {
+    final shouldRun =
+        _petRandomActionsEnabled &&
+        _appInForeground &&
+        !_desktopMiniMode &&
+        _currentTab == PocketPetTab.livingRoom;
+    if (!shouldRun) {
+      _stopLivingRoomAutonomyLoop();
+      return;
+    }
+    _livingRoomAutonomyTimer?.cancel();
+    final delaySec = initialDelaySec ?? (7 + _roamRandom.nextInt(7));
+    _livingRoomAutonomyTimer = Timer(Duration(seconds: delaySec), () {
+      if (!mounted ||
+          !_petRandomActionsEnabled ||
+          !_appInForeground ||
+          _desktopMiniMode ||
+          _currentTab != PocketPetTab.livingRoom) {
+        return;
+      }
+      if (_ceremony == null) {
+        _triggerLivingRoomRandomAction();
+      }
+      _syncLivingRoomAutonomyLoop();
+    });
+  }
+
+  void _triggerLivingRoomRandomAction() {
+    final action = PetAutonomyEngine.pickNext(
+      snapshot: _snapshot,
+      random: _roamRandom,
+      recentIds: _recentAutonomousActionIds,
+    );
+    _recordAutonomousActionId(action.id);
+    setState(() {
+      _emitFx(
+        action.fxKind,
+        caption: action.caption,
+        reaction: action.reaction,
+        faceOverride: action.face,
+        faceDurationMs: action.faceDurationMs,
+        showFxOverlay: action.showFxOverlay,
+      );
+    });
+  }
+
+  String _teleportAnchorLabel(String anchor) {
+    return switch (anchor) {
+      'top_left' => '左上角',
+      'top_right' => '右上角',
+      'bottom_left' => '左下角',
+      'center' => '屏幕正中',
+      _ => '右下角',
+    };
+  }
+
+  void _onTeleportAnimTick() {
+    final current = _teleportState.value;
+    if (current.phase != DesktopPetTeleportPhase.departing &&
+        current.phase != DesktopPetTeleportPhase.arriving) {
+      return;
+    }
+    final progress = _teleportAnimController.value;
+    _teleportState.value = DesktopPetTeleportState(
+      phase: current.phase,
+      progress: progress,
+      portalSide: current.portalSide,
+      targetAnchor: current.targetAnchor,
+    );
+    if (!_teleportMidCueFired) {
+      if (current.phase == DesktopPetTeleportPhase.departing &&
+          progress >= 0.44) {
+        _teleportMidCueFired = true;
+        SoundDirector.instance.play(PetSoundCue.careClean);
+      } else if (current.phase == DesktopPetTeleportPhase.arriving &&
+          progress >= 0.64) {
+        _teleportMidCueFired = true;
+        SoundDirector.instance.play(PetSoundCue.petTap);
+        HapticDirector.instance.play(PetHapticPattern.petTap);
+      }
+    }
+  }
+
+  void _cancelDesktopTeleport() {
+    _teleportSessionId++;
+    _teleportMidCueFired = false;
+    if (_teleportAnimController.isAnimating) {
+      _teleportAnimController.stop(canceled: true);
+    }
+    if (_teleportState.value.isActive) {
+      _teleportState.value = DesktopPetTeleportState.idle;
+    }
+  }
+
+  void _handleTeleportDesktopPet(String anchor, {bool arriveOnly = false}) {
+    if (_supportsIndependentPetWindow) {
+      if (!_desktopPetWindowVisible) {
+        _setDesktopPetWindowVisible(
+          true,
+          syncNativeWindow: true,
+          announce: false,
+        );
+      } else {
+        _pushDesktopPetOverlayStateNow();
+      }
+      unawaited(
+        NativeBridge.instance.triggerDesktopPetTeleport(
+          anchor,
+          arriveOnly: arriveOnly,
+        ),
+      );
+      return;
+    }
+    if (!_desktopMiniMode) {
+      _applyDesktopPetModeLocal(enabled: true, syncNativeWindow: true);
+    }
+    // 若门已打开且宠物正准备钻入，连续换目标时只需刷新落地锚点，避免门面闪烁重启
+    if (!arriveOnly &&
+        _teleportState.value.phase == DesktopPetTeleportPhase.departing) {
+      _teleportTargetAnchor = anchor;
+      return;
+    }
+    _stopDesktopRoamLoop();
+    _flushPendingDesktopScaleShrink();
+    if (_desktopPetDragging) {
+      _desktopPetDragging = false;
+      _desktopNativeDragActive = false;
+      _desktopPetDragTilt = 0.0;
+      _desktopPetDragVelocity = Offset.zero;
+      unawaited(NativeBridge.instance.endDesktopPetDrag());
+    }
+    unawaited(_runDesktopTeleportSequence(anchor, arriveOnly: arriveOnly));
+  }
+
+  Future<void> _runDesktopTeleportSequence(
+    String anchor, {
+    required bool arriveOnly,
+  }) async {
+    _cancelDesktopTeleport();
+    final sessionId = ++_teleportSessionId;
+    _teleportTargetAnchor = anchor;
+
+    bool isSessionValid() =>
+        mounted && sessionId == _teleportSessionId && _desktopMiniMode;
+
+    double departSide;
+    if (!arriveOnly) {
+      final metrics = await NativeBridge.instance.getDesktopScreenMetrics();
+      if (!isSessionValid()) return;
+
+      Offset? curOrigin;
+      Offset? dstOrigin;
+      if (metrics != null) {
+        curOrigin = Offset(metrics.windowFrame.x, metrics.windowFrame.y);
+        dstOrigin = DesktopPetRoamPlanner.computeAnchorOrigin(
+          anchor: _teleportTargetAnchor,
+          windowSize: Size(
+            metrics.windowFrame.width,
+            metrics.windowFrame.height,
+          ),
+          screenVisibleFrame: metrics.screenVisibleFrame,
+        );
+      }
+      departSide = TeleportPortalTimeline.resolveDepartSide(
+        anchor: _teleportTargetAnchor,
+        currentOrigin: curOrigin,
+        targetOrigin: dstOrigin,
+      );
+
+      // 第一幕：在宠物面前裂开窑光传送门，宠物注视蓄力后纵身跃入，门收拢闭合
+      SoundDirector.instance.play(PetSoundCue.syncPulse);
+      HapticDirector.instance.play(PetHapticPattern.petTap);
+      _teleportMidCueFired = false;
+      _teleportState.value = DesktopPetTeleportState(
+        phase: DesktopPetTeleportPhase.departing,
+        progress: 0.0,
+        portalSide: departSide,
+        targetAnchor: _teleportTargetAnchor,
+      );
+      _teleportAnimController.duration = TeleportPortalTimeline.departDuration;
+      try {
+        await _teleportAnimController.forward(from: 0.0).orCancel;
+      } on TickerCanceled {
+        return;
+      }
+      if (!isSessionValid()) return;
+
+      // 幕间无痕迁移：宠物与入口门完全不可见时瞬移窗口至目标锚点
+      final destination = _teleportTargetAnchor;
+      _teleportState.value = DesktopPetTeleportState(
+        phase: DesktopPetTeleportPhase.transit,
+        progress: 0.0,
+        portalSide: -departSide,
+        targetAnchor: destination,
+      );
+      await NativeBridge.instance.teleportDesktopPet(
+        destination,
+        animated: false,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 36));
+      if (!isSessionValid()) return;
+    } else {
+      departSide = TeleportPortalTimeline.resolveDepartSide(
+        anchor: _teleportTargetAnchor,
+      );
+    }
+
+    // 第二幕：在目标位置开启出口传送门（动量连贯位于来向侧），宠物跃出落地后门闭合
+    final arriveSide = -departSide;
+    SoundDirector.instance.play(PetSoundCue.syncPulse);
+    _teleportMidCueFired = false;
+    _teleportState.value = DesktopPetTeleportState(
+      phase: DesktopPetTeleportPhase.arriving,
+      progress: 0.0,
+      portalSide: arriveSide,
+      targetAnchor: _teleportTargetAnchor,
+    );
+    _teleportAnimController.duration = TeleportPortalTimeline.arriveDuration;
+    try {
+      await _teleportAnimController.forward(from: 0.0).orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!isSessionValid()) return;
+
+    _teleportState.value = DesktopPetTeleportState.idle;
+    _syncDesktopRoamLoop(initialDelaySec: 12);
+    _showWhisper(
+      '穿过传送门来到${_teleportAnchorLabel(_teleportTargetAnchor)}啦~',
+      tone: WhisperTone.calm,
+    );
+  }
+
+  void _stopDesktopRoamLoop() {
+    _desktopRoamPauseTimer?.cancel();
+    _desktopRoamPauseTimer = null;
+    _desktopRoamDriver.stopImmediately();
+  }
+
+  void _syncDesktopRoamLoop({int? initialDelaySec}) {
+    final canRoam = _desktopPetPrefs.roamingEnabled;
+    final canIdleAct = _petRandomActionsEnabled;
+    if (!_isDesktopHost || !_desktopMiniMode || (!canRoam && !canIdleAct)) {
+      _stopDesktopRoamLoop();
+      return;
+    }
+    _desktopRoamPauseTimer?.cancel();
+    final delaySec =
+        initialDelaySec ??
+        DesktopPetRoamPlanner.selectNextRoamDelaySec(
+          snapshot: _snapshot,
+          random: _roamRandom,
+        );
+    _desktopRoamPauseTimer = Timer(Duration(seconds: delaySec), () {
+      if (!mounted || !_desktopMiniMode) return;
+      final roamNow = _desktopPetPrefs.roamingEnabled;
+      final actNow = _petRandomActionsEnabled;
+      if (!roamNow && !actNow) return;
+
+      if (_desktopPetDragging ||
+          _desktopPetHovering ||
+          _teleportState.value.isActive ||
+          _desktopRoamDriver.isActive ||
+          _snapshot.pendingDecisions.isNotEmpty) {
+        _syncDesktopRoamLoop(initialDelaySec: 8);
+        return;
+      }
+      // 生病时不乱跑，但仍可做轻柔的随机提醒小动作
+      if (_snapshot.stats.isSick) {
+        if (actNow) {
+          _triggerDesktopIdleBeat();
+        }
+        _syncDesktopRoamLoop(initialDelaySec: 12);
+        return;
+      }
+      // 开启漫步时：62% 跨屏漫步 + 38% 原地随机表演；关闭漫步时：原地继续随机小动作
+      if (roamNow && (!actNow || _roamRandom.nextDouble() < 0.62)) {
+        unawaited(_startDesktopStroll());
+      } else if (actNow) {
+        _triggerDesktopIdleBeat();
+        _syncDesktopRoamLoop();
+      } else {
+        _syncDesktopRoamLoop();
+      }
+    });
+  }
+
+  void _triggerDesktopIdleBeat({bool avoidWander = false}) {
+    if (!mounted || !_desktopMiniMode || !_petRandomActionsEnabled) return;
+    final recentIds = avoidWander
+        ? [..._recentAutonomousActionIds, 'wander']
+        : _recentAutonomousActionIds;
+    final action = PetAutonomyEngine.pickNext(
+      snapshot: _snapshot,
+      random: _roamRandom,
+      recentIds: recentIds,
+    );
+    _recordAutonomousActionId(action.id);
+    setState(() {
+      _emitFx(
+        action.fxKind,
+        caption: action.caption,
+        reaction: action.reaction,
+        faceOverride: action.face,
+        faceDurationMs: action.faceDurationMs,
+        showFxOverlay: action.showFxOverlay,
+      );
+    });
+    if (_desktopPetPrefs.showIdleWhispers) {
+      _showWhisper(action.whisper, tone: WhisperTone.calm);
+    }
+  }
+
+  Future<void> _startDesktopStroll() async {
+    final metrics = await NativeBridge.instance.getDesktopScreenMetrics();
+    if (!mounted ||
+        !_desktopMiniMode ||
+        !_desktopPetPrefs.roamingEnabled ||
+        _desktopPetDragging ||
+        _desktopPetHovering ||
+        _teleportState.value.isActive ||
+        _snapshot.pendingDecisions.isNotEmpty) {
+      return;
+    }
+    if (metrics == null) {
+      // 无原生显示器宿主（例如无头测试环境）退化为原地生动小动作
+      _triggerDesktopIdleBeat();
+      _syncDesktopRoamLoop();
+      return;
+    }
+
+    _desktopRoamDriver.startStroll(
+      metrics: metrics,
+      snapshot: _snapshot,
+      style: _desktopPetPrefs.roamingStyle,
+      random: _roamRandom,
+    );
+  }
+
+  /// 桌面端冷启动后台静默自举：若连接器未运行则自动拉起，已有配置或新配置就绪即自动建连
+  Future<void> _autoBootstrapDesktopBridge({MacBridgeConfig? existingCfg}) async {
+    final launch = await NativeBridge.instance.ensureLocalBridgeRunning();
+    if (!mounted) return;
+    if (launch.ok && launch.config != null) {
+      final cfg = MacBridgeConfig(
+        baseUrl: launch.config!.baseUrl,
+        bearerToken: launch.config!.bearerToken,
+        bridgeId: launch.config!.bridgeId ?? existingCfg?.bridgeId,
+        sttProvider: existingCfg?.sttProvider ?? 'cloud',
+        enabled: true,
+      );
+      await _handleSaveMacBridgeConfig(cfg);
+      return;
+    }
+    if (existingCfg != null && existingCfg.enabled) {
+      await _bridgeClient.connect(existingCfg);
+      return;
+    }
+    final discovered = await NativeBridge.instance.readLocalBridgeConfig();
+    if (discovered != null && mounted) {
+      final autoCfg = MacBridgeConfig(
+        baseUrl: discovered.baseUrl,
+        bearerToken: discovered.bearerToken,
+        bridgeId: discovered.bridgeId,
+        enabled: true,
+      );
+      await _handleSaveMacBridgeConfig(autoCfg);
+    }
+  }
+
+  Future<({bool ok, String message})> _handleAutoDiscoverLocalBridge() async {
+    final launch = await NativeBridge.instance.ensureLocalBridgeRunning();
+    if (launch.ok && launch.config != null) {
+      final cfg = MacBridgeConfig(
+        baseUrl: launch.config!.baseUrl,
+        bearerToken: launch.config!.bearerToken,
+        bridgeId: launch.config!.bridgeId,
+        enabled: true,
+      );
+      await _handleSaveMacBridgeConfig(cfg);
+      return (
+        ok: true,
+        message: launch.started
+            ? '已自动启动并连接本机桌面连接器（${launch.config!.baseUrl}）'
+            : '已自动连接本机桌面连接器（${launch.config!.baseUrl}）',
+      );
+    }
+    final discovered = await NativeBridge.instance.readLocalBridgeConfig();
+    if (discovered != null) {
+      final cfg = MacBridgeConfig(
+        baseUrl: discovered.baseUrl,
+        bearerToken: discovered.bearerToken,
+        bridgeId: discovered.bridgeId,
+        enabled: true,
+      );
+      await _handleSaveMacBridgeConfig(cfg);
+      return (
+        ok: true,
+        message: '已读取配置并连接本机桌面连接器（${discovered.baseUrl}）',
+      );
+    }
+    return (
+      ok: false,
+      message: launch.message.isNotEmpty
+          ? launch.message
+          : '未能自动启动本机连接器，可在终端运行一次 `pnpm quickstart`',
+    );
+  }
+
+  /// 探测本机免 Key AI 模型（Ollama / LM Studio）与连接器侧环境变量就绪态
+  Future<List<DiscoveredAiProvider>> _handleDiscoverAiProviders() async {
+    final results = <DiscoveredAiProvider>[];
+    final seenIds = <String>{};
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected) {
+      final fromBridge = await _bridgeClient.discoverBridgeAiProviders();
+      for (final item in fromBridge) {
+        if (seenIds.add(item.id)) results.add(item);
+      }
+    }
+    if (_isDesktopHost) {
+      final direct = await _aiModelClient.discoverLocalProviders();
+      for (final item in direct) {
+        if (seenIds.add(item.id)) results.add(item);
+      }
+    }
+    return results;
+  }
+
+  /// 一键开箱初始化：先确保本机连接器在线，再调用 POST /v1/quickstart 接入已装 AI 工具并同步免 Key 本地模型
+  Future<BridgeQuickstartResult> _handleRunBridgeQuickstart({
+    bool installService = false,
+  }) async {
+    if (_bridgeConnectionState != MacBridgeConnectionState.connected) {
+      final auto = await _handleAutoDiscoverLocalBridge();
+      if (!auto.ok) {
+        return BridgeQuickstartResult(ok: false, message: auto.message);
+      }
+    }
+    final res = await _bridgeClient.runQuickstart(
+      applyDetectedIntegrations: true,
+      installService: installService,
+      autoSelectLocalAi: !_aiModelConfig.isReady,
+    );
+    if (res.ok &&
+        res.aiAutoConfigured &&
+        res.aiConfig != null &&
+        res.aiConfig!.llmReady &&
+        !_aiModelConfig.isReady &&
+        mounted) {
+      final autoAi = AiModelConfig(
+        baseUrl: res.aiConfig!.baseUrl,
+        model: res.aiConfig!.model,
+        apiKey: '',
+        enabled: true,
+      );
+      setState(() => _aiModelConfig = autoAi);
+      unawaited(_repository.saveAiModelConfig(autoAi));
+    }
+    return res;
+  }
+
+  SettingsViewData _buildQuickSetupViewData() => SettingsViewData(
+        snapshot: _snapshot,
+        iosLiveActivityEnabled: _iosLiveActivityEnabled,
+        hapticsEnabled: _hapticsEnabled,
+        capabilities: _capabilities,
+        notificationPreferences: _notificationPrefs,
+        notificationPermission: _notificationPermission,
+        scheduledNotifications: _scheduledNotifications,
+        onUpdateNotificationPreferences: _handleUpdateNotificationPreferences,
+        onRequestNotificationPermission: _handleRequestNotificationPermission,
+        onUpdateCalibration: _handleUpdateCalibration,
+        onToggleIosLiveActivity: _handleToggleIosLiveActivity,
+        onToggleHaptics: _handleToggleHaptics,
+        onToggleMacBridge: _handleToggleMacBridge,
+        onExportRearScreen: (cal, {required preferShizuku}) =>
+            _repository.exportRearScreenPackage(
+              cal,
+              preferShizuku: preferShizuku,
+            ),
+        isDesktopMode: _isDesktopHost,
+        macBridgeConfig: _bridgeConfig,
+        macBridgeConnectionState: _bridgeConnectionState,
+        macBridgeError: _bridgeError,
+        onSaveMacBridgeConfig: _handleSaveMacBridgeConfig,
+        onAutoDiscoverLocalBridge: _isDesktopHost
+            ? _handleAutoDiscoverLocalBridge
+            : null,
+        onFetchBridgeIntegrations: _bridgeClient.fetchIntegrations,
+        onApplyBridgeIntegration: _bridgeClient.applyIntegration,
+        onFetchPairingDetails: _bridgeClient.fetchPairingDetails,
+        onRunBridgeQuickstart: _isDesktopHost
+            ? _handleRunBridgeQuickstart
+            : null,
+        aiModelConfig: _aiModelConfig,
+        onSaveAiModelConfig: _handleSaveAiModelConfig,
+        onTestAiModelConfig: _handleTestAiModelConfig,
+        onFetchBridgeAiConfig: _bridgeClient.fetchAiConfig,
+        onDiscoverAiProviders: _handleDiscoverAiProviders,
+      );
+
+  Future<void> _openQuickSetupModal() async {
+    final notifier = ValueNotifier<SettingsViewData>(_buildQuickSetupViewData());
+    _quickSetupNotifier = notifier;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Align(
+        alignment: Alignment.bottomCenter,
+        child: QuickSetupSheet(
+          dataListenable: notifier,
+          onOpenConnectorPage: () => _selectTab(PocketPetTab.settings),
+          onOpenAiModelPage: () => _selectTab(PocketPetTab.settings),
+        ),
+      ),
+    );
+    if (_quickSetupNotifier == notifier) {
+      _quickSetupNotifier = null;
+    }
+    notifier.dispose();
+  }
+
+  Future<bool> _handleOpenBridgeConsole() async {
+    final url = _bridgeClient.consoleUrl ?? 'http://127.0.0.1:18765/console';
+    final opened = await NativeBridge.instance.openExternalUrl(url);
+    if (!mounted) return opened;
+    if (opened) {
+      _showWhisper('已在浏览器打开连接器控制中心', tone: WhisperTone.sync);
+    } else {
+      _showWhisper('请在浏览器访问 $url', tone: WhisperTone.notice);
+    }
+    return opened;
+  }
+
+  Future<AppUpdateCheckResult> _handleCheckAppUpdate() async {
+    final platformName = switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.windows => 'windows',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.fuchsia => 'unknown',
+    };
+    final result = await _updateService.checkForUpdate(platform: platformName);
+    if (mounted) {
+      setState(() => _latestUpdateResult = result);
+    }
+    return result;
+  }
+
+  Future<bool> _handleOpenExternalUrl(String url) async {
+    return NativeBridge.instance.openExternalUrl(url);
+  }
+
+  Future<({bool ok, String message})> _handleSyncPetSnapshotNow() async {
+    if (_bridgeConnectionState != MacBridgeConnectionState.connected) {
+      return (ok: false, message: '桌面连接器尚未连线');
+    }
+    final remote = await _bridgeClient.fetchRemotePetSnapshot();
+    if (remote != null &&
+        remote.source != _clientDeviceSource &&
+        remote.snapshot.events.lastTickAt > _snapshot.events.lastTickAt) {
+      _applyRemotePetSnapshot(remote, announce: false);
+      return (
+        ok: true,
+        message: '已拉取最新跨端宠物存档（LV.${remote.snapshot.pet.level}）',
+      );
+    }
+    final pushed = await _bridgeClient.syncPetSnapshot(
+      _snapshot,
+      source: _clientDeviceSource,
+      preferHttp: true,
+    );
+    if (pushed) {
+      _lastRemoteSyncedSnapshotJson = jsonEncode(_snapshot.toJson());
+      return (
+        ok: true,
+        message: '已将「${_snapshot.pet.name}」最新进度同步至连接器',
+      );
+    }
+    return (ok: false, message: '同步失败，请检查桌面连接器连通性');
   }
 
   void _handleUpdateNotificationPreferences(NotificationPreferences prefs) {
@@ -820,6 +2485,10 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     } else {
       _scheduleTapPersist();
     }
+    // 用户刚刚主动互动过，顺延下一次客厅随机动作，避免抢戏打断手感
+    if (!_desktopMiniMode && _currentTab == PocketPetTab.livingRoom) {
+      _syncLivingRoomAutonomyLoop(initialDelaySec: 11);
+    }
   }
 
   /// 连击结算回调：前 3 击与里程碑逐次结算 pet_tap，落盘统一合并延迟
@@ -1185,6 +2854,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     // 离开当前 Tab 前把连击收益与校准微调合并落盘，连击会话由 PetStageView 自动复位
     _flushPendingPersists();
     setState(() => _currentTab = tab);
+    _syncLivingRoomAutonomyLoop();
   }
 
   void _handleInjectDemoDecision(String kind) {
@@ -1451,7 +3121,18 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         for (final entry in mergedHistory) {
           unawaited(_repository.appendDecisionHistory(entry));
         }
-        _persistSnapshot();
+        final remotePet = event.petSnapshot;
+        if (remotePet != null &&
+            remotePet.source != _clientDeviceSource &&
+            remotePet.snapshot.events.lastTickAt >
+                _snapshot.events.lastTickAt) {
+          _applyRemotePetSnapshot(remotePet, announce: true);
+        } else {
+          _persistSnapshot();
+        }
+
+      case MacBridgePetSnapshotEvent(record: final record):
+        _applyRemotePetSnapshot(record, announce: true);
 
       case MacBridgeDecisionCreatedEvent(decision: final decision):
         final isHighRisk = decision.riskLevel == DecisionRiskLevel.high ||
@@ -1671,16 +3352,116 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     );
   }
 
+  Future<({bool ok, String message})> _handleSaveAiModelConfig(
+    AiModelConfig config, {
+    bool clearApiKey = false,
+  }) async {
+    final nextConfig = clearApiKey ? config.copyWith(apiKey: '') : config;
+    setState(() => _aiModelConfig = nextConfig);
+    await _repository.saveAiModelConfig(nextConfig);
+
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected) {
+      final synced = await _bridgeClient.updateAiConfig(
+        baseUrl: nextConfig.normalizedBaseUrl,
+        model: nextConfig.trimmedModel,
+        apiKey: clearApiKey ? null : nextConfig.trimmedApiKey,
+        clearApiKey: clearApiKey,
+      );
+      if (synced.ok) {
+        _showWhisper(
+          clearApiKey
+              ? '已清除 AI 密钥并同步桌面连接器'
+              : '已保存 AI 模型 ${nextConfig.trimmedModel} 并同步连接器',
+          tone: WhisperTone.sync,
+        );
+        return (
+          ok: true,
+          message: clearApiKey
+              ? '已清除本地与桌面连接器中的 API Key'
+              : '已保存并同步至桌面连接器（${nextConfig.trimmedModel}）',
+        );
+      }
+      return (
+        ok: true,
+        message: '本机配置已保存（桌面连接器同步未完成：${synced.message}）',
+      );
+    }
+
+    _showWhisper(
+      clearApiKey
+          ? '已清除本机 AI 密钥'
+          : (nextConfig.isReady
+              ? '已启用直连 AI 模型 · ${nextConfig.trimmedModel}'
+              : '已保存 AI 模型配置'),
+      tone: WhisperTone.sync,
+    );
+    return (
+      ok: true,
+      message: clearApiKey
+          ? '已清除本机 API Key'
+          : (nextConfig.isReady
+              ? '已保存并启用桌面直连 AI（${nextConfig.trimmedModel}）'
+              : '已保存配置（启用开关后生效）'),
+    );
+  }
+
+  Future<AiModelTestResult> _handleTestAiModelConfig(
+    AiModelConfig config,
+  ) async {
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected) {
+      final res = await _bridgeClient.testAiConfig(
+        baseUrl: config.normalizedBaseUrl,
+        model: config.trimmedModel,
+        apiKey: config.trimmedApiKey.isEmpty ? null : config.trimmedApiKey,
+      );
+      return AiModelTestResult(
+        ok: res.ok,
+        message: res.message,
+        latencyMs: res.latencyMs,
+        replyPreview: res.replyPreview,
+      );
+    }
+    return _aiModelClient.testConnection(config);
+  }
+
+  Future<VoiceIntentOutcome> _resolveVoiceUtteranceOutcome(
+    String text, {
+    required String route,
+  }) async {
+    final connected =
+        _bridgeConnectionState == MacBridgeConnectionState.connected;
+    if (connected) {
+      return _bridgeClient.submitVoiceText(
+        text: text,
+        pendingDecisions: _snapshot.pendingDecisions,
+        petName: _snapshot.pet.name,
+        route: route,
+      );
+    }
+    // 未连上桌面连接器但本机已启用 AI 大模型时，直接走 OpenAI 兼容接口并严守高危红线
+    if (_aiModelConfig.isReady) {
+      final directOutcome = await _aiModelClient.routeUtterance(
+        config: _aiModelConfig,
+        utterance: text,
+        pendingDecisions: _snapshot.pendingDecisions,
+        petName: _snapshot.pet.name,
+      );
+      if (directOutcome != null) {
+        return directOutcome;
+      }
+    }
+    return MacBridgeClient.routeVoiceLocally(
+      utterance: text,
+      pendingDecisions: _snapshot.pendingDecisions,
+      petName: _snapshot.pet.name,
+    );
+  }
+
   Future<VoiceIntentOutcome> _handleSubmitVoiceUtterance(String text) async {
     final connected =
         _bridgeConnectionState == MacBridgeConnectionState.connected;
     final route = connected ? 'mac_mic' : 'phone_mic';
-    final outcome = await _bridgeClient.submitVoiceText(
-      text: text,
-      pendingDecisions: _snapshot.pendingDecisions,
-      petName: _snapshot.pet.name,
-      route: route,
-    );
+    final outcome = await _resolveVoiceUtteranceOutcome(text, route: route);
     _applyVoiceOutcome(outcome, route: route);
     return outcome;
   }
@@ -1708,10 +3489,8 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     if (!captured.ok || captured.transcript.isEmpty) {
       return (outcome: null, message: captured.message);
     }
-    final outcome = await _bridgeClient.submitVoiceText(
-      text: captured.transcript,
-      pendingDecisions: _snapshot.pendingDecisions,
-      petName: _snapshot.pet.name,
+    final outcome = await _resolveVoiceUtteranceOutcome(
+      captured.transcript,
       route: 'phone_mic',
     );
     _applyVoiceOutcome(outcome, route: 'phone_mic');
@@ -1805,6 +3584,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       });
       await _syncNotifications(emitNewDecisionAlerts: false);
       _showWhisper('已恢复「${backup.snapshot.pet.name}」LV.${backup.snapshot.pet.level} 存档');
+      _scheduleRemoteSnapshotSync(force: true);
       return (ok: true, message: '存档恢复成功');
     } on FormatException catch (e) {
       return (ok: false, message: e.message);
@@ -1881,7 +3661,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
               outcome: resolvedOutcome,
               selectedOptionId: outcome.optionId,
               voiceNote: outcome.note ?? outcome.transcript,
-              resolvedFrom: 'mobile_app',
+              resolvedFrom: _clientDeviceSource,
               resolvedAt: DateTime.now().millisecondsSinceEpoch,
             ),
           );
@@ -2004,7 +3784,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
                     : 'approved',
                 selectedOptionId: top.options?.first.id,
                 voiceNote: spoken,
-                resolvedFrom: 'mobile_app',
+                resolvedFrom: _clientDeviceSource,
                 resolvedAt: DateTime.now().millisecondsSinceEpoch,
               ),
             );
@@ -2045,7 +3825,10 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     return '今天很安静 · 状态饱满';
   }
 
-  Widget _buildLivingRoomTab(BuildContext context) {
+  Widget _buildLivingRoomTab(
+    BuildContext context, {
+    required bool useDesktopWideLayout,
+  }) {
     final topDecision = _snapshot.pendingDecisions.isNotEmpty
         ? _snapshot.pendingDecisions.first
         : null;
@@ -2053,11 +3836,13 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final hasCoinDrop = _snapshot.events.coinDrop > 0;
 
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final bottomPadding =
+        useDesktopWideLayout ? 24.0 + bottomInset : 92.0 + bottomInset;
 
-    return SafeArea(
+    final mainStage = SafeArea(
       bottom: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(22, 14, 22, 92 + bottomInset),
+        padding: EdgeInsets.fromLTRB(22, 14, 22, bottomPadding),
         child: Column(
           children: [
             // 1. 极简顶部栏（大量留白 + 可点击设备联动状态胶囊，支持连线/背屏回流脉冲）
@@ -2386,10 +4171,166 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         ),
       ),
     );
+
+    final showDesktopSidebar =
+        useDesktopWideLayout && MediaQuery.sizeOf(context).width >= 880;
+    if (!showDesktopSidebar) {
+      return mainStage;
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: mainStage),
+        DesktopCompanionSidebar(
+          snapshot: _snapshot,
+          connectionState: _bridgeConnectionState,
+          activeAgents: _activeAgents,
+          alwaysOnTop: _supportsIndependentPetWindow
+              ? _desktopStandardAlwaysOnTop
+              : _desktopAlwaysOnTop,
+          petOverlayVisible: _supportsIndependentPetWindow
+              ? _desktopPetWindowVisible
+              : _desktopMiniMode,
+          onAutoConnectLocal: () => unawaited(
+            _handleAutoDiscoverLocalBridge().then((res) {
+              if (mounted) {
+                _showWhisper(
+                  res.message,
+                  tone: res.ok ? WhisperTone.sync : WhisperTone.notice,
+                );
+              }
+            }),
+          ),
+          onOpenConsole: () => unawaited(_handleOpenBridgeConsole()),
+          onOpenInbox: () => _selectTab(PocketPetTab.inbox),
+          onOpenSettings: () => _selectTab(PocketPetTab.settings),
+          onOpenQuickSetup: () => unawaited(_openQuickSetupModal()),
+          onSyncSnapshotNow: () => unawaited(
+            _handleSyncPetSnapshotNow().then((res) {
+              if (mounted) {
+                _showWhisper(
+                  res.message,
+                  tone: res.ok ? WhisperTone.sync : WhisperTone.notice,
+                );
+              }
+            }),
+          ),
+          onToggleMiniMode: () => unawaited(_handleToggleDesktopMiniMode()),
+          onToggleAlwaysOnTop: () => unawaited(
+            _handleToggleDesktopAlwaysOnTop(
+              !(_supportsIndependentPetWindow
+                  ? _desktopStandardAlwaysOnTop
+                  : _desktopAlwaysOnTop),
+              target: _supportsIndependentPetWindow ? 'workbench' : null,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _wrapDesktopTabContent(Widget child, bool useDesktopWideLayout) {
+    if (!useDesktopWideLayout) return child;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780),
+        child: child,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    // 若侧栏打开着「一键开箱向导」，实时把最新连接态与 AI 配置同步给弹窗
+    if (_quickSetupNotifier != null) {
+      _quickSetupNotifier!.value = _buildQuickSetupViewData();
+    }
+    // 双窗并存宿主上每次控制台状态变更自动防抖同步至独立透明桌宠浮窗，确保零漂移
+    if (_supportsIndependentPetWindow && _desktopPetWindowVisible) {
+      _schedulePushDesktopPetOverlayState();
+    }
+
+    // 单窗回落宿主（无独立桌宠副窗时）的无边框透明自由桌宠模式
+    if (_desktopMiniMode && !_supportsIndependentPetWindow) {
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ValueListenableBuilder<WhisperCapsuleState>(
+          valueListenable: _choreographer.whisper,
+          builder: (context, whisper, _) =>
+              ValueListenableBuilder<DesktopPetTeleportState>(
+            valueListenable: _teleportState,
+            builder: (context, teleportState, _) => DesktopPetOverlayView(
+              snapshot: _snapshot,
+              preferences: _desktopPetPrefs,
+              alwaysOnTop: _desktopAlwaysOnTop,
+              nativeHovering: _desktopPetHovering,
+              isDragging: _desktopPetDragging,
+              dragTiltRadians: _desktopPetDragging
+                  ? _desktopPetDragTilt
+                  : 0.0,
+              dragVelocity: _desktopPetDragging
+                  ? _desktopPetDragVelocity
+                  : Offset.zero,
+              isWalking: false,
+              walkPhase: 0.0,
+              roamMotionListenable: _desktopRoamDriver.frameListenable,
+              externalLookOffset: _desktopCursorLookOffset,
+              teleportState: teleportState,
+              fxTrigger: _fxTrigger,
+            whisperMessage: whisper.visible ? whisper.message : null,
+            whisperTone: whisper.tone,
+            onTapSettled: _handlePetTapSettled,
+            onComboMilestone: (count) {
+              if (count >= 99 && count % 50 == 0) {
+                _showWhisper(
+                  '${_snapshot.pet.name}满格心动 ×$count',
+                  tone: WhisperTone.celebrate,
+                );
+              }
+            },
+            onComboEnd: _handleComboEnd,
+            onCareAction: _handleDesktopPetCareAction,
+            onResolveDecision: _handleResolveDecision,
+            onOpenInbox: () {
+              _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+              _selectTab(PocketPetTab.inbox);
+            },
+            onOpenVoice: () {
+              _applyDesktopPetModeLocal(enabled: false, syncNativeWindow: true);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _openVoiceOverlay();
+              });
+            },
+            onToggleRoaming: () => _handleUpdateDesktopPetPreferences(
+              _desktopPetPrefs.copyWith(
+                roamingEnabled: !_desktopPetPrefs.roamingEnabled,
+              ),
+              whisper: !_desktopPetPrefs.roamingEnabled
+                  ? '开始在屏幕上自由漫步啦~'
+                  : '已暂停自主漫步',
+            ),
+            onExpandWorkbench: () =>
+                unawaited(_handleToggleDesktopMiniMode()),
+            onRequestContextMenu: () =>
+                unawaited(_handleOpenDesktopPetContextMenu()),
+            onDragStart: _handleDesktopPetDragStart,
+            onDragUpdate: _handleDesktopPetDragUpdate,
+            onDragEnd: _handleDesktopPetDragEnd,
+              onHitRegionsChanged: (rects) => unawaited(
+                NativeBridge.instance.setDesktopPetHitRegions(rects),
+              ),
+              onScaleTransitionComplete: _handleDesktopScaleTransitionComplete,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final useDesktopWideLayout =
+        (_isDesktopHost || kIsWeb) && !_desktopMiniMode && screenWidth >= 760;
     final hasHighRiskDecision = _snapshot.pendingDecisions.any(
       (d) =>
           d.riskLevel == DecisionRiskLevel.high ||
@@ -2408,15 +4349,174 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final hasLivingRoomPostcard =
         _currentTab == PocketPetTab.livingRoom && _unreadPostcard != null;
     final hideBottomDock =
-        _currentTab == PocketPetTab.settings && _settingsInSubpage;
-    // 悬浮在底部 Tab 栏正上方；客厅照料栏、待拍板预览条与新明信片信封卡依次让它平滑上移避让；设置二级子页隐藏 Dock 时自动贴合底部
+        useDesktopWideLayout ||
+        (_currentTab == PocketPetTab.settings && _settingsInSubpage);
+    // 悬浮在底部 Tab 栏正上方；桌面宽屏采用左侧导轨，轻语胶囊贴近窗口底部柔和浮现
     final whisperBottomOffset =
         bottomInset +
-        (_currentTab == PocketPetTab.livingRoom
-            ? 160.0 +
-                (hasLivingRoomDecisionBar ? 84.0 : 0.0) +
-                (hasLivingRoomPostcard ? 72.0 : 0.0)
-            : (hideBottomDock ? 24.0 : 90.0));
+        (useDesktopWideLayout
+            ? 24.0
+            : (_currentTab == PocketPetTab.livingRoom
+                ? 160.0 +
+                    (hasLivingRoomDecisionBar ? 84.0 : 0.0) +
+                    (hasLivingRoomPostcard ? 72.0 : 0.0)
+                : (hideBottomDock ? 24.0 : 90.0)));
+
+    final tabStack = IndexedStack(
+      index: _currentTab.index,
+      children: [
+        _buildLivingRoomTab(
+          context,
+          useDesktopWideLayout: useDesktopWideLayout,
+        ),
+        _wrapDesktopTabContent(
+          ShopSheet(
+            embedded: true,
+            snapshot: _snapshot,
+            onAction: _handleCareAction,
+            onBuyItem: _handleBuyItem,
+            onBuyBundle: _handleBuyBundle,
+            onFastForwardHours: _handleFastForward,
+            onOpenGrowthArchive: _openGrowthArchive,
+            onEquipAccessories: _handleShopEquipAccessories,
+            onLockedAccessoryTap: _handleLockedAccessoryTap,
+            onBuyAccessory: _handleBuyAccessory,
+            onBuyAccessoryWithShards: (slot, value) => _handleBuyAccessory(
+              slot,
+              value,
+              currency: accessoryCurrencyKilnShards,
+            ),
+            onOpenInbox: () => _selectTab(PocketPetTab.inbox),
+            onGoLivingRoom: () => _selectTab(PocketPetTab.livingRoom),
+          ),
+          useDesktopWideLayout,
+        ),
+        _wrapDesktopTabContent(
+          DecisionInboxSheet(
+            embedded: true,
+            resolvedFromSource: _clientDeviceSource,
+            pendingDecisions: _snapshot.pendingDecisions,
+            history: _history,
+            activeAgents: _activeAgents,
+            onResolve: _handleResolveDecision,
+            onDismiss: _handleDismissDecision,
+            onInjectDemo: _handleInjectDemoDecision,
+          ),
+          useDesktopWideLayout,
+        ),
+        // 设置页自带嵌套 Navigator 与全幅滚动容器，内部按 780px 居中内容栏，避免外层 ConstrainedBox 裁切转场与滚动热区
+        DeviceSyncSheet(
+          embedded: true,
+          isActive: _currentTab == PocketPetTab.settings,
+          isDesktopMode: _isDesktopHost,
+          desktopCoexistenceSupported: _supportsIndependentPetWindow,
+          desktopMiniMode: _supportsIndependentPetWindow
+              ? _desktopPetWindowVisible
+              : _desktopMiniMode,
+          desktopAlwaysOnTop: _supportsIndependentPetWindow
+              ? _desktopPetPrefs.petAlwaysOnTop
+              : _desktopAlwaysOnTop,
+          desktopPetPreferences: _desktopPetPrefs,
+          onToggleDesktopMiniMode: _isDesktopHost
+              ? () => unawaited(_handleToggleDesktopMiniMode())
+              : null,
+          onToggleDesktopAlwaysOnTop: _isDesktopHost
+              ? (v) => unawaited(
+                  _handleToggleDesktopAlwaysOnTop(
+                    v,
+                    target: _supportsIndependentPetWindow ? 'pet' : null,
+                  ),
+                )
+              : null,
+          onUpdateDesktopPetPreferences: _isDesktopHost
+              ? (prefs) => _handleUpdateDesktopPetPreferences(prefs)
+              : null,
+          onTeleportDesktopPet: _isDesktopHost
+              ? _handleTeleportDesktopPet
+              : null,
+          onAutoDiscoverLocalBridge: _isDesktopHost
+              ? _handleAutoDiscoverLocalBridge
+              : null,
+          onOpenBridgeConsole: _handleOpenBridgeConsole,
+          onSyncPetSnapshotNow: _handleSyncPetSnapshotNow,
+          onFetchBridgeIntegrations: _bridgeClient.fetchIntegrations,
+          onApplyBridgeIntegration: _bridgeClient.applyIntegration,
+          onInstallDesktopService: _bridgeClient.installDesktopService,
+          onUninstallDesktopService: _bridgeClient.uninstallDesktopService,
+          aiModelConfig: _aiModelConfig,
+          onSaveAiModelConfig: _handleSaveAiModelConfig,
+          onTestAiModelConfig: _handleTestAiModelConfig,
+          onFetchBridgeAiConfig: _bridgeClient.fetchAiConfig,
+          onDiscoverAiProviders: _handleDiscoverAiProviders,
+          onFetchPairingDetails: _bridgeClient.fetchPairingDetails,
+          onRunBridgeQuickstart: _isDesktopHost
+              ? _handleRunBridgeQuickstart
+              : null,
+          latestUpdateResult: _latestUpdateResult,
+          onCheckAppUpdate: _handleCheckAppUpdate,
+          onOpenExternalUrl: _handleOpenExternalUrl,
+          snapshot: _snapshot,
+          iosLiveActivityEnabled: _iosLiveActivityEnabled,
+          hapticsEnabled: _hapticsEnabled,
+          capabilities: _capabilities,
+          notificationPreferences: _notificationPrefs,
+          notificationPermission: _notificationPermission,
+          scheduledNotifications: _scheduledNotifications,
+          onUpdateNotificationPreferences: _handleUpdateNotificationPreferences,
+          onRequestNotificationPermission: _handleRequestNotificationPermission,
+          onSendTestNotification: _handleSendTestNotification,
+          onSendBandTestNotification: _handleSendBandTestNotification,
+          onUpdateCalibration: _handleUpdateCalibration,
+          onToggleIosLiveActivity: _handleToggleIosLiveActivity,
+          onToggleHaptics: _handleToggleHaptics,
+          soundPreferences: _soundPrefs,
+          onUpdateSoundPreferences: _handleUpdateSoundPreferences,
+          randomActionsEnabled: _petRandomActionsEnabled,
+          onToggleRandomActions: _handleToggleRandomActions,
+          onToggleMacBridge: _handleToggleMacBridge,
+          macBridgeConfig: _bridgeConfig,
+          macBridgeConnectionState: _bridgeConnectionState,
+          macBridgeError: _bridgeError,
+          onSaveMacBridgeConfig: _handleSaveMacBridgeConfig,
+          onProbeMacBridge: _bridgeClient.probe,
+          onFetchMacBridgeDiagnostics: _bridgeClient.fetchDiagnostics,
+          onRotateMacBridgeToken: _handleRotateMacBridgeToken,
+          onDisconnectMacBridge: _handleDisconnectMacBridge,
+          onSwitchSttProvider: _handleSwitchSttProvider,
+          onToggleSilentSubtitle: _handleToggleSilentSubtitle,
+          onRenamePet: _handleRenamePet,
+          rivAssetManifest: _rivAssetManifest,
+          onExportBackupJson: _handleExportBackupJson,
+          onRestoreBackupJson: _handleRestoreBackupJson,
+          onPetTap: () => _dispatch(
+            const PetTapAction(),
+            whisper: '${_snapshot.pet.name}蹭了蹭你 · 心情 +6',
+          ),
+          petFxTrigger: _fxTrigger,
+          onFastForwardHours: _handleFastForward,
+          onInjectDemoDecision: _handleInjectDemoDecision,
+          onSubpageActiveChanged: (active) {
+            if (!mounted) return;
+            if (_settingsInSubpage != active ||
+                (active && _activeAchievementBanner != null)) {
+              setState(() {
+                _settingsInSubpage = active;
+                // 进入设置二级子页时温和收起顶部成就横幅，避免遮挡左上角返回按钮
+                if (active) {
+                  _activeAchievementBanner = null;
+                  _extraAchievementCount = 0;
+                }
+              });
+            }
+          },
+          onExportRearScreen: (cal, {required preferShizuku}) =>
+              _repository.exportRearScreenPackage(
+                cal,
+                preferShizuku: preferShizuku,
+              ),
+        ),
+      ],
+    );
 
     return Scaffold(
       body: DecoratedBox(
@@ -2425,105 +4525,46 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         ),
         child: Stack(
           children: [
-            // 四大一级 Tab 视图（保留各页滚动位置与局部状态）
-            IndexedStack(
-              index: _currentTab.index,
-              children: [
-                _buildLivingRoomTab(context),
-                ShopSheet(
-                  embedded: true,
-                  snapshot: _snapshot,
-                  onAction: _handleCareAction,
-                  onBuyItem: _handleBuyItem,
-                  onBuyBundle: _handleBuyBundle,
-                  onFastForwardHours: _handleFastForward,
-                  onOpenGrowthArchive: _openGrowthArchive,
-                  onEquipAccessories: _handleShopEquipAccessories,
-                  onLockedAccessoryTap: _handleLockedAccessoryTap,
-                  onBuyAccessory: _handleBuyAccessory,
-                  onBuyAccessoryWithShards: (slot, value) =>
-                      _handleBuyAccessory(
-                        slot,
-                        value,
-                        currency: accessoryCurrencyKilnShards,
+            // 桌面宽屏模式使用左侧磨砂导轨，手机与迷你桌宠浮窗使用原有底部悬浮 Dock
+            if (useDesktopWideLayout)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DesktopNavigationRail(
+                    currentTab: _currentTab,
+                    onSelectTab: _selectTab,
+                    onVoiceTap: _openVoiceOverlay,
+                    pendingDecisionCount: _snapshot.pendingDecisions.length,
+                    hasHighRiskDecision: hasHighRiskDecision,
+                    shopNeedsRestock: shopNeedsRestock,
+                    bridgeConnected:
+                        _bridgeConnectionState ==
+                        MacBridgeConnectionState.connected,
+                    alwaysOnTop: _supportsIndependentPetWindow
+                        ? _desktopStandardAlwaysOnTop
+                        : _desktopAlwaysOnTop,
+                    petOverlayVisible: _supportsIndependentPetWindow
+                        ? _desktopPetWindowVisible
+                        : _desktopMiniMode,
+                    onToggleMiniMode: () =>
+                        unawaited(_handleToggleDesktopMiniMode()),
+                    onToggleAlwaysOnTop: () => unawaited(
+                      _handleToggleDesktopAlwaysOnTop(
+                        !(_supportsIndependentPetWindow
+                            ? _desktopStandardAlwaysOnTop
+                            : _desktopAlwaysOnTop),
+                        target: _supportsIndependentPetWindow
+                            ? 'workbench'
+                            : null,
                       ),
-                  onOpenInbox: () => _selectTab(PocketPetTab.inbox),
-                  onGoLivingRoom: () => _selectTab(PocketPetTab.livingRoom),
-                ),
-                DecisionInboxSheet(
-                  embedded: true,
-                  pendingDecisions: _snapshot.pendingDecisions,
-                  history: _history,
-                  activeAgents: _activeAgents,
-                  onResolve: _handleResolveDecision,
-                  onDismiss: _handleDismissDecision,
-                  onInjectDemo: _handleInjectDemoDecision,
-                ),
-                DeviceSyncSheet(
-                  embedded: true,
-                  isActive: _currentTab == PocketPetTab.settings,
-                  snapshot: _snapshot,
-                  iosLiveActivityEnabled: _iosLiveActivityEnabled,
-                  hapticsEnabled: _hapticsEnabled,
-                  capabilities: _capabilities,
-                  notificationPreferences: _notificationPrefs,
-                  notificationPermission: _notificationPermission,
-                  scheduledNotifications: _scheduledNotifications,
-                  onUpdateNotificationPreferences:
-                      _handleUpdateNotificationPreferences,
-                  onRequestNotificationPermission:
-                      _handleRequestNotificationPermission,
-                  onSendTestNotification: _handleSendTestNotification,
-                  onSendBandTestNotification: _handleSendBandTestNotification,
-                  onUpdateCalibration: _handleUpdateCalibration,
-                  onToggleIosLiveActivity: _handleToggleIosLiveActivity,
-                  onToggleHaptics: _handleToggleHaptics,
-                  soundPreferences: _soundPrefs,
-                  onUpdateSoundPreferences: _handleUpdateSoundPreferences,
-                  onToggleMacBridge: _handleToggleMacBridge,
-                  macBridgeConfig: _bridgeConfig,
-                  macBridgeConnectionState: _bridgeConnectionState,
-                  macBridgeError: _bridgeError,
-                  onSaveMacBridgeConfig: _handleSaveMacBridgeConfig,
-                  onProbeMacBridge: _bridgeClient.probe,
-                  onFetchMacBridgeDiagnostics: _bridgeClient.fetchDiagnostics,
-                  onRotateMacBridgeToken: _handleRotateMacBridgeToken,
-                  onDisconnectMacBridge: _handleDisconnectMacBridge,
-                  onSwitchSttProvider: _handleSwitchSttProvider,
-                  onToggleSilentSubtitle: _handleToggleSilentSubtitle,
-                  onRenamePet: _handleRenamePet,
-                  rivAssetManifest: _rivAssetManifest,
-                  onExportBackupJson: _handleExportBackupJson,
-                  onRestoreBackupJson: _handleRestoreBackupJson,
-                  onPetTap: () => _dispatch(
-                    const PetTapAction(),
-                    whisper: '${_snapshot.pet.name}蹭了蹭你 · 心情 +6',
+                    ),
+                    onOpenConsole: () => unawaited(_handleOpenBridgeConsole()),
                   ),
-                  petFxTrigger: _fxTrigger,
-                  onFastForwardHours: _handleFastForward,
-                  onInjectDemoDecision: _handleInjectDemoDecision,
-                  onSubpageActiveChanged: (active) {
-                    if (!mounted) return;
-                    if (_settingsInSubpage != active ||
-                        (active && _activeAchievementBanner != null)) {
-                      setState(() {
-                        _settingsInSubpage = active;
-                        // 进入设置二级子页时温和收起顶部成就横幅，避免遮挡左上角返回按钮
-                        if (active) {
-                          _activeAchievementBanner = null;
-                          _extraAchievementCount = 0;
-                        }
-                      });
-                    }
-                  },
-                  onExportRearScreen: (cal, {required preferShizuku}) =>
-                      _repository.exportRearScreenPackage(
-                        cal,
-                        preferShizuku: preferShizuku,
-                      ),
-                ),
-              ],
-            ),
+                  Expanded(child: tabStack),
+                ],
+              )
+            else
+              tabStack,
 
             // 全局轻声反馈 / 线性马达触觉波形微胶囊（独立 ValueListenableBuilder 局部刷新，不重建 4 个 Tab）
             AnimatedPositioned(
@@ -2551,8 +4592,9 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
               ),
             ),
 
-            // 底部对称悬浮 Tab 栏（客厅 · 商场 · 语音胶囊 · 信箱 · 设置，设置二级子页时平滑退场不遮挡内容）
-            Positioned(
+            // 底部对称悬浮 Tab 栏（移动端与迷你桌宠模式启用；宽屏桌面工作台改由左侧导航轨承载）
+            if (!useDesktopWideLayout)
+              Positioned(
               left: 0,
               right: 0,
               bottom: 0,

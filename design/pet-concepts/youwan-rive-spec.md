@@ -2,7 +2,7 @@
 
 > **状态**：**M1 已定稿（Signed Off）**  
 > **定稿方案**：**釉丸 Pro（瓷釉银喉团雀）+ 墨窑 · 守夜枭雀窑变线 + 模块化高定微配饰**  
-> **3D 棚拍精修定稿**：[`high-craft-v2.html`](./high-craft-v2.html) · [`youwan-accessories-v3.html`](./youwan-accessories-v3.html)  
+> **3D 棚拍母图与现行分镜**：[`generated/`](./generated/) · [`promotion-modern-v4.html`](./promotion-modern-v4.html)  
 > **9 表情与成长总表**：[`youwan-spec-v1.html`](./youwan-spec-v1.html) · [`evolution-paths-v1.html`](./evolution-paths-v1.html)  
 > **契约对齐基准**：[`docs/DESIGN_SYSTEM.md`](../../docs/DESIGN_SYSTEM.md)、[`docs/TECH_STACK.md`](../../docs/TECH_STACK.md)
 
@@ -138,11 +138,10 @@ PetStage (512×512)
 | 文件 | 定位 |
 | :--- | :--- |
 | [`youwan-rive-spec.md`](./youwan-rive-spec.md) | **唯一真相源规范文档**：角色定调、3D→Rive 管线、双底光影 Tokens、`PetStateMachine` 契约与扩展槽位 |
-| [`high-craft-v2.html`](./high-craft-v2.html) | **3D 雕塑定稿展板**：可交互 WebGL2 PBR 棚拍对照（釉丸 Pro 瓷白/纯黑 + 墨窑守夜枭雀） |
-| [`youwan-accessories-v3.html`](./youwan-accessories-v3.html) | **高定微配饰定稿展板**：可交互 3D 配饰 4 套方案（针织围巾+琥珀铃、钛金微耳机、细框圆镜、羊绒贝雷帽+领结） |
+| [`generated/`](./generated/) | **3D 棚拍母图源**：7 组陶瓷主体原图（`body_*_raw.jpg`）、12 件配饰总表（`accessories-3d-sheet*.jpg`）与 7 阶勋章原图（`level-medals-3d.jpg`） |
+| [`promotion-modern-v4.html`](./promotion-modern-v4.html) | **6 阶现代晋升演出定稿**：与主屏 `PromotionCeremonyOverlay` 6 套分镜严格对齐 |
 | [`youwan-spec-v1.html`](./youwan-spec-v1.html) | **MVP 9 表情与 4 成长阶段总表**：含 `mood 0~8` 双底切换校验、`stage 0~3` 与 AOD 息屏线稿规范 |
 | [`evolution-paths-v1.html`](./evolution-paths-v1.html) | **4 条窑变成长路径概念表**：素釉晨雀 / 墨窑守夜枭雀 / 金缮晴冠雀 / 云团静眠雀 |
-| [`concepts-v1.html`](./concepts-v1.html) | 初轮 4 物种概念横评归档 |
 
 ### 6.2 给主线程工程侧的对接建议（不阻塞 M1，按需排期）
 

@@ -139,6 +139,20 @@ function attachWebSocketHandlers(ctx: {
       case 'request_state':
         sendWs(ws, { type: 'bridge.state', payload: store.getStatePayload() });
         break;
+      case 'pet.sync_snapshot': {
+        const synced = store.syncPetSnapshot(msg.snapshot, {
+          source: msg.source ?? 'client_ws',
+          force: msg.force,
+        });
+        if (!synced.ok) {
+          sendWs(ws, {
+            type: 'error',
+            code: 'INVALID_PET_SNAPSHOT',
+            message: synced.message,
+          });
+        }
+        break;
+      }
       case 'resolve_decision': {
         const resolution = normalizeResolutionPayload(msg);
         if (!resolution) {

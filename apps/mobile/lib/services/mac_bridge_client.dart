@@ -224,6 +224,268 @@ class RemoteDecisionHistoryItem {
       );
 }
 
+/// 跨端同步的宠物状态快照封装（手机主屏 <-> 桌面连接器 <-> 桌面版）
+class RemotePetSnapshotRecord {
+  const RemotePetSnapshotRecord({
+    required this.snapshot,
+    required this.updatedAt,
+    required this.source,
+    required this.revision,
+  });
+
+  final PocketPetSnapshot snapshot;
+  final int updatedAt;
+  final String source;
+  final int revision;
+
+  static RemotePetSnapshotRecord? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final rawSnap = json['snapshot'];
+    if (rawSnap is! Map<String, dynamic>) return null;
+    try {
+      return RemotePetSnapshotRecord(
+        snapshot: PocketPetSnapshot.fromJson(rawSnap),
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+        source: (json['source'] as String?) ?? 'remote',
+        revision: (json['revision'] as num?)?.toInt() ?? 1,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// 连接器中单个 AI 工具接入状态描述符（GET /v1/integrations）
+class BridgeIntegrationItem {
+  const BridgeIntegrationItem({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.configPath,
+    required this.configured,
+    this.installed = false,
+    required this.autoConfigurable,
+    required this.format,
+    required this.snippetPreview,
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final String configPath;
+  final bool configured;
+  /// 本机是否检测到已安装该工具（旧服务端缺省为 false，兼容回退展示）
+  final bool installed;
+  final bool autoConfigurable;
+  final String format;
+  final String snippetPreview;
+
+  factory BridgeIntegrationItem.fromJson(Map<String, dynamic> json) =>
+      BridgeIntegrationItem(
+        id: (json['id'] as String?) ?? '',
+        name: (json['name'] as String?) ?? '',
+        description: (json['description'] as String?) ?? '',
+        configPath: (json['configPath'] as String?) ?? '',
+        configured: (json['configured'] as bool?) ?? false,
+        installed: (json['installed'] as bool?) ?? false,
+        autoConfigurable: (json['autoConfigurable'] as bool?) ?? false,
+        format: (json['format'] as String?) ?? 'json',
+        snippetPreview: (json['snippetPreview'] as String?) ?? '',
+      );
+}
+
+/// 轻量二维码位图矩阵（由连接器 GET /v1/pairing 返回，供桌面 App 无三方依赖绘制）
+class PairingQrMatrix {
+  const PairingQrMatrix({
+    required this.size,
+    required this.rows,
+  });
+
+  final int size;
+  final List<String> rows;
+
+  bool get isValid => size > 0 && rows.length == size;
+
+  static PairingQrMatrix? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final size = (json['size'] as num?)?.toInt() ?? 0;
+    final rawRows = (json['rows'] as List<dynamic>?) ?? const [];
+    final rows = rawRows.whereType<String>().toList(growable: false);
+    if (size <= 0 || rows.length != size) return null;
+    return PairingQrMatrix(size: size, rows: rows);
+  }
+}
+
+/// 手机扫码配对信息详情（GET /v1/pairing）
+class BridgePairingDetails {
+  const BridgePairingDetails({
+    required this.bridgeId,
+    required this.lanUrl,
+    this.tailscaleUrl,
+    required this.pairingUri,
+    this.qrMatrix,
+  });
+
+  final String bridgeId;
+  final String lanUrl;
+  final String? tailscaleUrl;
+  final String pairingUri;
+  final PairingQrMatrix? qrMatrix;
+
+  static BridgePairingDetails? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final payload = json['payload'] as Map<String, dynamic>? ?? const {};
+    final uri = (json['pairingUri'] as String?)?.trim() ?? '';
+    final lanUrl = (payload['lanUrl'] as String?)?.trim() ?? '';
+    if (uri.isEmpty && lanUrl.isEmpty) return null;
+    return BridgePairingDetails(
+      bridgeId: (payload['bridgeId'] as String?) ?? '',
+      lanUrl: lanUrl,
+      tailscaleUrl: (payload['tailscaleUrl'] as String?)?.trim(),
+      pairingUri: uri,
+      qrMatrix: PairingQrMatrix.tryFromJson(
+        json['qrMatrix'] as Map<String, dynamic>?,
+      ),
+    );
+  }
+}
+
+/// 自动探测到的本机/环境可用 AI 模型服务（零明文密钥）
+class DiscoveredAiProvider {
+  const DiscoveredAiProvider({
+    required this.id,
+    required this.label,
+    required this.baseUrl,
+    required this.models,
+    required this.recommendedModel,
+    this.requiresApiKey = false,
+    this.source = 'local_service',
+    this.hint = '',
+  });
+
+  final String id;
+  final String label;
+  final String baseUrl;
+  final List<String> models;
+  final String recommendedModel;
+  final bool requiresApiKey;
+  final String source; // 'local_service' | 'environment'
+  final String hint;
+
+  bool get isLocalService => source == 'local_service';
+
+  factory DiscoveredAiProvider.fromJson(Map<String, dynamic> json) {
+    final rawModels = (json['models'] as List<dynamic>?) ?? const [];
+    final models = rawModels
+        .whereType<String>()
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty)
+        .toList(growable: false);
+    final rec = (json['recommendedModel'] as String?)?.trim() ??
+        (models.isNotEmpty ? models.first : '');
+    return DiscoveredAiProvider(
+      id: (json['id'] as String?) ?? 'local',
+      label: (json['label'] as String?) ?? '本地模型',
+      baseUrl: (json['baseUrl'] as String?) ?? '',
+      models: models,
+      recommendedModel: rec,
+      requiresApiKey: (json['requiresApiKey'] as bool?) ?? false,
+      source: (json['source'] as String?) ?? 'local_service',
+      hint: (json['hint'] as String?) ?? '',
+    );
+  }
+}
+
+/// 连接器一站式开箱初始化结果（POST /v1/quickstart）
+class BridgeQuickstartResult {
+  const BridgeQuickstartResult({
+    required this.ok,
+    required this.message,
+    this.steps = const [],
+    this.integrations = const [],
+    this.serviceStatus,
+    this.aiConfig,
+    this.pairing,
+    this.aiAutoConfigured = false,
+  });
+
+  final bool ok;
+  final String message;
+  final List<String> steps;
+  final List<BridgeIntegrationItem> integrations;
+  final BridgeServiceStatus? serviceStatus;
+  final BridgeAiConfigSummary? aiConfig;
+  final BridgePairingDetails? pairing;
+  final bool aiAutoConfigured;
+}
+
+/// 桌面连接器脱敏 AI 大模型配置摘要（GET/PATCH /v1/ai/config，严禁包含明文 API Key）
+class BridgeAiConfigSummary {
+  const BridgeAiConfigSummary({
+    required this.baseUrl,
+    required this.model,
+    required this.apiKeyConfigured,
+    this.apiKeyMasked,
+    required this.llmReady,
+  });
+
+  final String baseUrl;
+  final String model;
+  final bool apiKeyConfigured;
+  final String? apiKeyMasked;
+  final bool llmReady;
+
+  static BridgeAiConfigSummary? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final baseUrl = (json['baseUrl'] as String?)?.trim() ?? '';
+    final model = (json['model'] as String?)?.trim() ?? '';
+    if (baseUrl.isEmpty && model.isEmpty) return null;
+    return BridgeAiConfigSummary(
+      baseUrl: baseUrl,
+      model: model,
+      apiKeyConfigured: (json['apiKeyConfigured'] as bool?) ?? false,
+      apiKeyMasked: json['apiKeyMasked'] as String?,
+      llmReady: (json['llmReady'] as bool?) ?? false,
+    );
+  }
+}
+
+/// 跨平台桌面连接器开机常驻服务状态（macOS launchd / Linux systemd / Windows Startup）
+class BridgeServiceStatus {
+  const BridgeServiceStatus({
+    required this.platform,
+    required this.manager,
+    required this.label,
+    required this.configPath,
+    required this.installed,
+    required this.running,
+  });
+
+  final String platform;
+  final String manager;
+  final String label;
+  final String configPath;
+  final bool installed;
+  final bool running;
+
+  String get summaryLabel {
+    if (!installed) return '未安装自启';
+    return running ? '开机自启运行中 ($manager)' : '已配置开机自启 ($manager)';
+  }
+
+  static BridgeServiceStatus? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    return BridgeServiceStatus(
+      platform: (json['platform'] as String?) ?? 'darwin',
+      manager: (json['manager'] as String?) ?? 'launchd',
+      label: (json['label'] as String?) ?? '',
+      configPath: (json['configPath'] as String?) ?? '',
+      installed: (json['installed'] as bool?) ?? false,
+      running: (json['running'] as bool?) ?? false,
+    );
+  }
+}
+
 /// 从 Mac 桥接服务端推送到主屏 App 的实时事件
 sealed class MacBridgeEvent {
   const MacBridgeEvent();
@@ -238,6 +500,7 @@ class MacBridgeStateSyncedEvent extends MacBridgeEvent {
     required this.silentSubtitleOnly,
     this.activeAgents = const [],
     this.recentResolutions = const [],
+    this.petSnapshot,
   });
 
   final AgentBridgeStatus agentBridge;
@@ -247,6 +510,12 @@ class MacBridgeStateSyncedEvent extends MacBridgeEvent {
   final bool silentSubtitleOnly;
   final List<ActiveAgentInfo> activeAgents;
   final List<RemoteDecisionHistoryItem> recentResolutions;
+  final RemotePetSnapshotRecord? petSnapshot;
+}
+
+class MacBridgePetSnapshotEvent extends MacBridgeEvent {
+  const MacBridgePetSnapshotEvent(this.record);
+  final RemotePetSnapshotRecord record;
 }
 
 class MacBridgeDecisionCreatedEvent extends MacBridgeEvent {
@@ -302,12 +571,23 @@ class MacBridgeDiagnostics {
     required this.llmConfigured,
     required this.cloudSttConfigured,
     required this.mlxWhisperAvailable,
+    this.platform = 'darwin',
     this.claudeConfigured = false,
     this.codexConfigured = false,
     this.cursorConfigured = false,
+    this.windsurfConfigured = false,
+    this.opencodeConfigured = false,
+    this.antigravityConfigured = false,
+    this.deepseekHarnessConfigured = false,
+    this.t3SyncActive = false,
+    this.serviceStatus,
+    this.hasPetSnapshot = false,
+    this.petSnapshotRevision = 0,
+    this.micInstallHint,
   });
 
   final String bridgeId;
+  final String platform;
   final int uptimeSec;
   final int connectedClients;
   final int activeAgentCount;
@@ -323,14 +603,28 @@ class MacBridgeDiagnostics {
   final bool claudeConfigured;
   final bool codexConfigured;
   final bool cursorConfigured;
+  final bool windsurfConfigured;
+  final bool opencodeConfigured;
+  final bool antigravityConfigured;
+  final bool deepseekHarnessConfigured;
+  final bool t3SyncActive;
+  final BridgeServiceStatus? serviceStatus;
+  final bool hasPetSnapshot;
+  final int petSnapshotRevision;
+  final String? micInstallHint;
 
   String get configuredAgentsSummary {
     final labels = <String>[
       if (claudeConfigured) 'Claude',
       if (codexConfigured) 'Codex',
       if (cursorConfigured) 'Cursor',
+      if (windsurfConfigured) 'Windsurf',
+      if (opencodeConfigured) 'OpenCode',
+      if (antigravityConfigured) 'Antigravity',
+      if (deepseekHarnessConfigured) 'DeepSeek Harness',
+      if (t3SyncActive) 'T3 Code',
     ];
-    return labels.isEmpty ? '未配置（可在 Mac 运行 setup --write-all）' : labels.join(' · ');
+    return labels.isEmpty ? '未配置（可在连接器中一键接入）' : labels.join(' · ');
   }
 
   factory MacBridgeDiagnostics.fromJson(Map<String, dynamic> json) {
@@ -338,6 +632,7 @@ class MacBridgeDiagnostics {
         json['agentIntegrations'] as Map<String, dynamic>? ?? const {};
     return MacBridgeDiagnostics(
       bridgeId: (json['bridgeId'] as String?) ?? 'mac',
+      platform: (json['platform'] as String?) ?? 'darwin',
       uptimeSec: (json['uptimeSec'] as num?)?.toInt() ?? 0,
       connectedClients: (json['connectedClients'] as num?)?.toInt() ?? 0,
       activeAgentCount: (json['activeAgentCount'] as num?)?.toInt() ?? 0,
@@ -355,6 +650,21 @@ class MacBridgeDiagnostics {
       claudeConfigured: (integrations['claudeConfigured'] as bool?) ?? false,
       codexConfigured: (integrations['codexConfigured'] as bool?) ?? false,
       cursorConfigured: (integrations['cursorConfigured'] as bool?) ?? false,
+      windsurfConfigured:
+          (integrations['windsurfConfigured'] as bool?) ?? false,
+      opencodeConfigured:
+          (integrations['opencodeConfigured'] as bool?) ?? false,
+      antigravityConfigured:
+          (integrations['antigravityConfigured'] as bool?) ?? false,
+      deepseekHarnessConfigured:
+          (integrations['deepseekHarnessConfigured'] as bool?) ?? false,
+      t3SyncActive: (integrations['t3SyncActive'] as bool?) ?? false,
+      serviceStatus: BridgeServiceStatus.tryFromJson(
+        json['serviceStatus'] as Map<String, dynamic>?,
+      ),
+      hasPetSnapshot: (json['hasPetSnapshot'] as bool?) ?? false,
+      petSnapshotRevision: (json['petSnapshotRevision'] as num?)?.toInt() ?? 0,
+      micInstallHint: json['micInstallHint'] as String?,
     );
   }
 }
@@ -397,12 +707,18 @@ class MacBridgeClient {
   StreamSubscription<String>? _wsSub;
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
+  int _connectEpoch = 0;
   bool _disposed = false;
 
   MacBridgeConnectionState get connectionState => _state;
   String? get lastError => _lastError;
   MacBridgeConfig? get config => _config;
   String? get activeBaseUrl => _activeBaseUrl ?? _config?.normalizedBaseUrl;
+  String? get consoleUrl {
+    final base = activeBaseUrl;
+    if (base == null || base.isEmpty) return null;
+    return '$base/console';
+  }
 
   void _setState(MacBridgeConnectionState next, {String? error}) {
     _state = next;
@@ -421,9 +737,11 @@ class MacBridgeClient {
 
   /// 使用当前配置建立 WebSocket 长连接（优先局域网，失败自动回退 Tailscale）
   Future<void> connect(MacBridgeConfig config) async {
+    final myEpoch = ++_connectEpoch;
     _config = config;
     _reconnectTimer?.cancel();
     await _closeSocketOnly();
+    if (_disposed || myEpoch != _connectEpoch) return;
 
     if (!config.isConfigured || !config.enabled) {
       _setState(MacBridgeConnectionState.disconnected);
@@ -438,13 +756,20 @@ class MacBridgeClient {
 
     Object? lastErr;
     for (final candidateBase in _candidateBaseUrls(config)) {
+      if (_disposed || myEpoch != _connectEpoch) return;
       try {
         final wsUri = _buildWsUri(candidateBase);
         final session = await _transport.connectWebSocket(
           uri: wsUri,
           headers: {'Authorization': 'Bearer ${config.bearerToken}'},
         );
-        if (_disposed) {
+        // 若握手期间已被更新代次的 connect / disconnect / dispose 抢占，立即关闭过期连接防孤儿泄漏
+        if (_disposed || myEpoch != _connectEpoch) {
+          await session.close();
+          return;
+        }
+        await _closeSocketOnly();
+        if (_disposed || myEpoch != _connectEpoch) {
           await session.close();
           return;
         }
@@ -455,8 +780,16 @@ class MacBridgeClient {
 
         _wsSub = session.messages.listen(
           _handleRawWsMessage,
-          onError: (_) => _scheduleReconnect('连接中断，正在尝试重连'),
-          onDone: () => _scheduleReconnect('连接已断开，正在尝试重连'),
+          onError: (_) {
+            if (myEpoch == _connectEpoch) {
+              _scheduleReconnect('连接中断，正在尝试重连');
+            }
+          },
+          onDone: () {
+            if (myEpoch == _connectEpoch) {
+              _scheduleReconnect('连接已断开，正在尝试重连');
+            }
+          },
         );
         return;
       } catch (err) {
@@ -464,11 +797,13 @@ class MacBridgeClient {
       }
     }
 
+    if (_disposed || myEpoch != _connectEpoch) return;
     _scheduleReconnect(_friendlyError(lastErr));
   }
 
   /// 主动断开连接并停止自动重连
   Future<void> disconnect() async {
+    _connectEpoch++;
     _reconnectTimer?.cancel();
     _reconnectAttempt = 0;
     await _closeSocketOnly();
@@ -683,10 +1018,419 @@ class MacBridgeClient {
       if (res.statusCode != 200) return null;
       final map = jsonDecode(res.body) as Map<String, dynamic>;
       final payload = map['payload'] as Map<String, dynamic>?;
-      final nextToken = (payload?['bearerToken'] as String?)?.trim();
       final pairingUri = (map['pairingUri'] as String?)?.trim() ?? '';
+      // 兼容标准协议字段 payload.token、历史字段 payload.bearerToken 及 pairingUri 查询参数兜底
+      var nextToken = ((payload?['token'] ?? payload?['bearerToken']) as String?)
+          ?.trim();
+      if ((nextToken == null || nextToken.isEmpty) && pairingUri.isNotEmpty) {
+        nextToken = Uri.tryParse(pairingUri)?.queryParameters['token']?.trim();
+      }
       if (nextToken == null || nextToken.isEmpty) return null;
       return (bearerToken: nextToken, pairingUri: pairingUri);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取全部 AI 工具生态接入状态（GET /v1/integrations）
+  Future<List<BridgeIntegrationItem>?> fetchIntegrations() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/integrations'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final rawList = (map['integrations'] as List<dynamic>?) ?? const [];
+      return rawList
+          .whereType<Map<String, dynamic>>()
+          .map(BridgeIntegrationItem.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 一键在桌面连接器端安全合并指定 AI 工具配置（POST /v1/integrations/apply）
+  Future<List<BridgeIntegrationItem>?> applyIntegration(String target) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/integrations/apply'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'target': target}),
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final rawList = (map['integrations'] as List<dynamic>?) ?? const [];
+      return rawList
+          .whereType<Map<String, dynamic>>()
+          .map(BridgeIntegrationItem.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取桌面连接器当前 AI 大模型配置摘要（GET /v1/ai/config，绝不含明文 Key）
+  Future<BridgeAiConfigSummary?> fetchAiConfig() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/ai/config'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return BridgeAiConfigSummary.tryFromJson(
+        map['aiConfig'] as Map<String, dynamic>?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 热更新桌面连接器 AI 大模型配置（PATCH /v1/ai/config）
+  Future<({bool ok, String message, BridgeAiConfigSummary? summary})>
+      updateAiConfig({
+    String? baseUrl,
+    String? model,
+    String? apiKey,
+    bool clearApiKey = false,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return (ok: false, message: '尚未连接桌面连接器', summary: null);
+    }
+    try {
+      final res = await _transport.request(
+        method: 'PATCH',
+        uri: Uri.parse('$base/v1/ai/config'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'baseUrl': ?baseUrl,
+          'model': ?model,
+          if (apiKey != null && apiKey.isNotEmpty) 'apiKey': apiKey,
+          if (clearApiKey) 'clearApiKey': true,
+        }),
+      );
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode != 200) {
+        return (
+          ok: false,
+          message: (map['message'] as String?) ?? '更新 AI 配置失败 (${res.statusCode})',
+          summary: null,
+        );
+      }
+      final summary = BridgeAiConfigSummary.tryFromJson(
+        map['aiConfig'] as Map<String, dynamic>?,
+      );
+      return (ok: true, message: '已同步至桌面连接器并热生效', summary: summary);
+    } catch (_) {
+      return (ok: false, message: '同步 AI 配置到桌面连接器失败', summary: null);
+    }
+  }
+
+  /// 通过桌面连接器测试 AI 大模型连通性（POST /v1/ai/test）
+  Future<({bool ok, String message, int? latencyMs, String? replyPreview})>
+      testAiConfig({
+    String? baseUrl,
+    String? model,
+    String? apiKey,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return (
+        ok: false,
+        message: '尚未连接桌面连接器',
+        latencyMs: null,
+        replyPreview: null,
+      );
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/ai/test'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'baseUrl': ?baseUrl,
+          'model': ?model,
+          if (apiKey != null && apiKey.isNotEmpty) 'apiKey': apiKey,
+        }),
+        timeout: const Duration(seconds: 12),
+      );
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return (
+        ok: (map['ok'] as bool?) ?? false,
+        message: (map['message'] as String?) ?? '测试完成',
+        latencyMs: (map['latencyMs'] as num?)?.toInt(),
+        replyPreview: map['replyPreview'] as String?,
+      );
+    } catch (_) {
+      return (
+        ok: false,
+        message: '无法通过桌面连接器测试 AI 服务',
+        latencyMs: null,
+        replyPreview: null,
+      );
+    }
+  }
+
+  /// 获取连接器配对详情与轻量二维码矩阵（GET /v1/pairing），供桌面端内置扫码展示
+  Future<BridgePairingDetails?> fetchPairingDetails() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/pairing'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return BridgePairingDetails.tryFromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 通过桌面连接器探测本机免 Key 模型服务与环境变量就绪态（GET /v1/ai/discover）
+  Future<List<DiscoveredAiProvider>> discoverBridgeAiProviders() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return const [];
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/ai/discover'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+        timeout: const Duration(seconds: 4),
+      );
+      if (res.statusCode != 200) return const [];
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final raw = (map['providers'] as List<dynamic>?) ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(DiscoveredAiProvider.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 一键开箱初始化（POST /v1/quickstart）：仅接入本机已装 AI 工具 + 可选开机自启 + 自动选用本机免 Key 模型
+  Future<BridgeQuickstartResult> runQuickstart({
+    bool applyDetectedIntegrations = true,
+    bool installService = false,
+    bool autoSelectLocalAi = true,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return const BridgeQuickstartResult(
+        ok: false,
+        message: '尚未连接桌面连接器',
+      );
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/quickstart'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'applyDetectedIntegrations': applyDetectedIntegrations,
+          'installService': installService,
+          'autoSelectLocalAi': autoSelectLocalAi,
+        }),
+        timeout: const Duration(seconds: 12),
+      );
+      if (res.statusCode != 200) {
+        return BridgeQuickstartResult(
+          ok: false,
+          message: '一键配置失败 (${res.statusCode})',
+        );
+      }
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final steps = ((map['steps'] as List<dynamic>?) ?? const [])
+          .whereType<String>()
+          .toList(growable: false);
+      final rawIntegrations =
+          (map['integrations'] as List<dynamic>?) ?? const [];
+      final integrations = rawIntegrations
+          .whereType<Map<String, dynamic>>()
+          .map(BridgeIntegrationItem.fromJson)
+          .toList(growable: false);
+      return BridgeQuickstartResult(
+        ok: (map['ok'] as bool?) ?? true,
+        message: steps.isNotEmpty ? steps.first : '一键开箱配置已完成',
+        steps: steps,
+        integrations: integrations,
+        serviceStatus: BridgeServiceStatus.tryFromJson(
+          map['serviceStatus'] as Map<String, dynamic>?,
+        ),
+        aiConfig: BridgeAiConfigSummary.tryFromJson(
+          map['aiConfig'] as Map<String, dynamic>?,
+        ),
+        pairing: BridgePairingDetails.tryFromJson(
+          map['pairing'] as Map<String, dynamic>?,
+        ),
+        aiAutoConfigured: (map['aiAutoConfigured'] as bool?) ?? false,
+      );
+    } catch (_) {
+      return const BridgeQuickstartResult(
+        ok: false,
+        message: '一键开箱配置未能完成，请确认桌面连接器在线',
+      );
+    }
+  }
+
+  /// 远程安装/开启桌面连接器开机常驻服务（POST /v1/service/install）
+  Future<({bool ok, String message, BridgeServiceStatus? status})>
+      installDesktopService() async {
+    return _postServiceAction('/v1/service/install', fallbackError: '启用开机自启失败');
+  }
+
+  /// 远程卸载桌面连接器开机常驻服务（POST /v1/service/uninstall）
+  Future<({bool ok, String message, BridgeServiceStatus? status})>
+      uninstallDesktopService() async {
+    return _postServiceAction('/v1/service/uninstall', fallbackError: '移除开机自启失败');
+  }
+
+  Future<({bool ok, String message, BridgeServiceStatus? status})>
+      _postServiceAction(String path, {required String fallbackError}) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return (ok: false, message: '尚未连接桌面连接器', status: null);
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base$path'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      );
+      if (res.statusCode != 200) {
+        return (ok: false, message: '$fallbackError (${res.statusCode})', status: null);
+      }
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final status = BridgeServiceStatus.tryFromJson(
+        map['status'] as Map<String, dynamic>?,
+      );
+      final ok = (map['ok'] as bool?) ?? true;
+      final msg = (map['message'] as String?) ?? (ok ? '操作已完成' : fallbackError);
+      return (ok: ok, message: msg, status: status);
+    } catch (_) {
+      return (ok: false, message: fallbackError, status: null);
+    }
+  }
+
+  /// 向桌面连接器同步当前宠物快照（优先 WS 实时推送，断连或显式要求时走 HTTP PUT）
+  Future<bool> syncPetSnapshot(
+    PocketPetSnapshot snapshot, {
+    required String source,
+    bool force = false,
+    bool preferHttp = false,
+  }) async {
+    final cfg = _config;
+    if (cfg == null || !cfg.isConfigured || !cfg.enabled) return false;
+
+    if (!preferHttp &&
+        _ws != null &&
+        _state == MacBridgeConnectionState.connected) {
+      try {
+        _ws!.send(
+          jsonEncode({
+            'type': 'pet.sync_snapshot',
+            'snapshot': snapshot.toJson(),
+            'source': source,
+            if (force) 'force': true,
+          }),
+        );
+        return true;
+      } catch (_) {
+        // 降级为 HTTP PUT
+      }
+    }
+
+    final base = activeBaseUrl;
+    if (base == null || base.isEmpty) return false;
+    try {
+      final res = await _transport.request(
+        method: 'PUT',
+        uri: Uri.parse('$base/v1/pet/snapshot'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'snapshot': snapshot.toJson(),
+          'source': source,
+          if (force) 'force': true,
+        }),
+      );
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 主动拉取桌面连接器缓存的最新跨端宠物快照（GET /v1/pet/snapshot）
+  Future<RemotePetSnapshotRecord?> fetchRemotePetSnapshot() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/pet/snapshot'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return RemotePetSnapshotRecord.tryFromJson(
+        map['record'] as Map<String, dynamic>?,
+      );
     } catch (_) {
       return null;
     }
@@ -846,8 +1590,19 @@ class MacBridgeClient {
                 .whereType<Map<String, dynamic>>()
                 .map(RemoteDecisionHistoryItem.fromJson)
                 .toList(growable: false),
+            petSnapshot: RemotePetSnapshotRecord.tryFromJson(
+              payload['petSnapshot'] as Map<String, dynamic>?,
+            ),
           ),
         );
+
+      case 'pet.snapshot':
+        final record = RemotePetSnapshotRecord.tryFromJson(
+          msg['record'] as Map<String, dynamic>?,
+        );
+        if (record != null) {
+          onEvent?.call(MacBridgePetSnapshotEvent(record));
+        }
 
       case 'decision.created':
         final rawDec = msg['decision'] as Map<String, dynamic>?;
@@ -967,6 +1722,7 @@ class MacBridgeClient {
 
   Future<void> dispose() async {
     _disposed = true;
+    _connectEpoch++;
     _reconnectTimer?.cancel();
     await _closeSocketOnly();
   }

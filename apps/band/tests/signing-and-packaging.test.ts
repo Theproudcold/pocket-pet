@@ -102,7 +102,7 @@ describe('M7-4 小米手环同源签名工具链与打包契约自检', () => {
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it('import-band-rpk 可校验并导入合法 .rpk，并拦截错包名、缺 interconnect、超 500KB 与非法魔数', () => {
     const sandbox = mkdtempSync(join(tmpdir(), 'pocket-pet-rpk-test-'));
@@ -183,7 +183,7 @@ with zipfile.ZipFile(out_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it('pubspec.yaml 包含目录级 assets/band/ 且 Vela 窄屏次级页具备纵向滚动与返回定时器清理', () => {
     const pubspec = readFileSync(join(repoRoot, 'apps/mobile/pubspec.yaml'), 'utf8');

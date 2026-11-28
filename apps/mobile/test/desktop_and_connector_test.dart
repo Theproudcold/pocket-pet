@@ -509,13 +509,30 @@ void main() {
         expect(center.dx, lessThan(br.dx));
         expect(tl.dy, greaterThan(br.dy));
 
-        // 5. 情境自主小插曲优先响应饥饿/虚弱/脏污且不修改原始快照
+        // 5. 情境自主小插曲优先响应饥饿/虚弱/脏污且不修改原始快照（显式传入时段保证跨时区确定性）
         final baseSnap = createInitialSnapshot(1700000000000);
         final hungrySnap = baseSnap.copyWith(
           stats: baseSnap.stats.copyWith(hunger: 20),
         );
-        final beat = DesktopPetRoamPlanner.pickIdleAutonomyBeat(hungrySnap, 0);
+        final beat = DesktopPetRoamPlanner.pickIdleAutonomyBeat(
+          hungrySnap,
+          0,
+          hourOfDay: 14,
+        );
         expect(beat.whisper, contains('咕咕'));
+        // 深夜时段同样能稳定生成有效小插曲并在多轮采样中覆盖饥饿提示，不受宿主时区影响
+        final lateNightWhispers = [
+          for (var s = 0; s < 30; s++)
+            DesktopPetRoamPlanner.pickIdleAutonomyBeat(
+              hungrySnap,
+              s,
+              hourOfDay: 4,
+            ).whisper,
+        ];
+        expect(
+          lateNightWhispers.any((w) => w.contains('咕咕')),
+          isTrue,
+        );
         expect(hungrySnap.stats.hunger, 20);
       });
 

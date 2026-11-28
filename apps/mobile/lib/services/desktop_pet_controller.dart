@@ -535,11 +535,13 @@ abstract final class DesktopPetRoamPlanner {
     PocketPetSnapshot snapshot,
     int seed, {
     List<String> recentIds = const [],
+    int? hourOfDay,
   }) {
     final action = PetAutonomyEngine.pickNext(
       snapshot: snapshot,
       random: math.Random(seed),
       recentIds: recentIds,
+      hourOfDay: hourOfDay,
     );
     return DesktopPetIdleBeat(
       reaction: action.reaction,

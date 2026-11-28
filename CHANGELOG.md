@@ -7,11 +7,12 @@
 首个公开发布的开源版本（代码采用 Apache-2.0，原创角色「釉丸 / Youwan」及视听资产采用 CC BY-NC-SA 4.0）。
 
 ### 新增与核心能力
-- **跨端主应用（Android / iOS / macOS 桌面版，`apps/mobile`）**：
+- **跨端主应用（Android / iOS / macOS / Windows 桌面版，`apps/mobile`）**：
   - 原创角色「釉丸 / Youwan」7 态 3D 陶瓷分层渲染、眼窝动态五官、3D 微配饰试穿与 4 条窑变成长路线；
   - 纯函数离线时间戳状态机（饱食、清洁、心情、健康、打工、学习、出游明信片、轻成就与虚弱保护底线），与 TypeScript 端共享跨语言 Golden Tests；
   - 决策与审批中心（多 Agent 透视、Diff 预览、高危 1s 长按蓄力、极高危防误触与附注拍板）、双路语音交互、OpenAI 兼容大模型直连（支持本机 Ollama 免 Key）与温润窑瓷音效系统；
   - macOS 原生桌面工作台 + 独立透明自由桌宠双窗口并存（支持菜单栏常驻、自主漫步、跨屏拖拽、全局目光追随与传送门特效）；
+  - Windows x64 绿色便携桌面工作台（Win32 极薄原生桥接支持浏览器外链跳转、窑瓷 WAV 音效与窗口置顶，采用 `%LOCALAPPDATA%\PocketPet\` 原子 JSON 本地持久化与本机连接器自动探测）；
   - JSON 存档主权导出/导入（自动剥离密钥）与内置 **GitHub Releases 检查更新**（设置 -> 关于与检查更新）。
 - **跨平台桌面连接器 & 内置 Web 控制中心（`apps/mac-bridge`）**：
   - Fastify + WebSocket 私网安全网关（默认仅放行回环、局域网与 Tailscale 私网，0600 落盘随机 Bearer Token，支持在线密钥轮换）；

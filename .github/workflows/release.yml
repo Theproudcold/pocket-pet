@@ -10,6 +10,11 @@ on:
         description: "Release tag (e.g. v0.1.0)"
         required: true
         type: string
+      only_windows:
+        description: "Build & upload Windows x64 package only"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -52,8 +57,9 @@ jobs:
           flutter test
 
   build-rearscreen-and-bridge:
-    name: Build Rearscreen & Desktop Bridge Bundles
+    name: Build Rearscreen Offline Pack
     needs: verify
+    if: ${{ !inputs.only_windows }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -78,10 +84,12 @@ jobs:
           cp apps/rearscreen/dist/index.html release-artifacts/rearscreen-pack/index.html
           cp apps/rearscreen/maml/manifest.template.xml release-artifacts/rearscreen-pack/manifest.template.xml
           cp apps/rearscreen/README.md release-artifacts/rearscreen-pack/README.md
+          cp LICENSE release-artifacts/rearscreen-pack/LICENSE
+          cp NOTICE release-artifacts/rearscreen-pack/NOTICE
           (cd release-artifacts/rearscreen-pack && zip -r "../pocket-pet-rearscreen-${TAG_NAME}.zip" .)
           rm -rf release-artifacts/rearscreen-pack
 
-      - name: Upload web/bridge artifacts
+      - name: Upload rearscreen artifact
         uses: actions/upload-artifact@v4
         with:
           name: rearscreen-artifacts
@@ -90,6 +98,7 @@ jobs:
   build-android:
     name: Build Android APK (Pure Open Source)
     needs: verify
+    if: ${{ !inputs.only_windows }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -126,8 +135,9 @@ jobs:
           path: release-artifacts/*.apk
 
   build-macos:
-    name: Build macOS Desktop App
+    name: Build macOS Desktop DMG
     needs: verify
+    if: ${{ !inputs.only_windows }}
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -160,25 +170,76 @@ jobs:
           name: macos-artifact
           path: release-artifacts/*.dmg
 
+  build-windows:
+    name: Build Windows x64 Desktop ZIP
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.38.7"
+          channel: "stable"
+          cache: true
+
+      - name: Build Windows x64 Release & Package Portable ZIP
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TAG_NAME.TrimStart("v")
+          Push-Location apps/mobile
+          flutter pub get
+          flutter build windows --release --dart-define="POCKET_PET_VERSION=$version"
+          Pop-Location
+
+          $stageRoot = "release-artifacts/windows-stage/PocketPet"
+          New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
+          Copy-Item -Recurse -Force "apps/mobile/build/windows/x64/runner/Release/*" $stageRoot
+          Copy-Item -Force "LICENSE" "$stageRoot/LICENSE"
+          Copy-Item -Force "NOTICE" "$stageRoot/NOTICE"
+          Copy-Item -Force "ASSETS_LICENSE.md" "$stageRoot/ASSETS_LICENSE.md"
+
+          $zipPath = "release-artifacts/pocket-pet-windows-x64-$($env:TAG_NAME).zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path "$stageRoot" -DestinationPath $zipPath -CompressionLevel Optimal
+          Remove-Item -Recurse -Force "release-artifacts/windows-stage"
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifact
+          path: release-artifacts/*.zip
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-rearscreen-and-bridge, build-android, build-macos]
+    needs: [verify, build-rearscreen-and-bridge, build-android, build-macos, build-windows]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      (inputs.only_windows || (
+        needs.build-rearscreen-and-bridge.result == 'success' &&
+        needs.build-android.result == 'success' &&
+        needs.build-macos.result == 'success'
+      ))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download built artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist-release
           merge-multiple: true
 
-      - name: Generate SHA256SUMS
-        working-directory: dist-release
-        run: sha256sum * > SHA256SUMS.txt
-
-      - name: Create or update GitHub Release
+      - name: Create or update GitHub Release & Sync SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
@@ -191,3 +252,10 @@ jobs:
               --title "Pocket Pet ${TAG_NAME}" \
               --generate-notes
           fi
+
+          # 基于线上 Release 全部实时资产摘要生成统一 SHA256SUMS.txt，避免覆盖既有演示视频等附加资产的校验行
+          gh release view "${TAG_NAME}" --json assets \
+            --jq '.assets[] | select(.name != "SHA256SUMS.txt") | "\(.digest | ltrimstr("sha256:"))  \(.name)"' \
+            | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "${TAG_NAME}" SHA256SUMS.txt --clobber

@@ -18,6 +18,8 @@ import '../services/sound_models.dart';
 import '../services/voice_timeline.dart';
 import '../widgets/pet_rive_contract.dart';
 import 'pet_backup_codec.dart';
+import 'pet_file_store_stub.dart'
+    if (dart.library.io) 'pet_file_store_io.dart';
 
 // 持久化层返回结果（已自动合并离线背屏/手环动作并完成时间戳结算）
 class HydratedPetState {
@@ -37,10 +39,12 @@ class HydratedPetState {
 }
 
 // 统一本地持久化仓储
-// Android / iOS 直连共享 SQLite 文件 pocket_pet.db（WAL 模式，与 Android Kotlin ContentProvider 同库零复制），
-// Web 预览与单元测试自动降级为内存后端。
+// Android / iOS / macOS 直连共享 SQLite 文件 pocket_pet.db（WAL 模式，与 Android Kotlin ContentProvider 同库零复制），
+// Windows / Linux 采用零原生依赖的原子 JSON 文件存储，Web 预览与单元测试自动降级为内存后端。
 class PetRepository {
-  PetRepository({this.useMemoryOnly = false});
+  PetRepository({this.useMemoryOnly = false, String? fileStorePath})
+      : _explicitFileStorePath = fileStorePath,
+        _fileStore = PetFileStore(overridePath: fileStorePath);
 
   static const String dbFileName = 'pocket_pet.db';
   static const String notificationPreferencesKey = 'notification_preferences';
@@ -52,9 +56,14 @@ class PetRepository {
   static const String randomActionsEnabledKey = 'pet_random_actions_enabled';
   static const String aiModelConfigKey = 'ai_model_config';
   final bool useMemoryOnly;
+  final String? _explicitFileStorePath;
+  final PetFileStore _fileStore;
 
   Database? _db;
   Future<Database?>? _openingDb;
+  bool _fileStoreLoaded = false;
+  Future<void>? _loadingFileStore;
+  Future<void> _fileWriteQueue = Future<void>.value();
   PocketPetSnapshot? _memorySnapshot;
   String? _lastSavedSnapshotJson;
   String? _memoryBandSnapshotLiteJson;
@@ -68,12 +77,198 @@ class PetRepository {
   AiModelConfig? _memoryAiModelConfig;
   bool _appPreferencesEnsured = false;
 
+  bool get _shouldUseFileStore =>
+      !useMemoryOnly &&
+      !kIsWeb &&
+      (_explicitFileStorePath != null ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
   bool get _shouldUseSqflite =>
       !useMemoryOnly &&
       !kIsWeb &&
+      _explicitFileStorePath == null &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
+
+  /// 懒加载 Windows / Linux 原子 JSON 状态文件，幂等合并至内存缓存
+  Future<void> _ensureFileStoreLoaded() async {
+    if (!_shouldUseFileStore || _fileStoreLoaded) return;
+    final inFlight = _loadingFileStore;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+    final future = _loadFileStoreInternal();
+    _loadingFileStore = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_loadingFileStore, future)) {
+        _loadingFileStore = null;
+      }
+    }
+  }
+
+  Future<void> _loadFileStoreInternal() async {
+    final data = await _fileStore.readJsonMap();
+    _fileStoreLoaded = true;
+    if (data == null) return;
+
+    final rawSnap = data['snapshot'];
+    if (rawSnap is Map) {
+      try {
+        _memorySnapshot = PocketPetSnapshot.fromJson(
+          rawSnap.map((k, v) => MapEntry(k.toString(), v)),
+        );
+        _lastSavedSnapshotJson = jsonEncode(_memorySnapshot!.toJson());
+      } catch (_) {}
+    }
+
+    final rawBandLite = data[bandSnapshotLiteKey];
+    if (rawBandLite is String && rawBandLite.isNotEmpty) {
+      _memoryBandSnapshotLiteJson = rawBandLite;
+    }
+
+    final rawHistory = data['history'];
+    if (rawHistory is List) {
+      _memoryHistory.clear();
+      for (final item in rawHistory.take(50)) {
+        if (item is Map) {
+          try {
+            final map = item.map((k, v) => MapEntry(k.toString(), v));
+            final dec = map['decision'];
+            if (dec is Map) {
+              _memoryHistory.add(
+                DecisionHistoryEntry(
+                  decision: PendingDecision.fromJson(
+                    dec.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                  outcome: (map['outcome'] as String?) ?? 'approved',
+                  resolvedAt: (map['resolvedAt'] as num?)?.toInt() ?? 0,
+                  selectedOptionLabel: map['selectedOptionLabel'] as String?,
+                  resolvedFrom: map['resolvedFrom'] as String?,
+                  voiceNote: map['voiceNote'] as String?,
+                ),
+              );
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    final rawVoice = data[voiceTimelineKey];
+    if (rawVoice is List) {
+      final parsed = <VoiceTimelineEntry>[];
+      for (final item in rawVoice.take(kMaxVoiceTimelineEntries)) {
+        if (item is Map) {
+          try {
+            parsed.add(
+              VoiceTimelineEntry.fromJson(
+                item.map((k, v) => MapEntry(k.toString(), v)),
+              ),
+            );
+          } catch (_) {}
+        }
+      }
+      _memoryVoiceTimeline = parsed;
+    }
+
+    final rawNotif = data[notificationPreferencesKey];
+    if (rawNotif is Map) {
+      try {
+        _memoryNotificationPrefs = NotificationPreferences.fromJson(
+          rawNotif.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      } catch (_) {}
+    }
+
+    final rawSound = data[soundPreferencesKey];
+    if (rawSound is Map) {
+      try {
+        _memorySoundPrefs = SoundPreferences.fromJson(
+          rawSound.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      } catch (_) {}
+    }
+
+    final rawDesktop = data[desktopPetPreferencesKey];
+    if (rawDesktop is Map) {
+      try {
+        _memoryDesktopPetPrefs = DesktopPetPreferences.fromJson(
+          rawDesktop.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      } catch (_) {}
+    }
+
+    final rawRandom = data[randomActionsEnabledKey];
+    if (rawRandom is bool) {
+      _memoryRandomActionsEnabled = rawRandom;
+    }
+
+    final rawBridge = data[macBridgeConfigKey];
+    if (rawBridge is Map) {
+      try {
+        _memoryMacBridgeConfig = MacBridgeConfig.fromJson(
+          rawBridge.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      } catch (_) {}
+    }
+
+    final rawAi = data[aiModelConfigKey];
+    if (rawAi is Map) {
+      try {
+        _memoryAiModelConfig = AiModelConfig.fromJson(
+          rawAi.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// 串行原子落盘 Windows / Linux 完整状态文件，防止高频写操作产生 `.tmp` 竞争
+  Future<void> _flushFileStore() async {
+    if (!_shouldUseFileStore) return;
+    final payload = <String, dynamic>{
+      'schemaVersion': 1,
+      'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      if (_memorySnapshot != null) 'snapshot': _memorySnapshot!.toJson(),
+      if (_memoryBandSnapshotLiteJson != null)
+        bandSnapshotLiteKey: _memoryBandSnapshotLiteJson,
+      'history': _memoryHistory
+          .take(50)
+          .map(
+            (e) => {
+              'decision': e.decision.toJson(),
+              'outcome': e.outcome,
+              'resolvedAt': e.resolvedAt,
+              if (e.selectedOptionLabel != null)
+                'selectedOptionLabel': e.selectedOptionLabel,
+              if (e.resolvedFrom != null) 'resolvedFrom': e.resolvedFrom,
+              if (e.voiceNote != null) 'voiceNote': e.voiceNote,
+            },
+          )
+          .toList(growable: false),
+      voiceTimelineKey: _memoryVoiceTimeline
+          .take(kMaxVoiceTimelineEntries)
+          .map((e) => e.toJson())
+          .toList(growable: false),
+      if (_memoryNotificationPrefs != null)
+        notificationPreferencesKey: _memoryNotificationPrefs!.toJson(),
+      if (_memorySoundPrefs != null)
+        soundPreferencesKey: _memorySoundPrefs!.toJson(),
+      if (_memoryDesktopPetPrefs != null)
+        desktopPetPreferencesKey: _memoryDesktopPetPrefs!.toJson(),
+      if (_memoryRandomActionsEnabled != null)
+        randomActionsEnabledKey: _memoryRandomActionsEnabled,
+      if (_memoryMacBridgeConfig != null)
+        macBridgeConfigKey: _memoryMacBridgeConfig!.toJson(),
+      if (_memoryAiModelConfig != null)
+        aiModelConfigKey: _memoryAiModelConfig!.toJson(),
+    };
+    _fileWriteQueue = _fileWriteQueue.then((_) => _fileStore.writeJsonMap(payload));
+    await _fileWriteQueue;
+  }
 
   Future<Database?> _openDb() async {
     if (!_shouldUseSqflite) return null;
@@ -179,6 +374,7 @@ class PetRepository {
   Future<NotificationPreferences> loadNotificationPreferences() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return _memoryNotificationPrefs ?? const NotificationPreferences();
     }
     final rows = await db.query(
@@ -205,9 +401,13 @@ class PetRepository {
   Future<void> saveNotificationPreferences(
     NotificationPreferences prefs,
   ) async {
+    await _ensureFileStoreLoaded();
     _memoryNotificationPrefs = prefs;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -223,6 +423,7 @@ class PetRepository {
   Future<SoundPreferences> loadSoundPreferences() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return _memorySoundPrefs ?? const SoundPreferences();
     }
     final rows = await db.query(
@@ -246,9 +447,13 @@ class PetRepository {
 
   /// 持久化本机音效偏好（键值表 upsert，不修改跨端快照契约）
   Future<void> saveSoundPreferences(SoundPreferences prefs) async {
+    await _ensureFileStoreLoaded();
     _memorySoundPrefs = prefs;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -264,6 +469,7 @@ class PetRepository {
   Future<DesktopPetPreferences> loadDesktopPetPreferences() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return _memoryDesktopPetPrefs ?? const DesktopPetPreferences();
     }
     final rows = await db.query(
@@ -287,9 +493,13 @@ class PetRepository {
 
   /// 持久化本机桌面端自由桌宠偏好
   Future<void> saveDesktopPetPreferences(DesktopPetPreferences prefs) async {
+    await _ensureFileStoreLoaded();
     _memoryDesktopPetPrefs = prefs;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -305,6 +515,7 @@ class PetRepository {
   Future<bool> loadRandomActionsEnabled() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return _memoryRandomActionsEnabled ?? true;
     }
     final rows = await db.query(
@@ -320,9 +531,13 @@ class PetRepository {
 
   /// 持久化本机宠物自主随机动作开关
   Future<void> saveRandomActionsEnabled(bool enabled) async {
+    await _ensureFileStoreLoaded();
     _memoryRandomActionsEnabled = enabled;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -338,6 +553,7 @@ class PetRepository {
   Future<AiModelConfig> loadAiModelConfig() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return _memoryAiModelConfig ?? const AiModelConfig();
     }
     final rows = await db.query(
@@ -359,9 +575,13 @@ class PetRepository {
 
   /// 持久化本机 OpenAI 兼容 AI 大模型连接配置
   Future<void> saveAiModelConfig(AiModelConfig config) async {
+    await _ensureFileStoreLoaded();
     _memoryAiModelConfig = config;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -376,7 +596,10 @@ class PetRepository {
   /// 读取本机保存的 Mac 协同桥接配对与语音引擎配置
   Future<MacBridgeConfig?> loadMacBridgeConfig() async {
     final db = await _openDb();
-    if (db == null) return _memoryMacBridgeConfig;
+    if (db == null) {
+      await _ensureFileStoreLoaded();
+      return _memoryMacBridgeConfig;
+    }
     final rows = await db.query(
       'app_preferences',
       columns: ['pref_value'],
@@ -396,9 +619,13 @@ class PetRepository {
 
   /// 保存或清除 Mac 协同桥接配对配置
   Future<void> saveMacBridgeConfig(MacBridgeConfig? config) async {
+    await _ensureFileStoreLoaded();
     _memoryMacBridgeConfig = config;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     if (config == null) {
       await db.delete(
         'app_preferences',
@@ -422,6 +649,7 @@ class PetRepository {
   Future<List<VoiceTimelineEntry>> loadVoiceTimeline() async {
     final db = await _openDb();
     if (db == null) {
+      await _ensureFileStoreLoaded();
       return List<VoiceTimelineEntry>.unmodifiable(_memoryVoiceTimeline);
     }
     final rows = await db.query(
@@ -448,10 +676,14 @@ class PetRepository {
 
   /// 持久化双路语音互动时间轴
   Future<void> saveVoiceTimeline(List<VoiceTimelineEntry> entries) async {
+    await _ensureFileStoreLoaded();
     final trimmed = entries.take(kMaxVoiceTimelineEntries).toList(growable: false);
     _memoryVoiceTimeline = trimmed;
     final db = await _openDb();
-    if (db == null) return;
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
     await db.insert(
       'app_preferences',
       {
@@ -465,6 +697,7 @@ class PetRepository {
 
   /// 从已校验的存档备份全量恢复宠物快照、决策历史与语音时间轴
   Future<void> replaceAllFromBackup(PetBackupPayload backup) async {
+    await _ensureFileStoreLoaded();
     final encodedSnapshotJson = jsonEncode(backup.snapshot.toJson());
     final bandLiteJson = jsonEncode(
       projectBandSnapshot(backup.snapshot, backup.snapshot.events.lastTickAt)
@@ -523,6 +756,8 @@ class PetRepository {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       });
+    } else {
+      await _flushFileStore();
     }
     await NativeBridge.instance.notifySnapshotChanged(
       backup.snapshot,
@@ -572,6 +807,7 @@ class PetRepository {
         );
       }).toList();
     } else {
+      await _ensureFileStoreLoaded();
       loaded = _memorySnapshot;
       history = List<DecisionHistoryEntry>.from(_memoryHistory);
     }
@@ -665,6 +901,7 @@ class PetRepository {
 
   /// 持久化权威快照并即时广播通知小米背屏 ContentProvider 与 iOS App Group
   Future<void> saveSnapshot(PocketPetSnapshot snapshot) async {
+    await _ensureFileStoreLoaded();
     _memorySnapshot = snapshot;
     final encodedJson = jsonEncode(snapshot.toJson());
     if (encodedJson == _lastSavedSnapshotJson) {
@@ -698,6 +935,8 @@ class PetRepository {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       persistedInDb = true;
+    } else {
+      await _flushFileStore();
     }
     await NativeBridge.instance.notifySnapshotChanged(
       snapshot,
@@ -709,7 +948,10 @@ class PetRepository {
   /// 读取最新预序列化的小米手环精简快照 JSON（供调试或原生同步兜底）
   Future<String?> loadLatestBandSnapshotLiteJson() async {
     final db = await _openDb();
-    if (db == null) return _memoryBandSnapshotLiteJson;
+    if (db == null) {
+      await _ensureFileStoreLoaded();
+      return _memoryBandSnapshotLiteJson;
+    }
     final rows = await db.query(
       'app_preferences',
       columns: ['pref_value'],
@@ -723,6 +965,7 @@ class PetRepository {
 
   /// 追加一条已拍板决策历史
   Future<void> appendDecisionHistory(DecisionHistoryEntry entry) async {
+    await _ensureFileStoreLoaded();
     _memoryHistory.insert(0, entry);
     final db = await _openDb();
     if (db != null) {
@@ -734,6 +977,8 @@ class PetRepository {
         'resolved_from': entry.resolvedFrom,
         'voice_note': entry.voiceNote,
       });
+    } else {
+      await _flushFileStore();
     }
   }
 

@@ -13,7 +13,7 @@
   <img src="./docs/media/hero-cover.webp" alt="Pocket Pet · 釉丸 主视觉预览" width="100%" />
 </p>
 
-以**全机型通用主应用（Android / iOS / macOS 桌面版）**为核心主体，并原生延伸至 **小米 17 Pro 系列妙享背屏（免 Root MAML 单文件离线包）** 与 **小米手环（L0 全系腕上提醒 + 可选 Xiaomi Vela 快应用）**。
+以**全机型通用主应用（Android / iOS / macOS / Windows 桌面版）**为核心主体，并原生延伸至 **小米 17 Pro 系列妙享背屏（免 Root MAML 单文件离线包）** 与 **小米手环（L0 全系腕上提醒 + 可选 Xiaomi Vela 快应用）**。
 
 ---
 
@@ -28,7 +28,7 @@
 <p align="center">
   <a href="https://github.com/Theproudcold/pocket-pet/releases/download/v0.1.0/pocket-pet-demo-v0.1.0.mp4"><strong>观看 / 下载 1080p 完整演示视频（40s · 含窑瓷音效 · 7.2 MB）</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Theproudcold/pocket-pet/releases/tag/v0.1.0">下载 v0.1.0 多端发行包（Android APK / macOS DMG / 背屏离线包）</a>
+  <a href="https://github.com/Theproudcold/pocket-pet/releases/tag/v0.1.0">下载 v0.1.0 多端发行包（Android APK / macOS DMG / Windows ZIP / 背屏离线包）</a>
 </p>
 
 | 小米 17 Pro 妙享背屏 · 高危两段错位二次确认 | 息屏直回 Mac · 审批完成与静音字幕 |
@@ -62,7 +62,7 @@
 
 | 端侧模块 | 目录 | 核心能力 | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **跨端主应用（Android / iOS / macOS）** | [`apps/mobile`](./apps/mobile/README.md) | 3D 陶瓷分层养宠客厅、窑变成长、商场、明信片相册、决策信箱、双路语音、macOS 菜单栏/迷你桌宠浮窗、原生音频/触觉与存档主权 | 核心完成（iOS WidgetKit 需 Xcode 挂载扩展） |
+| **跨端主应用（Android / iOS / macOS / Windows）** | [`apps/mobile`](./apps/mobile/README.md) | 3D 陶瓷分层养宠客厅、窑变成长、商场、明信片相册、决策信箱、双路语音、macOS 双窗自由桌宠 / Windows 便携工作台、原生音频/触觉与存档主权 | 核心完成（Windows 一期提供完整桌面工作台，iOS WidgetKit 需 Xcode 挂载扩展） |
 | **桌面连接器 & Web 控制中心** | [`apps/mac-bridge`](./apps/mac-bridge/README.md) | Fastify + `ws` 私网网关、随机 Bearer Token 扫码配对、8 大 AI 工具一键合并、MCP Server、Claude Code Hooks、跨平台开机守护（launchd / systemd / Windows Startup） | 核心完成 |
 | **小米 17 Pro 妙享背屏** | [`apps/rearscreen`](./apps/rearscreen/README.md) | `904×572` / `976×596` 纯黑 OLED 单文件离线包、双摄避让安全区、AOD 防烧屏、免 Root 导出/Shizuku 通道 + 桌面 1:1 模拟器 | 模拟器与单文件包完成，持续真机打磨 |
 | **小米手环腕上延伸端** | [`apps/band`](./apps/band/README.md) | L0 全系高优震动提醒（零侧载默认主力）+ 可选 Xiaomi Vela 快应用（手环 9 / 9 Pro / 10）与三机型桌面 1:1 模拟器 | L0 真机通过；L1 模拟器与 `.rpk` 工具链就绪 |

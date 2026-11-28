@@ -25,7 +25,7 @@ Pocket Pet 采用**代码与原创资产双协议**模式：
 | `apps/mobile/assets/postcards/` | 原创出游明信片插画素材 |
 | `apps/mobile/assets/sounds/` | 窑瓷音效合成资产（`*.wav`） |
 | `apps/mobile/assets/rive/` | 釉丸角色 `.riv` 动画资产（导入后） |
-| `apps/mobile/android/app/src/main/res/mipmap-*`、`apps/mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/`、`apps/mobile/macos/Runner/Assets.xcassets/AppIcon.appiconset/` | 包含釉丸形象的各端应用图标 |
+| `apps/mobile/android/app/src/main/res/mipmap-*`、`apps/mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/`、`apps/mobile/macos/Runner/Assets.xcassets/AppIcon.appiconset/`、`apps/mobile/windows/runner/resources/app_icon.ico` | 包含釉丸形象的各端应用图标 |
 | `apps/band/vela/src/common/icon.png` 及 `apps/band/vela/src/common/pet/`（如有导出静帧） | 小米手环端釉丸图标与静态表情帧 |
 | `design/app-icon/` | 釉丸应用图标母稿（SVG / PNG） |
 | `design/pet-concepts/` | 釉丸角色设计稿、原图与设定图 |

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
+import '../storage/pet_file_store_stub.dart'
+    if (dart.library.io) '../storage/pet_file_store_io.dart';
 import 'desktop_pet_controller.dart';
 import 'desktop_pet_overlay_bridge.dart';
 import 'notification_models.dart';
@@ -894,12 +896,19 @@ class NativeBridge {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'readLocalBridgeConfig',
       );
-      return _parseLocalBridgeDiscovery(raw);
+      final parsed = _parseLocalBridgeDiscovery(raw);
+      if (parsed != null) return parsed;
     } on MissingPluginException {
-      return null;
+      // Windows / Linux 等未提供原生通道实现时回落到 Dart 侧直接读取用户目录配置文件
     } on PlatformException {
       return null;
     }
+    if (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux) {
+      final fromFile = await readLocalBridgeConfigFromHome();
+      return _parseLocalBridgeDiscovery(fromFile);
+    }
+    return null;
   }
 
   /// 桌面端零终端命令开箱：自动检测连接器是否在线，未运行时静默拉起并等待就绪

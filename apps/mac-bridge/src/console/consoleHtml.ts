@@ -571,6 +571,44 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
             <div id="voice-subtitle-box" class="mono-line" style="margin-top:10px;">暂无最新语音字幕</div>
           </section>
 
+          <section class="card" id="approval-rules-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">低/中危白名单减噪</h2>
+                <p class="card-subtitle">仅支持低/中危命令自动放行；高危与极高危硬编码禁止加入白名单</p>
+              </div>
+              <span class="tag" id="rules-count-tag">0 条规则</span>
+            </div>
+            <div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,0.9fr);gap:8px;margin-bottom:8px;">
+              <input class="field" style="padding:8px 11px;font-size:12px;" id="rule-command-input" placeholder="命令前缀（必填，如 pnpm test）" />
+              <input class="field" style="padding:8px 11px;font-size:12px;" id="rule-source-input" placeholder="来源（可选，如 Claude Code）" />
+            </div>
+            <div style="display:grid;grid-template-columns:minmax(0,1.4fr) auto auto;gap:8px;margin-bottom:10px;align-items:center;">
+              <input class="field" style="padding:8px 11px;font-size:12px;" id="rule-cwd-input" placeholder="项目目录前缀（可选，如 /Users/me/repo）" />
+              <select class="field" style="padding:8px 10px;font-size:12px;width:auto;" id="rule-risk-select">
+                <option value="medium">中危及以下</option>
+                <option value="low">仅低危</option>
+              </select>
+              <button class="btn btn-primary btn-sm" id="btn-add-rule">添加规则</button>
+            </div>
+            <div id="rule-feedback" style="font-size:11.5px;color:var(--crimson);margin-bottom:8px;" class="hidden"></div>
+            <div id="approval-rules-box"></div>
+          </section>
+
+          <section class="card" id="companion-recap-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">伴工复盘</h2>
+                <p class="card-subtitle" id="companion-recap-sub">按日与 Agent 汇总伴工专注时长与决策记录</p>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-primary btn-sm" id="btn-recap-today">今日</button>
+                <button class="btn btn-ghost btn-sm" id="btn-recap-week">近 7 天</button>
+              </div>
+            </div>
+            <div id="companion-recap-box"></div>
+          </section>
+
           <section class="card">
             <div class="card-header">
               <div>
@@ -716,6 +754,9 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         aiConfig: null,
         aiDiscovery: null,
         integrations: [],
+        approvalRules: [],
+        companionSummary: null,
+        recapRange: 'today',
         logs: [],
         ws: null,
         reconnectTimer: null,
@@ -886,6 +927,7 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
                 ),
               ].slice(0, 30);
               renderBridgeState();
+              void refreshCompanionAndRules();
             }
           } else if (msg.type === 'decision.expired') {
             if (state.bridgeState) {
@@ -899,6 +941,7 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
               state.bridgeState.agentBridge = msg.agentBridge;
               if (Array.isArray(msg.activeAgents)) state.bridgeState.activeAgents = msg.activeAgents;
               renderBridgeState();
+              void refreshCompanionAndRules();
             }
           } else if (msg.type === 'voice.state') {
             if (state.bridgeState) {
@@ -926,8 +969,26 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         });
       }
 
+      async function refreshCompanionAndRules() {
+        try {
+          const [rulesRes, compRes] = await Promise.all([
+            api('/v1/approval-rules'),
+            api('/v1/companion/summary'),
+          ]);
+          if (rulesRes.ok) {
+            const data = await rulesRes.json();
+            state.approvalRules = data.rules || [];
+            renderApprovalRules();
+          }
+          if (compRes.ok) {
+            state.companionSummary = await compRes.json();
+            renderCompanionRecap();
+          }
+        } catch (_) {}
+      }
+
       async function refreshAll() {
-        const [stateRes, diagRes, pairRes, qrRes, intRes, logRes, aiRes, discoverRes] = await Promise.all([
+        const [stateRes, diagRes, pairRes, qrRes, intRes, logRes, aiRes, discoverRes, rulesRes, compRes] = await Promise.all([
           api('/v1/state'),
           api('/v1/diagnostics'),
           api('/v1/pairing'),
@@ -936,6 +997,8 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
           api('/v1/logs?limit=60'),
           api('/v1/ai/config'),
           api('/v1/ai/discover').catch(() => ({ ok: false })),
+          api('/v1/approval-rules').catch(() => ({ ok: false })),
+          api('/v1/companion/summary').catch(() => ({ ok: false })),
         ]);
         if (stateRes.ok) state.bridgeState = await stateRes.json();
         if (diagRes.ok) state.diagnostics = await diagRes.json();
@@ -968,7 +1031,16 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         if (discoverRes && discoverRes.ok) {
           state.aiDiscovery = await discoverRes.json();
         }
+        if (rulesRes && rulesRes.ok) {
+          const data = await rulesRes.json();
+          state.approvalRules = data.rules || [];
+        }
+        if (compRes && compRes.ok) {
+          state.companionSummary = await compRes.json();
+        }
         renderBridgeState();
+        renderApprovalRules();
+        renderCompanionRecap();
         renderDiagnostics();
         renderIntegrations();
         renderAiConfig();
@@ -1020,6 +1092,127 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
 
         renderVoiceState();
         renderPetMirror();
+      }
+
+      function formatDurationLabel(totalSeconds) {
+        const sec = Math.max(0, Math.round(totalSeconds || 0));
+        if (sec < 60) return sec + 's';
+        const mins = Math.floor(sec / 60);
+        if (mins < 60) return mins + 'm';
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return m > 0 ? (h + 'h' + m + 'm') : (h + 'h');
+      }
+
+      function renderApprovalRules() {
+        const rules = state.approvalRules || [];
+        $('rules-count-tag').textContent = rules.length + ' 条规则';
+        const box = $('approval-rules-box');
+        if (rules.length === 0) {
+          box.innerHTML = '<div class="empty">暂无白名单规则；可添加常见低/中危测试或只读检查命令以减少打扰。</div>';
+          return;
+        }
+        box.innerHTML = rules.map((r) => {
+          const riskTag = r.maxRiskLevel === 'low' ? '仅低危' : '中危及以下';
+          const scopeParts = [];
+          if (r.source) scopeParts.push('来源 ' + esc(r.source));
+          if (r.cwdPrefix) scopeParts.push('目录 ' + esc(r.cwdPrefix));
+          scopeParts.push('已免打扰 ' + (r.hitCount || 0) + ' 次');
+          return '<div class="list-row">' +
+            '<div class="row-main">' +
+              '<div class="row-title">' +
+                '<code>' + esc(r.commandPrefix) + '</code>' +
+                '<span class="tag amber">' + riskTag + '</span>' +
+                (r.enabled ? '<span class="tag">启用中</span>' : '<span class="tag">已停用</span>') +
+              '</div>' +
+              '<div class="row-desc">' + scopeParts.join(' · ') + '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+              '<button class="btn btn-ghost btn-sm" data-rule-toggle="' + esc(r.id) + '">' + (r.enabled ? '停用' : '启用') + '</button>' +
+              '<button class="btn btn-ghost btn-sm" data-rule-del="' + esc(r.id) + '">删除</button>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+
+        box.querySelectorAll('[data-rule-toggle]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-rule-toggle');
+            const target = (state.approvalRules || []).find((r) => r.id === id);
+            if (!target) return;
+            const res = await api('/v1/approval-rules/' + encodeURIComponent(id), {
+              method: 'PATCH',
+              body: JSON.stringify({ enabled: !target.enabled }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              state.approvalRules = data.rules || [];
+              renderApprovalRules();
+              showToast(target.enabled ? '已停用该白名单规则' : '已启用该白名单规则');
+            }
+          });
+        });
+        box.querySelectorAll('[data-rule-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-rule-del');
+            const res = await api('/v1/approval-rules/' + encodeURIComponent(id), { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              state.approvalRules = data.rules || [];
+              renderApprovalRules();
+              showToast('已删除白名单规则');
+            }
+          });
+        });
+      }
+
+      function renderCompanionRecap() {
+        const comp = state.companionSummary;
+        const isWeek = state.recapRange === 'week';
+        $('btn-recap-today').className = 'btn btn-sm ' + (!isWeek ? 'btn-primary' : 'btn-ghost');
+        $('btn-recap-week').className = 'btn btn-sm ' + (isWeek ? 'btn-primary' : 'btn-ghost');
+
+        if (!comp) {
+          $('companion-recap-box').innerHTML = '<div class="empty">正在统计伴工时长与工作流记录…</div>';
+          return;
+        }
+        const period = isWeek ? comp.last7Days : comp.today;
+        $('companion-recap-sub').textContent = isWeek
+          ? '最近 7 天跨 Agent 伴工汇总'
+          : '今日（' + esc(comp.todayDate) + '）实时伴工统计';
+
+        const kpiHtml = '<div class="kpi-row" style="margin-bottom:12px;">' +
+          '<div class="kpi"><div class="kpi-label">伴工时长</div><div class="kpi-value">' + formatDurationLabel(period.activeSeconds) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">完成会话</div><div class="kpi-value">' + esc(period.completedSessions) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">拍板 / 免打扰</div><div class="kpi-value">' + esc(period.manualDecisions) + ' / ' + esc(period.autoApprovedDecisions) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">伴工釉币</div><div class="kpi-value">' + esc(period.earnedCoins) + '</div></div>' +
+        '</div>';
+
+        const agentsHtml = Array.isArray(period.byAgent) && period.byAgent.length > 0
+          ? '<div class="chip-row" style="margin-bottom:12px;">' + period.byAgent.map((a) =>
+              '<span class="tag amber">' + esc(a.source) + ' · ' + formatDurationLabel(a.activeSeconds) + ' · ' + esc(a.completedSessions) + '轮</span>'
+            ).join('') + '</div>'
+          : '';
+
+        const timeline = comp.recentTimeline || [];
+        const timelineHtml = timeline.length === 0
+          ? '<div class="empty">尚无伴工任务完成或拍板记录</div>'
+          : timeline.slice(0, 8).map((item) => {
+              const badgeText = item.kind === 'decision_auto_approved' ? '白名单放行'
+                : item.kind === 'decision_resolved' ? '人工拍板'
+                : item.kind === 'session_error' ? '异常中断'
+                : '会话完成';
+              const tagCls = item.kind === 'session_error' ? ' crimson' : (item.kind === 'decision_auto_approved' ? '' : ' amber');
+              const metaParts = [esc(item.source), new Date(item.timestamp).toLocaleTimeString()];
+              if (item.durationSeconds) metaParts.push('耗时 ' + formatDurationLabel(item.durationSeconds));
+              if (item.earnedCoins) metaParts.push('+' + item.earnedCoins + ' 釉币');
+              if (item.detail) metaParts.push(esc(item.detail));
+              return '<div class="list-row"><div class="row-main">' +
+                '<div class="row-title">' + esc(item.title) + ' <span class="tag' + tagCls + '">' + badgeText + '</span></div>' +
+                '<div class="row-desc">' + metaParts.join(' · ') + '</div>' +
+              '</div></div>';
+            }).join('');
+
+        $('companion-recap-box').innerHTML = kpiHtml + agentsHtml + timelineHtml;
       }
 
       function renderDiffHtml(diff) {
@@ -1666,11 +1859,49 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
           },
         };
         const res = await api('/v1/decisions', { method: 'POST', body: JSON.stringify(presets[kind]) });
-        if (res.ok) showToast('已推送模拟待拍板任务');
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          if (data.autoApproved) {
+            showToast('命中低/中危白名单规则，已自动放行');
+            void refreshCompanionAndRules();
+          } else {
+            showToast('已推送模拟待拍板任务');
+          }
+        }
       }
       $('btn-sim-low').addEventListener('click', () => void injectSample('low'));
       $('btn-sim-high').addEventListener('click', () => void injectSample('high'));
       $('btn-sim-choice').addEventListener('click', () => void injectSample('choice'));
+
+      $('btn-recap-today').addEventListener('click', () => { state.recapRange = 'today'; renderCompanionRecap(); });
+      $('btn-recap-week').addEventListener('click', () => { state.recapRange = 'week'; renderCompanionRecap(); });
+      $('btn-add-rule').addEventListener('click', async () => {
+        const fb = $('rule-feedback');
+        fb.classList.add('hidden');
+        const commandPrefix = $('rule-command-input').value.trim();
+        const source = $('rule-source-input').value.trim();
+        const cwdPrefix = $('rule-cwd-input').value.trim();
+        const maxRiskLevel = $('rule-risk-select').value;
+        const res = await api('/v1/approval-rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            commandPrefix,
+            maxRiskLevel,
+            ...(source ? { source } : {}),
+            ...(cwdPrefix ? { cwdPrefix } : {}),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          fb.textContent = data.message || '规则创建失败';
+          fb.classList.remove('hidden');
+          return;
+        }
+        $('rule-command-input').value = '';
+        state.approvalRules = data.rules || [];
+        renderApprovalRules();
+        showToast('已添加低/中危白名单规则');
+      });
 
       $('btn-clear-logs').addEventListener('click', async () => {
         const res = await api('/v1/logs', { method: 'DELETE' });

@@ -75,6 +75,7 @@ export interface CreateDecisionInput {
   summary: string;
   commandPreview?: string;
   diffPreview?: string;
+  cwd?: string;
   options?: DecisionOption[];
   ttlMs?: number;
   callbackUrl?: string;
@@ -87,6 +88,110 @@ export interface AgentStatusReportInput {
   state: 'working' | 'idle' | 'completed' | 'error';
   taskSummary?: string;
   earnedCoinsDelta?: number;
+  durationSeconds?: number;
+  cwd?: string;
+}
+
+/** 低/中危自动放行白名单允许的风险上限（安全红线：绝不包含 high / critical） */
+export type AutoApproveRiskCeiling = 'low' | 'medium';
+
+/** 低/中危审批白名单规则（按来源、工作目录与命令前缀匹配） */
+export interface ApprovalWhitelistRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  maxRiskLevel: AutoApproveRiskCeiling;
+  source?: string;
+  cwdPrefix?: string;
+  commandPrefix: string;
+  createdAt: number;
+  updatedAt: number;
+  hitCount: number;
+  lastHitAt?: number;
+}
+
+/** 新增白名单规则输入参数 */
+export interface CreateApprovalRuleInput {
+  label?: string;
+  enabled?: boolean;
+  maxRiskLevel?: string;
+  source?: string;
+  cwdPrefix?: string;
+  commandPrefix: string;
+}
+
+/** 更新白名单规则输入参数 */
+export interface UpdateApprovalRuleInput {
+  label?: string;
+  enabled?: boolean;
+  maxRiskLevel?: string;
+  source?: string;
+  cwdPrefix?: string;
+  commandPrefix?: string;
+}
+
+/** 单日各 Agent 伴工指标 */
+export interface CompanionAgentDailyMetrics {
+  source: string;
+  activeSeconds: number;
+  completedSessions: number;
+  manualDecisions: number;
+  autoApprovedDecisions: number;
+  earnedCoins: number;
+}
+
+/** 伴工单日统计桶 */
+export interface CompanionDailyBucket {
+  date: string;
+  activeSeconds: number;
+  completedSessions: number;
+  manualDecisions: number;
+  autoApprovedDecisions: number;
+  earnedCoins: number;
+  byAgent: Record<string, CompanionAgentDailyMetrics>;
+}
+
+/** 伴工复盘时间线条目 */
+export interface CompanionTimelineItem {
+  id: string;
+  timestamp: number;
+  kind: 'session_completed' | 'session_error' | 'decision_resolved' | 'decision_auto_approved';
+  source: string;
+  title: string;
+  detail?: string;
+  durationSeconds?: number;
+  earnedCoins?: number;
+  riskLevel?: DecisionRiskLevel;
+}
+
+/** 周期聚合伴工统计 */
+export interface CompanionPeriodSummary {
+  activeMinutes: number;
+  activeSeconds: number;
+  completedSessions: number;
+  manualDecisions: number;
+  autoApprovedDecisions: number;
+  earnedCoins: number;
+  byAgent: CompanionAgentDailyMetrics[];
+}
+
+/** 伴工复盘完整接口返回 */
+export interface CompanionSummaryPayload {
+  generatedAt: number;
+  todayDate: string;
+  today: CompanionPeriodSummary;
+  last7Days: CompanionPeriodSummary;
+  dailyTrend: Array<{
+    date: string;
+    activeSeconds: number;
+    activeMinutes: number;
+    completedSessions: number;
+    manualDecisions: number;
+    autoApprovedDecisions: number;
+    earnedCoins: number;
+  }>;
+  recentTimeline: CompanionTimelineItem[];
+  activeAgents: ActiveAgentSummary[];
 }
 
 /** 已归档决策记录 */

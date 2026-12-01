@@ -1,4 +1,9 @@
 import type { DecisionRiskLevel } from '@pocket-pet/protocol';
+import {
+  CRITICAL_COMMAND_PATTERNS,
+  HIGH_RISK_COMMAND_PATTERNS,
+  SENSITIVE_PATH_PATTERN,
+} from '../approvalRules.js';
 import type { BridgeStore } from '../store.js';
 
 /** Claude Code 标准 Hook 输入事件子集 */
@@ -24,24 +29,6 @@ export interface ClaudeCodeHookResponse {
   };
   decisionId?: string;
 }
-
-const CRITICAL_COMMAND_PATTERNS: RegExp[] = [
-  /\brm\s+-[a-z]*r[a-z]*f\b/i,
-  /\bgit\s+push\b.*(--force|-f\b)/i,
-  /\bgit\s+reset\s+--hard\b/i,
-  /\bdrop\s+(table|database|schema)\b/i,
-  /\btruncate\s+table\b/i,
-  /\bmkfs\b|\bdd\s+if=/i,
-];
-
-const HIGH_RISK_COMMAND_PATTERNS: RegExp[] = [
-  /\bgit\s+push\b/i,
-  /\b(npm|pnpm|yarn)\s+publish\b/i,
-  /\bdocker\s+(push|rm|rmi)\b/i,
-  /\bkubectl\s+(delete|apply)\b/i,
-  /\bsudo\b/i,
-  /\bchmod\s+777\b/i,
-];
 
 const SAFE_READ_ONLY_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch']);
 
@@ -87,7 +74,7 @@ export function classifyClaudeToolRisk(
   }
 
   if (filePath) {
-    const isSensitivePath = /(\.env|credentials|id_rsa|\.git\/config)/i.test(filePath);
+    const isSensitivePath = SENSITIVE_PATH_PATTERN.test(filePath);
     return {
       riskLevel: isSensitivePath ? 'high' : 'low',
       requiresApproval: isSensitivePath,
@@ -122,6 +109,7 @@ export async function handleClaudeCodeHook(
       source: 'Claude Code',
       state: 'completed',
       taskSummary: '已完成本轮任务',
+      cwd: event.cwd,
     });
     return { continue: true };
   }
@@ -132,6 +120,7 @@ export async function handleClaudeCodeHook(
       source: 'Claude Code',
       state: 'working',
       taskSummary: event.message?.slice(0, 48) ?? event.title ?? '等待你查看最新进度',
+      cwd: event.cwd,
     });
     return { continue: true };
   }
@@ -147,6 +136,7 @@ export async function handleClaudeCodeHook(
       taskSummary: assessment.commandPreview
         ? `准备执行：${assessment.commandPreview.slice(0, 36)}`
         : `使用工具 ${toolName}`,
+      cwd: event.cwd,
     });
 
     if (!assessment.requiresApproval) {
@@ -159,14 +149,29 @@ export async function handleClaudeCodeHook(
       };
     }
 
-    const decision = store.createDecision({
+    const decisionInput = {
       source: 'Claude Code',
-      kind: 'approval',
+      kind: 'approval' as const,
       riskLevel: assessment.riskLevel,
       title: `允许执行 ${toolName}？`,
       summary: assessment.summary,
       commandPreview: assessment.commandPreview,
-    });
+      cwd: event.cwd,
+    };
+
+    const autoApproved = store.tryAutoApproveDecision(decisionInput);
+    if (autoApproved.matched) {
+      return {
+        decisionId: autoApproved.record.decision.decisionId,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'allow',
+          permissionDecisionReason: `Pocket Pet 白名单规则「${autoApproved.rule.label}」已自动放行（低/中危）`,
+        },
+      };
+    }
+
+    const decision = store.createDecision(decisionInput);
 
     const record = await store.waitForResolution(
       decision.decisionId,

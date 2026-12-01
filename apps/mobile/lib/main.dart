@@ -310,57 +310,73 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
 
   /// 从主屏等级胶囊打开成长与窑变档案
   Future<void> _openGrowthArchive() async {
+    CompanionSummary? remoteCompanionSummary;
+    var requestedCompanionSummary = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => GrowthArchiveSheet(
-          snapshot: _snapshot,
-          onEquipAccessories: (head, face, neck) {
-            _dispatch(
-              EquipAccessoriesAction(head: head, face: face, neck: neck),
+        builder: (context, setSheetState) {
+          if (!requestedCompanionSummary) {
+            requestedCompanionSummary = true;
+            unawaited(
+              _bridgeClient.fetchCompanionSummary().then((summary) {
+                if (summary == null || !sheetContext.mounted) return;
+                setSheetState(() {
+                  remoteCompanionSummary = summary;
+                });
+              }),
             );
-            setSheetState(() {});
-          },
-          onSwitchEvolutionPath: (path) {
-            if (_snapshot.pet.ascensionTier < 2) {
-              _showWhisper('LV.20 器灵后才可免费窑变重塑');
-              return;
-            }
-            _dispatch(
-              SwitchEvolutionPathAction(path),
-              whisper: '已完成窑变重塑 · ${GrowthCatalog.pathName(path)}',
-            );
-            setSheetState(() {});
-          },
-          onEarlySwitchEvolutionPath: (path) {
-            if (_snapshot.pet.stage != PetStage.adult) {
-              _showWhisper('成年后才可进行窑变重塑');
-              return;
-            }
-            if (_snapshot.pet.kilnShards < earlyEvolutionSwitchShards) {
-              final deficit =
-                  earlyEvolutionSwitchShards - _snapshot.pet.kilnShards;
-              _showWhisper(
-                '提前窑变重塑还差 $deficit 枚青釉窑晶',
-                tone: WhisperTone.notice,
+          }
+          return GrowthArchiveSheet(
+            snapshot: _snapshot,
+            companionSummary: remoteCompanionSummary,
+            onEquipAccessories: (head, face, neck) {
+              _dispatch(
+                EquipAccessoriesAction(head: head, face: face, neck: neck),
               );
-              return;
-            }
-            _dispatch(
-              SwitchEvolutionPathAction(path, payWithShards: true),
-              whisper:
-                  '已消耗 $earlyEvolutionSwitchShards 窑晶重塑为 ${GrowthCatalog.pathName(path)}',
-              tone: WhisperTone.celebrate,
-            );
-            setSheetState(() {});
-          },
-          onReplayCeremony: () {
-            Navigator.of(sheetContext).pop();
-            setState(() => _ceremony = buildReplayPromotion(_snapshot.pet));
-          },
-        ),
+              setSheetState(() {});
+            },
+            onSwitchEvolutionPath: (path) {
+              if (_snapshot.pet.ascensionTier < 2) {
+                _showWhisper('LV.20 器灵后才可免费窑变重塑');
+                return;
+              }
+              _dispatch(
+                SwitchEvolutionPathAction(path),
+                whisper: '已完成窑变重塑 · ${GrowthCatalog.pathName(path)}',
+              );
+              setSheetState(() {});
+            },
+            onEarlySwitchEvolutionPath: (path) {
+              if (_snapshot.pet.stage != PetStage.adult) {
+                _showWhisper('成年后才可进行窑变重塑');
+                return;
+              }
+              if (_snapshot.pet.kilnShards < earlyEvolutionSwitchShards) {
+                final deficit =
+                    earlyEvolutionSwitchShards - _snapshot.pet.kilnShards;
+                _showWhisper(
+                  '提前窑变重塑还差 $deficit 枚青釉窑晶',
+                  tone: WhisperTone.notice,
+                );
+                return;
+              }
+              _dispatch(
+                SwitchEvolutionPathAction(path, payWithShards: true),
+                whisper:
+                    '已消耗 $earlyEvolutionSwitchShards 窑晶重塑为 ${GrowthCatalog.pathName(path)}',
+                tone: WhisperTone.celebrate,
+              );
+              setSheetState(() {});
+            },
+            onReplayCeremony: () {
+              Navigator.of(sheetContext).pop();
+              setState(() => _ceremony = buildReplayPromotion(_snapshot.pet));
+            },
+          );
+        },
       ),
     );
   }

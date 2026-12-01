@@ -4,6 +4,7 @@ import '../engine/achievements.dart';
 import '../engine/pet_engine.dart';
 import '../protocol/growth_catalog.dart';
 import '../protocol/models.dart';
+import '../services/mac_bridge_client.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/glaze_coin_icon.dart';
 import '../widgets/level_crest_badge.dart';
@@ -20,6 +21,7 @@ class GrowthArchiveSheet extends StatelessWidget {
     required this.onSwitchEvolutionPath,
     required this.onReplayCeremony,
     this.onEarlySwitchEvolutionPath,
+    this.companionSummary,
   });
 
   final PocketPetSnapshot snapshot;
@@ -32,6 +34,9 @@ class GrowthArchiveSheet extends StatelessWidget {
   /// 成年 LV.10~19 消耗青釉窑晶提前窑变重塑回调
   final ValueChanged<int>? onEarlySwitchEvolutionPath;
   final VoidCallback onReplayCeremony;
+
+  /// 桌面连接器伴工复盘摘要（仅连线且存在记录时展示）
+  final CompanionSummary? companionSummary;
 
   static const int _evolutionSwitchMinTier = 2;
 
@@ -95,6 +100,11 @@ class GrowthArchiveSheet extends StatelessWidget {
                         _buildAccessories(context, pet),
                         const SizedBox(height: 22),
                         _buildCompanionSummary(context, pet),
+                        if (companionSummary != null &&
+                            companionSummary!.hasActivity) ...[
+                          const SizedBox(height: 12),
+                          _buildCompanionRecap(context, companionSummary!),
+                        ],
                         const SizedBox(height: 22),
                         _buildPostcardAlbum(context),
                         const SizedBox(height: 22),
@@ -429,6 +439,127 @@ class GrowthArchiveSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  /// 跨 Agent 伴工复盘轻卡片（连线桌面连接器且存在记录时按需浮现）
+  Widget _buildCompanionRecap(BuildContext context, CompanionSummary recap) {
+    final agents = recap.last7Days.byAgent.isNotEmpty
+        ? recap.last7Days.byAgent.take(4).toList(growable: false)
+        : recap.today.byAgent.take(4).toList(growable: false);
+    final recent = recap.recentTimeline.take(3).toList(growable: false);
+
+    return Container(
+      key: const ValueKey('growth_companion_recap_card'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: DirectionATokens.subtleLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                '伴工复盘',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: DirectionATokens.graphiteInk,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '今日 ${recap.today.formattedDuration} · 近7日 ${recap.last7Days.formattedDuration}',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: DirectionATokens.warmAmber,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _SummaryMetric(
+                label: '今日伴工',
+                value: recap.today.formattedDuration,
+              ),
+              _SummaryMetric(
+                label: '近7日拍板',
+                value: '${recap.last7Days.manualDecisions}',
+              ),
+              _SummaryMetric(
+                label: '白名单免打扰',
+                value: '${recap.last7Days.autoApprovedDecisions}',
+              ),
+            ],
+          ),
+          if (agents.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final agent in agents)
+                  _Tag(
+                    text: '${agent.source} · ${agent.formattedDuration}',
+                    highlight: true,
+                  ),
+              ],
+            ),
+          ],
+          if (recent.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (var i = 0; i < recent.length; i++) ...[
+              _buildCompanionTimelineRow(recent[i]),
+              if (i != recent.length - 1) const SizedBox(height: 6),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompanionTimelineRow(CompanionTimelineEntry item) {
+    final badgeText = switch (item.kind) {
+      'decision_auto_approved' => '自动放行',
+      'decision_resolved' => '已拍板',
+      'session_error' => '异常中断',
+      _ => item.durationSeconds != null && item.durationSeconds! > 0
+          ? formatCompanionDuration(item.durationSeconds!)
+          : '已完成',
+    };
+    return Row(
+      children: [
+        _Tag(text: item.source),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: DirectionATokens.graphiteInk,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          badgeText,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: item.kind == 'session_error'
+                ? DirectionATokens.dangerCrimson
+                : DirectionATokens.mutedStone,
+          ),
+        ),
+      ],
     );
   }
 

@@ -40,8 +40,9 @@ export function stageBridgeBundle(options) {
   const mcpStdioJs = path.join(bridgeSrcRoot, 'dist', 'mcp', 'stdioMain.js');
   const mcpBin = path.join(bridgeSrcRoot, 'bin', 'mcp-server.mjs');
   const hookBin = path.join(bridgeSrcRoot, 'bin', 'claude-code-hook.mjs');
+  const agentHookBin = path.join(bridgeSrcRoot, 'bin', 'agent-notify-hook.mjs');
 
-  for (const requiredFile of [cliJs, mcpStdioJs, mcpBin, hookBin]) {
+  for (const requiredFile of [cliJs, mcpStdioJs, mcpBin, hookBin, agentHookBin]) {
     if (!fs.existsSync(requiredFile) || fs.statSync(requiredFile).size === 0) {
       throw new Error(
         `缺少构建产物或脚本：${requiredFile}，请先执行 pnpm --filter @pocket-pet/mac-bridge build`,
@@ -66,6 +67,7 @@ export function stageBridgeBundle(options) {
   fs.copyFileSync(mcpStdioJs, path.join(targetDir, 'dist', 'mcp', 'stdioMain.js'));
   fs.copyFileSync(mcpBin, path.join(targetDir, 'bin', 'mcp-server.mjs'));
   fs.copyFileSync(hookBin, path.join(targetDir, 'bin', 'claude-code-hook.mjs'));
+  fs.copyFileSync(agentHookBin, path.join(targetDir, 'bin', 'agent-notify-hook.mjs'));
 
   if (requestedNodeBin) {
     const runtimeDir = path.join(targetDir, 'runtime');
@@ -85,6 +87,7 @@ export function stageBridgeBundle(options) {
     fs.chmodSync(path.join(targetDir, 'dist', 'cli.js'), 0o755);
     fs.chmodSync(path.join(targetDir, 'bin', 'mcp-server.mjs'), 0o755);
     fs.chmodSync(path.join(targetDir, 'bin', 'claude-code-hook.mjs'), 0o755);
+    fs.chmodSync(path.join(targetDir, 'bin', 'agent-notify-hook.mjs'), 0o755);
   }
 
   const stagedPkg = {
@@ -98,6 +101,7 @@ export function stageBridgeBundle(options) {
       'pocket-pet-bridge': './dist/cli.js',
       'pocket-pet-mcp': './bin/mcp-server.mjs',
       'pocket-pet-claude-hook': './bin/claude-code-hook.mjs',
+      'pocket-pet-agent-hook': './bin/agent-notify-hook.mjs',
     },
   };
   fs.writeFileSync(

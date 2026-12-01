@@ -8,7 +8,8 @@
   "bin": {
     "pocket-pet-bridge": "./dist/cli.js",
     "pocket-pet-mcp": "./bin/mcp-server.mjs",
-    "pocket-pet-claude-hook": "./bin/claude-code-hook.mjs"
+    "pocket-pet-claude-hook": "./bin/claude-code-hook.mjs",
+    "pocket-pet-agent-hook": "./bin/agent-notify-hook.mjs"
   },
   "exports": {
     ".": "./src/index.ts"

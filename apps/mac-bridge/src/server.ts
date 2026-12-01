@@ -16,6 +16,7 @@ import {
 } from './config.js';
 import { renderConnectorConsoleHtml } from './console/consoleHtml.js';
 import { handleClaudeCodeHook, type ClaudeCodeHookEvent } from './adapters/claudeCodeHook.js';
+import { handleAgentNotifyHook } from './adapters/agentNotifyHook.js';
 import { isT3AcpMcpAvailable } from './adapters/t3CodeAdapter.js';
 import { getMicInstallHint, resolveDesktopPlatform } from './platform.js';
 import {
@@ -34,8 +35,10 @@ import { BridgeStore, normalizeResolutionPayload } from './store.js';
 import type {
   AgentStatusReportInput,
   BridgeConfig,
+  CreateApprovalRuleInput,
   CreateDecisionInput,
   SttProviderKind,
+  UpdateApprovalRuleInput,
 } from './types.js';
 import type { VoiceIntentRouter } from './voice/intentRouter.js';
 import type { MacMicRecorder } from './voice/micRecorder.js';
@@ -293,6 +296,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       activeAgentCount: store.listActiveAgents().length,
       pendingDecisionCount: store.listPendingDecisions().length,
       recentResolutionCount: store.listRecentResolutions().length,
+      approvalRuleCount: store.listApprovalRules().length,
       agentIntegrations: detectExtendedAgentIntegrations(homeDir, {
         platform,
         env,
@@ -590,6 +594,8 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       state: body.state,
       taskSummary: body.taskSummary,
       earnedCoinsDelta: body.earnedCoinsDelta,
+      durationSeconds: body.durationSeconds,
+      cwd: body.cwd,
     });
     return { ok: true, agentBridge: status };
   });
@@ -604,7 +610,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       });
     }
 
-    const decision = store.createDecision({
+    const decisionInput: CreateDecisionInput = {
       decisionId: body.decisionId,
       source: body.source,
       kind: body.kind,
@@ -613,10 +619,28 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       summary: body.summary,
       commandPreview: body.commandPreview,
       diffPreview: body.diffPreview,
+      cwd: body.cwd,
       options: body.options,
       ttlMs: body.ttlMs,
       callbackUrl: body.callbackUrl,
-    });
+    };
+
+    const autoApproved = store.tryAutoApproveDecision(decisionInput);
+    if (autoApproved.matched) {
+      const payload = {
+        decision: autoApproved.record.decision,
+        resolved: true,
+        resolution: autoApproved.record.resolution,
+        autoApproved: true,
+        matchedRuleId: autoApproved.rule.id,
+      };
+      if (query.wait === 'true') {
+        return payload;
+      }
+      return reply.code(201).send(payload);
+    }
+
+    const decision = store.createDecision(decisionInput);
 
     if (query.wait === 'true') {
       const timeoutMs = query.timeoutMs ? Number.parseInt(query.timeoutMs, 10) : 120_000;
@@ -647,6 +671,76 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       agentBridge: store.getAgentBridgeStatus(),
     };
   });
+
+  // ===== M13-2 低/中危审批白名单路由（严格锁定仅支持 low / medium） =====
+
+  app.get('/v1/approval-rules', async () => ({
+    rules: store.listApprovalRules(),
+    policy: {
+      allowedRiskLevels: ['low', 'medium'],
+      blockedRiskLevels: ['high', 'critical'],
+    },
+  }));
+
+  app.post('/v1/approval-rules', async (request, reply) => {
+    const body = (request.body ?? {}) as Partial<CreateApprovalRuleInput>;
+    const result = store.createApprovalRule({
+      label: body.label,
+      enabled: body.enabled,
+      maxRiskLevel: body.maxRiskLevel,
+      source: body.source,
+      cwdPrefix: body.cwdPrefix,
+      commandPrefix: typeof body.commandPrefix === 'string' ? body.commandPrefix : '',
+    });
+    if (!result.ok) {
+      return reply.code(400).send({
+        error: 'INVALID_APPROVAL_RULE',
+        message: result.message,
+      });
+    }
+    return reply.code(201).send({
+      ok: true,
+      rule: result.rule,
+      rules: result.rules,
+    });
+  });
+
+  app.patch('/v1/approval-rules/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as Partial<UpdateApprovalRuleInput>;
+    const result = store.updateApprovalRule(id, body);
+    if (!result.ok) {
+      return reply.code(result.statusCode).send({
+        error: result.statusCode === 404 ? 'APPROVAL_RULE_NOT_FOUND' : 'INVALID_APPROVAL_RULE',
+        message: result.message,
+      });
+    }
+    return {
+      ok: true,
+      rule: result.rule,
+      rules: result.rules,
+    };
+  });
+
+  app.delete('/v1/approval-rules/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const deleted = store.deleteApprovalRule(id);
+    if (!deleted) {
+      return reply.code(404).send({
+        error: 'APPROVAL_RULE_NOT_FOUND',
+        message: '未找到指定的白名单规则。',
+      });
+    }
+    return {
+      ok: true,
+      ruleId: id,
+      rules: store.listApprovalRules(),
+    };
+  });
+
+  // ===== M13-3 伴工复盘聚合查询 =====
+
+  app.get('/v1/companion/summary', async () => store.getCompanionSummary());
 
   app.get('/v1/decisions/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -718,6 +812,22 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     return handleClaudeCodeHook(store, event, {
       waitTimeoutMs: waitTimeoutMs && Number.isFinite(waitTimeoutMs) ? waitTimeoutMs : undefined,
     });
+  });
+
+  app.post('/v1/hooks/agent-notify', async (request, reply) => {
+    const result = handleAgentNotifyHook(store, request.body);
+    if (!result.ok) {
+      return reply.code(400).send({
+        error: 'INVALID_AGENT_NOTIFY',
+        message: result.message,
+      });
+    }
+    return {
+      ok: true,
+      accepted: true,
+      agentBridge: result.agentBridge,
+      activeAgents: store.listActiveAgents(),
+    };
   });
 
   // ===== AI 大模型（OpenAI 兼容接口）配置、本地自动发现与连通自检路由 =====

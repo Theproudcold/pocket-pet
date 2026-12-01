@@ -110,6 +110,11 @@ describe('mac-bridge 脱离 node_modules 自包含打包运行验证', () => {
     expect(fs.existsSync(path.join(stagedDir, 'node_modules'))).toBe(false);
     expect(fs.existsSync(path.join(stagedDir, 'dist', 'cli.js'))).toBe(true);
     expect(fs.existsSync(path.join(stagedDir, 'dist', 'mcp', 'stdioMain.js'))).toBe(true);
+    expect(fs.existsSync(path.join(stagedDir, 'bin', 'agent-notify-hook.mjs'))).toBe(true);
+    const stagedPkg = JSON.parse(
+      fs.readFileSync(path.join(stagedDir, 'package.json'), 'utf8'),
+    ) as { bin?: Record<string, string> };
+    expect(stagedPkg.bin?.['pocket-pet-agent-hook']).toBe('./bin/agent-notify-hook.mjs');
 
     const embeddedNodeFile = process.platform === 'win32' ? 'node.exe' : 'node';
     const embeddedNodePath = path.join(stagedDir, 'runtime', embeddedNodeFile);

@@ -428,9 +428,15 @@ async function startBridgeRuntime(
   const dataDir = path.dirname(config.configFilePath);
   const historyFilePath = path.join(dataDir, 'decision-history.json');
   const petSnapshotFilePath = path.join(dataDir, 'pet-snapshot.json');
+  const pendingDecisionsFilePath = path.join(dataDir, 'pending-decisions.json');
+  const approvalRulesFilePath = path.join(dataDir, 'approval-rules.json');
+  const companionStatsFilePath = path.join(dataDir, 'companion-stats.json');
   const store = new BridgeStore(config, {
     historyFilePath,
     petSnapshotFilePath,
+    pendingDecisionsFilePath,
+    approvalRulesFilePath,
+    companionStatsFilePath,
     persistConfigToDisk: true,
   });
   const handle = createBridgeServer({ config, store, persistConfigToDisk: true });

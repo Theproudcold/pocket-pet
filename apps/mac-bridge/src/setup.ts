@@ -18,6 +18,14 @@ export interface CursorMcpSnippet {
   mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
 }
 
+export interface CursorHooksSnippet {
+  version: 1;
+  hooks: {
+    beforeSubmitPrompt: Array<{ command: string }>;
+    stop: Array<{ command: string }>;
+  };
+}
+
 export interface OpenCodeMcpSnippet {
   mcp: Record<
     string,
@@ -72,6 +80,7 @@ export interface ApplyIntegrationResult {
   target: AgentIntegrationTarget;
   writtenPath: string;
   backupPath?: string;
+  extraWrittenPaths?: string[];
 }
 
 const CODEX_SECTION_HEADER = '[mcp_servers.pocket-pet-bridge]';
@@ -168,6 +177,18 @@ export function buildClaudeIntegrationSnippet(options: {
   };
 }
 
+/** 生成通用多 Agent 运行态通知命令行（零明文密钥） */
+function buildAgentNotifyHookCommand(
+  options: { bridgeRootDir: string },
+  sourceLabel: string,
+): string {
+  const hookBin = path.resolve(options.bridgeRootDir, 'bin/agent-notify-hook.mjs');
+  const nodeCmd = resolveBridgeNodeCommand(options.bridgeRootDir);
+  return nodeCmd === 'node'
+    ? `node "${hookBin}" --source "${sourceLabel}"`
+    : `"${nodeCmd}" "${hookBin}" --source "${sourceLabel}"`;
+}
+
 /** 生成 Cursor (~/.cursor/mcp.json) 可直接合并的 MCP Server 配置片段（零明文 Token） */
 export function buildCursorMcpSnippet(options: {
   bridgeRootDir: string;
@@ -176,6 +197,20 @@ export function buildCursorMcpSnippet(options: {
   return {
     mcpServers: {
       'pocket-pet-bridge': buildSharedMcpServerEntry(options),
+    },
+  };
+}
+
+/** 生成 Cursor (~/.cursor/hooks.json) 运行态自动感知 Hooks 配置片段（零明文 Token） */
+export function buildCursorHooksSnippet(options: {
+  bridgeRootDir: string;
+}): CursorHooksSnippet {
+  const cmd = buildAgentNotifyHookCommand(options, 'Cursor');
+  return {
+    version: 1,
+    hooks: {
+      beforeSubmitPrompt: [{ command: cmd }],
+      stop: [{ command: cmd }],
     },
   };
 }
@@ -214,16 +249,20 @@ export function buildOpenCodeMcpSnippet(options: {
   };
 }
 
-/** 生成 Codex CLI (~/.codex/config.toml) 标准 MCP Server TOML 段落（零明文 Token） */
+/** 生成 Codex CLI (~/.codex/config.toml) 标准 MCP Server 与 notify Hook TOML 段落（零明文 Token） */
 export function buildCodexMcpTomlBlock(options: {
   bridgeRootDir: string;
   config: BridgeConfig;
 }): string {
   const entry = buildSharedMcpServerEntry(options);
+  const agentHookBin = path.resolve(options.bridgeRootDir, 'bin/agent-notify-hook.mjs');
   const arg0 = escapeTomlString(entry.args[0] ?? '');
   const url = escapeTomlString(entry.env.POCKET_PET_BRIDGE_URL ?? '');
   const cfgPath = escapeTomlString(entry.env.POCKET_PET_BRIDGE_CONFIG ?? '');
+  const notifyLine = `notify = ["${escapeTomlString(entry.command)}", "${escapeTomlString(agentHookBin)}", "--source", "Codex"]`;
   return [
+    notifyLine,
+    '',
     CODEX_SECTION_HEADER,
     `command = "${escapeTomlString(entry.command)}"`,
     `args = ["${arg0}"]`,
@@ -315,6 +354,48 @@ export function mergeCursorMcpFile(
   return { backupPath, writtenPath: mcpFilePath };
 }
 
+/** 将 Pocket Pet 运行态通知钩子安全合并写入 Cursor ~/.cursor/hooks.json（保留既有规则并备份旧文件） */
+export function mergeCursorHooksFile(
+  hooksFilePath: string,
+  snippet: CursorHooksSnippet,
+): { backupPath?: string; writtenPath: string } {
+  let current: Record<string, unknown> = {};
+  let backupPath: string | undefined;
+
+  if (fs.existsSync(hooksFilePath)) {
+    const raw = fs.readFileSync(hooksFilePath, 'utf8');
+    if (raw.trim()) {
+      current = JSON.parse(raw) as Record<string, unknown>;
+    }
+    backupPath = `${hooksFilePath}.bak`;
+    fs.writeFileSync(backupPath, raw, 'utf8');
+  }
+
+  const existingHooks = (current.hooks as Record<string, unknown[]> | undefined) ?? {};
+  const mergedHooks: Record<string, unknown[]> = { ...existingHooks };
+  for (const [eventName, entries] of Object.entries(snippet.hooks)) {
+    const prevList = Array.isArray(existingHooks[eventName]) ? existingHooks[eventName] : [];
+    const targetCmd = entries[0]?.command;
+    const filteredPrev = prevList.filter((item) => {
+      if (!item || typeof item !== 'object') return true;
+      const cmd = (item as { command?: unknown }).command;
+      if (typeof cmd !== 'string') return true;
+      return !cmd.includes('agent-notify-hook.mjs') && cmd !== targetCmd;
+    });
+    mergedHooks[eventName] = [...filteredPrev, ...entries];
+  }
+
+  const merged = {
+    version: typeof current.version === 'number' ? current.version : 1,
+    ...current,
+    hooks: mergedHooks,
+  };
+
+  fs.mkdirSync(path.dirname(hooksFilePath), { recursive: true });
+  fs.writeFileSync(hooksFilePath, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
+  return { backupPath, writtenPath: hooksFilePath };
+}
+
 /** 将 Pocket Pet MCP 安全合并写入 Windsurf 配置文件 */
 export function mergeWindsurfMcpFile(
   mcpFilePath: string,
@@ -362,9 +443,19 @@ export function mergeOpenCodeConfigFile(
   return { backupPath, writtenPath: configFilePath };
 }
 
+function trimBlankEdges(lines: string[]): string[] {
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start]?.trim() === '') start++;
+  while (end > start && lines[end - 1]?.trim() === '') end--;
+  return lines.slice(start, end);
+}
+
 /**
- * 将 `[mcp_servers.pocket-pet-bridge]` 与 `.env` 段落幂等合并写入 Codex CLI `~/.codex/config.toml`：
- * 保留所有非 Pocket Pet TOML 段落与注释，重复运行仅更新本段落不产生重复配置，首次覆盖生成 .bak。
+ * 将 Codex notify 顶层键、`[mcp_servers.pocket-pet-bridge]` 与 `.env` 段落幂等合并写入 `~/.codex/config.toml`：
+ * - 将 `notify = [...]` 严格置于 TOML 根表（首个 `[section]` 之前），不落入其他 section 下方；
+ * - 若用户已自定义其他 `notify = ...` 则保留用户配置不覆盖；
+ * - 重复运行幂等更新且首次覆盖生成 `.bak`。
  */
 export function mergeCodexConfigToml(
   configTomlPath: string,
@@ -394,13 +485,47 @@ export function mergeCodexConfigToml(
     }
   }
 
-  // 去除末尾多余空行，保持干净段落分隔
-  while (kept.length > 0 && kept[kept.length - 1]?.trim() === '') {
-    kept.pop();
+  // 拆分传入 block 的根表键（如 notify = [...]）与 [section] 段落
+  const blockLines = tomlBlock.split(/\r?\n/);
+  const blockFirstSecIdx = blockLines.findIndex((line) => {
+    const t = line.trim();
+    return t.startsWith('[') && t.endsWith(']');
+  });
+  const incomingRootLines =
+    blockFirstSecIdx === -1
+      ? []
+      : trimBlankEdges(blockLines.slice(0, blockFirstSecIdx));
+  const incomingSectionLines =
+    blockFirstSecIdx === -1
+      ? trimBlankEdges(blockLines)
+      : trimBlankEdges(blockLines.slice(blockFirstSecIdx));
+
+  // 拆分已有内容的根表区域与既有 section 区域
+  const keptFirstSecIdx = kept.findIndex((line) => {
+    const t = line.trim();
+    return t.startsWith('[') && t.endsWith(']');
+  });
+  const rawRootLines =
+    keptFirstSecIdx === -1 ? kept : kept.slice(0, keptFirstSecIdx);
+  const existingSectionLines =
+    keptFirstSecIdx === -1 ? [] : trimBlankEdges(kept.slice(keptFirstSecIdx));
+
+  const cleanedRootLines = trimBlankEdges(
+    rawRootLines.filter(
+      (line) => !(/^\s*notify\s*=/.test(line) && line.includes('agent-notify-hook.mjs')),
+    ),
+  );
+  const hasCustomNotify = cleanedRootLines.some((line) => /^\s*notify\s*=/.test(line));
+  if (!hasCustomNotify && incomingRootLines.length > 0) {
+    cleanedRootLines.push(...incomingRootLines);
   }
 
-  const nextContent =
-    kept.length > 0 ? `${kept.join('\n')}\n\n${tomlBlock}\n` : `${tomlBlock}\n`;
+  const sections: string[] = [];
+  if (cleanedRootLines.length > 0) sections.push(cleanedRootLines.join('\n'));
+  if (existingSectionLines.length > 0) sections.push(existingSectionLines.join('\n'));
+  if (incomingSectionLines.length > 0) sections.push(incomingSectionLines.join('\n'));
+
+  const nextContent = sections.length > 0 ? `${sections.join('\n\n')}\n` : '';
 
   fs.mkdirSync(path.dirname(configTomlPath), { recursive: true });
   fs.writeFileSync(configTomlPath, nextContent, 'utf8');
@@ -738,7 +863,7 @@ export function listAgentIntegrationDescriptors(options: {
     {
       id: 'codex',
       name: 'Codex CLI',
-      description: '向 config.toml 幂等合并 pocket-pet-bridge MCP Server',
+      description: '向 config.toml 幂等合并 MCP Server 与回合结束 notify 运行态感知',
       configPath: paths.codex,
       configured: status.codexConfigured,
       installed: installedMap.codex || status.codexConfigured,
@@ -749,7 +874,7 @@ export function listAgentIntegrationDescriptors(options: {
     {
       id: 'cursor',
       name: 'Cursor',
-      description: '向 ~/.cursor/mcp.json 安全追加 MCP Server 配置',
+      description: '向 ~/.cursor/mcp.json 与 hooks.json 安全接入 MCP 及运行态自动感知',
       configPath: paths.cursor,
       configured: status.cursorConfigured,
       installed: installedMap.cursor || status.cursorConfigured,
@@ -878,7 +1003,9 @@ export function applyAgentIntegration(options: {
           paths.cursor,
           buildCursorMcpSnippet(options),
         );
-        results.push({ target, ...res });
+        const cursorHooksPath = path.join(path.dirname(paths.cursor), 'hooks.json');
+        mergeCursorHooksFile(cursorHooksPath, buildCursorHooksSnippet(options));
+        results.push({ target, ...res, extraWrittenPaths: [cursorHooksPath] });
         break;
       }
       case 'windsurf': {

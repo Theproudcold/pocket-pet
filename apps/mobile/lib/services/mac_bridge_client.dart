@@ -224,6 +224,175 @@ class RemoteDecisionHistoryItem {
       );
 }
 
+/// 单个 AI Agent 伴工指标汇总（对应 mac-bridge CompanionAgentDailyMetrics）
+class CompanionAgentMetrics {
+  const CompanionAgentMetrics({
+    required this.source,
+    required this.activeSeconds,
+    required this.completedSessions,
+    required this.manualDecisions,
+    required this.autoApprovedDecisions,
+    required this.earnedCoins,
+  });
+
+  final String source;
+  final int activeSeconds;
+  final int completedSessions;
+  final int manualDecisions;
+  final int autoApprovedDecisions;
+  final int earnedCoins;
+
+  String get formattedDuration => formatCompanionDuration(activeSeconds);
+
+  factory CompanionAgentMetrics.fromJson(Map<String, dynamic> json) =>
+      CompanionAgentMetrics(
+        source: (json['source'] as String?) ?? 'Agent',
+        activeSeconds: (json['activeSeconds'] as num?)?.toInt() ?? 0,
+        completedSessions: (json['completedSessions'] as num?)?.toInt() ?? 0,
+        manualDecisions: (json['manualDecisions'] as num?)?.toInt() ?? 0,
+        autoApprovedDecisions:
+            (json['autoApprovedDecisions'] as num?)?.toInt() ?? 0,
+        earnedCoins: (json['earnedCoins'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// 周期伴工复盘指标（今日或近 7 天）
+class CompanionPeriodStats {
+  const CompanionPeriodStats({
+    required this.activeMinutes,
+    required this.activeSeconds,
+    required this.completedSessions,
+    required this.manualDecisions,
+    required this.autoApprovedDecisions,
+    required this.earnedCoins,
+    required this.byAgent,
+  });
+
+  final int activeMinutes;
+  final int activeSeconds;
+  final int completedSessions;
+  final int manualDecisions;
+  final int autoApprovedDecisions;
+  final int earnedCoins;
+  final List<CompanionAgentMetrics> byAgent;
+
+  String get formattedDuration => formatCompanionDuration(activeSeconds);
+
+  factory CompanionPeriodStats.fromJson(Map<String, dynamic> json) {
+    final rawAgents = (json['byAgent'] as List<dynamic>?) ?? const [];
+    return CompanionPeriodStats(
+      activeMinutes: (json['activeMinutes'] as num?)?.toInt() ?? 0,
+      activeSeconds: (json['activeSeconds'] as num?)?.toInt() ?? 0,
+      completedSessions: (json['completedSessions'] as num?)?.toInt() ?? 0,
+      manualDecisions: (json['manualDecisions'] as num?)?.toInt() ?? 0,
+      autoApprovedDecisions:
+          (json['autoApprovedDecisions'] as num?)?.toInt() ?? 0,
+      earnedCoins: (json['earnedCoins'] as num?)?.toInt() ?? 0,
+      byAgent: rawAgents
+          .whereType<Map<String, dynamic>>()
+          .map(CompanionAgentMetrics.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// 伴工复盘时间线记录条目
+class CompanionTimelineEntry {
+  const CompanionTimelineEntry({
+    required this.id,
+    required this.timestamp,
+    required this.kind,
+    required this.source,
+    required this.title,
+    this.detail,
+    this.durationSeconds,
+    this.earnedCoins,
+  });
+
+  final String id;
+  final int timestamp;
+  final String kind;
+  final String source;
+  final String title;
+  final String? detail;
+  final int? durationSeconds;
+  final int? earnedCoins;
+
+  factory CompanionTimelineEntry.fromJson(Map<String, dynamic> json) =>
+      CompanionTimelineEntry(
+        id: (json['id'] as String?) ?? '',
+        timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+        kind: (json['kind'] as String?) ?? 'session_completed',
+        source: (json['source'] as String?) ?? 'Agent',
+        title: (json['title'] as String?) ?? '伴工记录',
+        detail: json['detail'] as String?,
+        durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
+        earnedCoins: (json['earnedCoins'] as num?)?.toInt(),
+      );
+}
+
+/// 跨端伴工复盘完整摘要（GET /v1/companion/summary）
+class CompanionSummary {
+  const CompanionSummary({
+    required this.generatedAt,
+    required this.todayDate,
+    required this.today,
+    required this.last7Days,
+    required this.recentTimeline,
+  });
+
+  final int generatedAt;
+  final String todayDate;
+  final CompanionPeriodStats today;
+  final CompanionPeriodStats last7Days;
+  final List<CompanionTimelineEntry> recentTimeline;
+
+  bool get hasActivity =>
+      last7Days.activeSeconds > 0 ||
+      last7Days.completedSessions > 0 ||
+      last7Days.manualDecisions > 0 ||
+      last7Days.autoApprovedDecisions > 0 ||
+      recentTimeline.isNotEmpty;
+
+  factory CompanionSummary.fromJson(Map<String, dynamic> json) {
+    final rawTimeline = (json['recentTimeline'] as List<dynamic>?) ?? const [];
+    final emptyStats = const {
+      'activeMinutes': 0,
+      'activeSeconds': 0,
+      'completedSessions': 0,
+      'manualDecisions': 0,
+      'autoApprovedDecisions': 0,
+      'earnedCoins': 0,
+      'byAgent': <dynamic>[],
+    };
+    return CompanionSummary(
+      generatedAt: (json['generatedAt'] as num?)?.toInt() ?? 0,
+      todayDate: (json['todayDate'] as String?) ?? '',
+      today: CompanionPeriodStats.fromJson(
+        (json['today'] as Map<String, dynamic>?) ?? emptyStats,
+      ),
+      last7Days: CompanionPeriodStats.fromJson(
+        (json['last7Days'] as Map<String, dynamic>?) ?? emptyStats,
+      ),
+      recentTimeline: rawTimeline
+          .whereType<Map<String, dynamic>>()
+          .map(CompanionTimelineEntry.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// 格式化伴工时长（<60s 显示 Xs，>=60s 显示 Xm 或 XhYm）
+String formatCompanionDuration(int totalSeconds) {
+  final sec = totalSeconds < 0 ? 0 : totalSeconds;
+  if (sec < 60) return '${sec}s';
+  final mins = sec ~/ 60;
+  if (mins < 60) return '${mins}m';
+  final hours = mins ~/ 60;
+  final rem = mins % 60;
+  return rem > 0 ? '${hours}h${rem}m' : '${hours}h';
+}
+
 /// 跨端同步的宠物状态快照封装（手机主屏 <-> 桌面连接器 <-> 桌面版）
 class RemotePetSnapshotRecord {
   const RemotePetSnapshotRecord({
@@ -1507,6 +1676,31 @@ class MacBridgeClient {
             .map(ActiveAgentInfo.fromJson)
             .toList(growable: false),
       );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 拉取桌面连接器持久化的跨 Agent 伴工复盘摘要（GET /v1/companion/summary）
+  Future<CompanionSummary?> fetchCompanionSummary() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        !cfg.enabled ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/companion/summary'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return CompanionSummary.fromJson(map);
     } catch (_) {
       return null;
     }

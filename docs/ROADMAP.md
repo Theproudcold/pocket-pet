@@ -80,3 +80,13 @@
 - [x] **M11-1 跨端快照语义安全合并与稳定 `deviceId`**：在 `packages/engine`（`snapshotMerge.ts`）与 `apps/mobile/lib/engine/`（`snapshot_merge.dart`）双端实现纯函数 `mergeRemoteSnapshot` 与 `canonicalPetSyncKey` 并补齐 `packages/protocol/merge-golden-cases.json` 跨语言 Golden Tests；全端持久化生成唯一 `deviceId`，`BridgeStore` 与客户端全面切换语义合并，杜绝离线明信片/成就覆盖、旧快照刷币与同步回环
 - [x] **M11-2 桌面连接器自包含打包与桌面发行包真开箱**：`apps/mac-bridge` 切换 `esbuild` 单目录自包含构建并新增脱离 `node_modules` 的独立运行集成测试（`standalone-bundle.test.ts`）；新增 `scripts/stage-bridge-bundle.mjs`（支持 `--node-bin` 内嵌官方 Node 22 运行时与 `.bundle-stamp` 指纹），macOS（`AppDelegate.swift`）与 Windows / Linux（`pet_file_store_io.dart`）启动时自动原子增量同步至 `~/.pocket-pet/runtime/mac-bridge` 并优先使用内嵌运行时；Windows 发行包升级为 Inno Setup `.exe` 安装向导（`apps/mobile/windows/installer/pocket_pet.iss`）
 - [x] **M11-3 发布工程与多端一致性门禁**：Android `build.gradle.kts` 支持外置正式 Release Keystore 与 CI Secrets 注入（固定发布签名密钥）；新增 `scripts/check-sync-consistency.mjs` 纳入 `pnpm verify:ts` 强制校验背屏资产同步、Golden 契约、连接器产物与 Windows 安装器脚本；CI 增设 Android Kotlin 单测门禁（`verify-android-unit`）并完成默认渲染主线与小米 17 Pro 背屏真机跑通状态同步
+
+## M12 · 桌面宿主持久化重构与 Windows 二期体验拉齐
+- [ ] **M12-1 桌面端超大文件结构拆解（待按需推进）**：按关注点拆分 `apps/mobile/lib/main.dart` 与 macOS `AppDelegate.swift` 为独立控制器/协调器
+- [x] **M12-2 Windows 原生宿主二期与 DirectShow 语音自动枚举（已合入 `main`）**：补齐 Windows Win32 托盘常驻与关闭截留、单实例互斥锁唤醒、`NIF_INFO` 原生通知与定时提醒、无边框透明置顶迷你桌宠（60fps 拖拽 / 30Hz 悬停与视线追踪 / 右键快捷菜单）及瓷白圆角桌面图层保护；`MacMicRecorder` 升级 DirectShow 动态音频设备枚举并支持环境变量覆盖
+
+## M13 · AI 协同深度提效（方向 A）
+- [x] **M13-1 待办队列持久化**：`BridgeStore` 支持未决 `pendingDecisions` 自动落盘至 `pending-decisions.json`（`0600` 权限、队列化原子写入），连接器重启后恢复未过期、未消费待办并自动剔除过期项与守住防重放幂等
+- [x] **M13-2 低/中危审批规则引擎（白名单减噪）**：新增 `approvalRules.ts` 与 `/v1/approval-rules` CRUD 及控制台配置卡，支持按来源 / 目录前缀 / 命令前缀自动放行 `low` / `medium` 级常规操作并记录免打扰次数；硬件级硬编码禁止 `high` / `critical`、壳链式注入与路径越界进入白名单
+- [x] **M13-3 伴工复盘与任务卡片增强**：新增 `companionStats.ts` 与 `/v1/companion/summary`，按本地自然日持久化聚合各 Agent 专注时长（含实时在途叠加）、会话轮次、拍板/免打扰次数与时间线；同步上线 Web 控制中心与 Flutter 成长档案「伴工复盘」轻卡片
+- [x] **M13-4 更多 Agent 运行态自动感知**：新增通用 `agentNotifyHook.ts`、`bin/agent-notify-hook.mjs` 与 `POST /v1/hooks/agent-notify`；`setup.ts` 升级 Codex CLI `config.toml`（根表 `notify =` + 保护用户自定义项）与 Cursor `hooks.json` 安全合并（零明文密钥），并纳入自包含构建打包与单测验证

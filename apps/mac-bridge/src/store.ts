@@ -11,6 +11,19 @@ import type {
   VoiceState,
 } from '@pocket-pet/protocol';
 import {
+  evaluateApprovalRules,
+  validateApprovalRuleInput,
+} from './approvalRules.js';
+import {
+  buildCompanionSummary,
+  createEmptyCompanionStatsState,
+  parseCompanionStatsState,
+  recordCompanionDecision,
+  recordCompanionSession,
+  sanitizeBridgeText,
+  type CompanionStatsState,
+} from './companionStats.js';
+import {
   isLlmConfigReady,
   maskApiKey,
   savePersistedBridgeConfig,
@@ -18,15 +31,19 @@ import {
 import type {
   ActiveAgentSummary,
   AgentStatusReportInput,
+  ApprovalWhitelistRule,
   BridgeConfig,
   BridgeLogEntry,
   BridgeLogLevel,
   BridgeStatePayload,
   BridgeWsServerEvent,
+  CompanionSummaryPayload,
+  CreateApprovalRuleInput,
   CreateDecisionInput,
   PetSnapshotSyncRecord,
   ResolveDecisionResult,
   ResolvedDecisionRecord,
+  UpdateApprovalRuleInput,
   VoiceIntentResult,
 } from './types.js';
 
@@ -45,13 +62,63 @@ const MAX_OPTION_COUNT = 3;
 const MAX_OPTION_LABEL_LEN = 12;
 const MAX_LOG_ENTRIES = 120;
 
+/** 串行队列化 JSON 原子落盘器（0700 目录 + 0600 文件权限，避免并发写覆盖与主链路阻塞） */
+class QueuedJsonFileWriter {
+  private readonly filePath: string;
+  private readonly serialize: () => string;
+  private inFlight: Promise<void> | null = null;
+  private dirty = false;
+  private dirReady = false;
+
+  constructor(filePath: string, serialize: () => string) {
+    this.filePath = filePath;
+    this.serialize = serialize;
+  }
+
+  enqueue(): void {
+    this.dirty = true;
+    if (this.inFlight) return;
+    this.inFlight = this.drain().finally(() => {
+      this.inFlight = null;
+      if (this.dirty) {
+        this.enqueue();
+      }
+    });
+  }
+
+  async flush(): Promise<void> {
+    if (this.inFlight) {
+      await this.inFlight;
+    }
+  }
+
+  private async drain(): Promise<void> {
+    while (this.dirty) {
+      this.dirty = false;
+      const content = this.serialize();
+      try {
+        if (!this.dirReady) {
+          await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+          this.dirReady = true;
+        }
+        const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        try {
+          await fs.promises.writeFile(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+          await fs.promises.rename(tmpPath, this.filePath);
+        } catch {
+          await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+          await fs.promises.writeFile(this.filePath, content, { encoding: 'utf8', mode: 0o600 });
+        }
+      } catch {
+        // 落盘失败不阻塞实时拍板主链路
+      }
+    }
+  }
+}
+
 /** 对日志正文做敏感凭据脱敏，严禁将 Bearer Token / API Key 写入运行日志 */
 export function sanitizeLogMessage(message: string): string {
-  return message
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***REDACTED***')
-    .replace(/\bpp_[A-Za-z0-9_-]{6,}\b/g, 'pp_***REDACTED***')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, 'sk-***REDACTED***')
-    .replace(/([?&]token=)[^&\s]+/gi, '$1***REDACTED***');
+  return sanitizeBridgeText(message);
 }
 
 /** 校验宠物同步快照的基本结构合法性 */
@@ -138,6 +205,8 @@ export class BridgeStore {
   private readonly pending = new Map<string, InternalDecisionMeta>();
   private readonly consumed = new Map<string, ResolvedDecisionRecord>();
   private readonly recentResolutions: ResolvedDecisionRecord[] = [];
+  private readonly approvalRules: ApprovalWhitelistRule[] = [];
+  private companionStats: CompanionStatsState = createEmptyCompanionStatsState();
   private readonly logs: BridgeLogEntry[] = [];
   private readonly waiters = new Map<string, Set<DecisionWaiter>>();
   private readonly agents = new Map<string, ActiveAgentSummary>();
@@ -146,12 +215,15 @@ export class BridgeStore {
   private readonly callbackDispatcher: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
   private readonly historyFilePath?: string;
   private readonly petSnapshotFilePath?: string;
+  private readonly pendingDecisionsFilePath?: string;
+  private readonly approvalRulesFilePath?: string;
+  private readonly companionStatsFilePath?: string;
   private readonly persistConfigToDisk: boolean;
-  private persistInFlight: Promise<void> | null = null;
-  private persistDirty = false;
-  private petPersistInFlight: Promise<void> | null = null;
-  private petPersistDirty = false;
-  private historyDirReady = false;
+  private readonly historyWriter?: QueuedJsonFileWriter;
+  private readonly petSnapshotWriter?: QueuedJsonFileWriter;
+  private readonly pendingDecisionsWriter?: QueuedJsonFileWriter;
+  private readonly approvalRulesWriter?: QueuedJsonFileWriter;
+  private readonly companionStatsWriter?: QueuedJsonFileWriter;
   private logSeq = 0;
 
   private earnedCoinsThisSession = 0;
@@ -166,6 +238,9 @@ export class BridgeStore {
       callbackDispatcher?: (url: string, record: ResolvedDecisionRecord) => Promise<void>;
       historyFilePath?: string;
       petSnapshotFilePath?: string;
+      pendingDecisionsFilePath?: string;
+      approvalRulesFilePath?: string;
+      companionStatsFilePath?: string;
       persistConfigToDisk?: boolean;
     } = {},
   ) {
@@ -174,7 +249,50 @@ export class BridgeStore {
     this.callbackDispatcher = options.callbackDispatcher ?? defaultCallbackDispatcher;
     this.historyFilePath = options.historyFilePath;
     this.petSnapshotFilePath = options.petSnapshotFilePath;
+    this.pendingDecisionsFilePath = options.pendingDecisionsFilePath;
+    this.approvalRulesFilePath = options.approvalRulesFilePath;
+    this.companionStatsFilePath = options.companionStatsFilePath;
     this.persistConfigToDisk = options.persistConfigToDisk ?? false;
+
+    if (this.historyFilePath) {
+      this.historyWriter = new QueuedJsonFileWriter(
+        this.historyFilePath,
+        () => `${JSON.stringify(this.recentResolutions, null, 2)}\n`,
+      );
+    }
+    if (this.petSnapshotFilePath) {
+      this.petSnapshotWriter = new QueuedJsonFileWriter(
+        this.petSnapshotFilePath,
+        () => `${JSON.stringify(this.petSnapshotRecord, null, 2)}\n`,
+      );
+    }
+    if (this.pendingDecisionsFilePath) {
+      this.pendingDecisionsWriter = new QueuedJsonFileWriter(
+        this.pendingDecisionsFilePath,
+        () =>
+          `${JSON.stringify(
+            Array.from(this.pending.values()).map((meta) => ({
+              decision: meta.decision,
+              ...(meta.callbackUrl ? { callbackUrl: meta.callbackUrl } : {}),
+            })),
+            null,
+            2,
+          )}\n`,
+      );
+    }
+    if (this.approvalRulesFilePath) {
+      this.approvalRulesWriter = new QueuedJsonFileWriter(
+        this.approvalRulesFilePath,
+        () => `${JSON.stringify(this.approvalRules, null, 2)}\n`,
+      );
+    }
+    if (this.companionStatsFilePath) {
+      this.companionStatsWriter = new QueuedJsonFileWriter(
+        this.companionStatsFilePath,
+        () => `${JSON.stringify(this.companionStats, null, 2)}\n`,
+      );
+    }
+
     const now = this.nowProvider();
     this.lastAgentUpdatedAt = now;
     this.voiceState = {
@@ -184,6 +302,9 @@ export class BridgeStore {
       updatedAt: now,
     };
     this.loadHistoryFromDisk();
+    this.loadPendingDecisionsFromDisk();
+    this.loadApprovalRulesFromDisk();
+    this.loadCompanionStatsFromDisk();
     this.loadPetSnapshotFromDisk();
     this.appendLog('info', 'system', `桌面连接器已就绪（节点 ${config.bridgeId}）`);
   }
@@ -206,45 +327,151 @@ export class BridgeStore {
     }
   }
 
-  /** 将最近决策归档异步队列化持久化到本地文件，避免同步 writeFileSync 阻塞拍板主链路与事件循环 */
-  private persistHistoryToDisk(): void {
-    if (!this.historyFilePath) return;
-    this.persistDirty = true;
-    if (this.persistInFlight) return;
-    this.persistInFlight = this.drainPersistQueue().finally(() => {
-      this.persistInFlight = null;
-      if (this.persistDirty) {
-        this.persistHistoryToDisk();
-      }
-    });
-  }
-
-  private async drainPersistQueue(): Promise<void> {
-    const filePath = this.historyFilePath;
-    if (!filePath) return;
-    while (this.persistDirty) {
-      this.persistDirty = false;
-      const snapshot = `${JSON.stringify(this.recentResolutions, null, 2)}\n`;
-      try {
-        if (!this.historyDirReady) {
-          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-          this.historyDirReady = true;
+  /** 启动时恢复未过期的待拍板队列，自动剔除过期与已消费条目 */
+  private loadPendingDecisionsFromDisk(): void {
+    if (!this.pendingDecisionsFilePath || !fs.existsSync(this.pendingDecisionsFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.pendingDecisionsFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Array<{
+        decision?: PendingDecision;
+        callbackUrl?: string;
+      }>;
+      if (!Array.isArray(parsed)) return;
+      const now = this.nowProvider();
+      let needCleanup = false;
+      for (const item of parsed) {
+        const d = item?.decision;
+        if (
+          !d ||
+          typeof d.decisionId !== 'string' ||
+          !d.decisionId.trim() ||
+          typeof d.source !== 'string' ||
+          typeof d.title !== 'string' ||
+          typeof d.summary !== 'string' ||
+          typeof d.createdAt !== 'number' ||
+          !Number.isFinite(d.createdAt) ||
+          typeof d.expiresAt !== 'number' ||
+          !Number.isFinite(d.expiresAt)
+        ) {
+          needCleanup = true;
+          continue;
         }
-        await fs.promises.writeFile(filePath, snapshot, 'utf8');
-      } catch {
-        // 落盘失败不阻塞实时拍板主链路
+        if (d.expiresAt <= now || this.consumed.has(d.decisionId)) {
+          needCleanup = true;
+          continue;
+        }
+        this.pending.set(d.decisionId, {
+          decision: d,
+          ...(typeof item.callbackUrl === 'string' && item.callbackUrl
+            ? { callbackUrl: item.callbackUrl }
+            : {}),
+        });
       }
+      if (needCleanup) {
+        this.persistPendingDecisionsToDisk();
+      }
+    } catch {
+      // 待办缓存损坏不阻塞桥接服务启动
     }
   }
 
-  /** 等待挂起的异步归档与快照落盘完成（用于优雅停机与单测验证） */
+  /** 启动时恢复低/中危白名单规则（强制重跑安全校验，拦截任何磁盘篡改的 high/critical 规则） */
+  private loadApprovalRulesFromDisk(): void {
+    if (!this.approvalRulesFilePath || !fs.existsSync(this.approvalRulesFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.approvalRulesFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Array<Partial<ApprovalWhitelistRule>>;
+      if (!Array.isArray(parsed)) return;
+      let rejectedAny = false;
+      const now = this.nowProvider();
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object' || typeof item.commandPrefix !== 'string') {
+          rejectedAny = true;
+          continue;
+        }
+        const check = validateApprovalRuleInput({
+          label: item.label,
+          enabled: item.enabled,
+          maxRiskLevel: item.maxRiskLevel,
+          source: item.source,
+          cwdPrefix: item.cwdPrefix,
+          commandPrefix: item.commandPrefix,
+        });
+        if (!check.ok) {
+          rejectedAny = true;
+          continue;
+        }
+        this.approvalRules.push({
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim()
+              : `rule-${now}-${crypto.randomBytes(4).toString('hex')}`,
+          ...check.value,
+          createdAt:
+            typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
+              ? Math.round(item.createdAt)
+              : now,
+          updatedAt:
+            typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
+              ? Math.round(item.updatedAt)
+              : now,
+          hitCount:
+            typeof item.hitCount === 'number' && Number.isFinite(item.hitCount) && item.hitCount > 0
+              ? Math.round(item.hitCount)
+              : 0,
+          ...(typeof item.lastHitAt === 'number' && Number.isFinite(item.lastHitAt)
+            ? { lastHitAt: Math.round(item.lastHitAt) }
+            : {}),
+        });
+      }
+      if (rejectedAny) {
+        this.persistApprovalRulesToDisk();
+      }
+    } catch {
+      // 规则文件损坏不阻塞启动
+    }
+  }
+
+  /** 启动时恢复伴工复盘每日统计与时间线 */
+  private loadCompanionStatsFromDisk(): void {
+    if (!this.companionStatsFilePath || !fs.existsSync(this.companionStatsFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.companionStatsFilePath, 'utf8');
+      this.companionStats = parseCompanionStatsState(JSON.parse(raw));
+    } catch {
+      // 统计文件损坏自动降级为空结构
+    }
+  }
+
+  /** 将最近决策归档异步队列化持久化到本地文件 */
+  private persistHistoryToDisk(): void {
+    this.historyWriter?.enqueue();
+  }
+
+  /** 异步持久化未决待办队列（0600 权限） */
+  private persistPendingDecisionsToDisk(): void {
+    this.pendingDecisionsWriter?.enqueue();
+  }
+
+  /** 异步持久化低/中危审批白名单规则（0600 权限） */
+  private persistApprovalRulesToDisk(): void {
+    this.approvalRulesWriter?.enqueue();
+  }
+
+  /** 异步持久化伴工复盘每日统计与时间线（0600 权限） */
+  private persistCompanionStatsToDisk(): void {
+    this.companionStatsWriter?.enqueue();
+  }
+
+  /** 等待挂起的全部异步归档与快照落盘完成（用于优雅停机与单测验证） */
   async flushPendingPersistence(): Promise<void> {
-    if (this.persistInFlight) {
-      await this.persistInFlight;
-    }
-    if (this.petPersistInFlight) {
-      await this.petPersistInFlight;
-    }
+    await Promise.all([
+      this.historyWriter?.flush(),
+      this.petSnapshotWriter?.flush(),
+      this.pendingDecisionsWriter?.flush(),
+      this.approvalRulesWriter?.flush(),
+      this.companionStatsWriter?.flush(),
+    ]);
   }
 
   /** 启动时恢复最近一次跨端同步的宠物状态快照（损坏时静默忽略） */
@@ -277,34 +504,8 @@ export class BridgeStore {
 
   /** 异步持久化共享宠物快照（权限 0600，避免阻塞实时同步主链路） */
   private persistPetSnapshotToDisk(): void {
-    if (!this.petSnapshotFilePath || !this.petSnapshotRecord) return;
-    this.petPersistDirty = true;
-    if (this.petPersistInFlight) return;
-    this.petPersistInFlight = this.drainPetPersistQueue().finally(() => {
-      this.petPersistInFlight = null;
-      if (this.petPersistDirty) {
-        this.persistPetSnapshotToDisk();
-      }
-    });
-  }
-
-  private async drainPetPersistQueue(): Promise<void> {
-    const filePath = this.petSnapshotFilePath;
-    if (!filePath) return;
-    while (this.petPersistDirty) {
-      this.petPersistDirty = false;
-      const record = this.petSnapshotRecord;
-      if (!record) return;
-      try {
-        await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-        await fs.promises.writeFile(filePath, `${JSON.stringify(record, null, 2)}\n`, {
-          encoding: 'utf8',
-          mode: 0o600,
-        });
-      } catch {
-        // 落盘异常不中断实时广播
-      }
-    }
+    if (!this.petSnapshotRecord) return;
+    this.petSnapshotWriter?.enqueue();
   }
 
   /** 追加一条脱敏结构化运行日志并推送给控制台客户端 */
@@ -433,6 +634,9 @@ export class BridgeStore {
         this.broadcast({ type: 'decision.expired', decisionId: id });
       }
     }
+    if (expiredIds.length > 0) {
+      this.persistPendingDecisionsToDisk();
+    }
     return expiredIds;
   }
 
@@ -463,6 +667,7 @@ export class BridgeStore {
       decision,
       callbackUrl: input.callbackUrl,
     });
+    this.persistPendingDecisionsToDisk();
     this.broadcast({ type: 'decision.created', decision });
     this.appendLog(
       decision.riskLevel === 'high' || decision.riskLevel === 'critical' ? 'warn' : 'info',
@@ -470,6 +675,186 @@ export class BridgeStore {
       `新建待拍板 [${decision.riskLevel}] ${decision.source} · ${decision.title}`,
     );
     return decision;
+  }
+
+  /** 读取所有低/中危审批白名单规则 */
+  listApprovalRules(): ApprovalWhitelistRule[] {
+    return this.approvalRules.map((rule) => ({ ...rule }));
+  }
+
+  /** 新增一条低/中危审批白名单规则（硬件级拦截 high / critical 与链式命令注入） */
+  createApprovalRule(
+    input: CreateApprovalRuleInput,
+  ):
+    | { ok: true; rule: ApprovalWhitelistRule; rules: ApprovalWhitelistRule[] }
+    | { ok: false; message: string } {
+    const check = validateApprovalRuleInput(input);
+    if (!check.ok) {
+      return check;
+    }
+    const now = this.nowProvider();
+    const rule: ApprovalWhitelistRule = {
+      id: `rule-${now}-${crypto.randomBytes(4).toString('hex')}`,
+      ...check.value,
+      createdAt: now,
+      updatedAt: now,
+      hitCount: 0,
+    };
+    this.approvalRules.unshift(rule);
+    this.persistApprovalRulesToDisk();
+    this.appendLog(
+      'info',
+      'security',
+      `新增低/中危自动放行规则「${rule.label}」（上限 ${rule.maxRiskLevel}）`,
+    );
+    return {
+      ok: true,
+      rule: { ...rule },
+      rules: this.listApprovalRules(),
+    };
+  }
+
+  /** 更新或启停指定白名单规则 */
+  updateApprovalRule(
+    ruleId: string,
+    patch: UpdateApprovalRuleInput,
+  ):
+    | { ok: true; rule: ApprovalWhitelistRule; rules: ApprovalWhitelistRule[] }
+    | { ok: false; statusCode: 400 | 404; message: string } {
+    const idx = this.approvalRules.findIndex((r) => r.id === ruleId);
+    if (idx < 0) {
+      return { ok: false, statusCode: 404, message: '未找到指定的白名单规则。' };
+    }
+    const current = this.approvalRules[idx]!;
+    const check = validateApprovalRuleInput(patch, current);
+    if (!check.ok) {
+      return { ok: false, statusCode: 400, message: check.message };
+    }
+    const updated: ApprovalWhitelistRule = {
+      ...current,
+      ...check.value,
+      updatedAt: this.nowProvider(),
+    };
+    this.approvalRules[idx] = updated;
+    this.persistApprovalRulesToDisk();
+    this.appendLog(
+      'info',
+      'security',
+      `已更新白名单规则「${updated.label}」（${updated.enabled ? '启用' : '停用'}）`,
+    );
+    return {
+      ok: true,
+      rule: { ...updated },
+      rules: this.listApprovalRules(),
+    };
+  }
+
+  /** 删除一条白名单规则 */
+  deleteApprovalRule(ruleId: string): boolean {
+    const idx = this.approvalRules.findIndex((r) => r.id === ruleId);
+    if (idx < 0) return false;
+    const [removed] = this.approvalRules.splice(idx, 1);
+    this.persistApprovalRulesToDisk();
+    this.appendLog('info', 'security', `已移除白名单规则「${removed?.label ?? ruleId}」`);
+    return true;
+  }
+
+  /**
+   * 检查新建审批是否命中低/中危白名单规则并直接自动放行：
+   * - 仅允许 low / medium 且非 choice / 非敏感高危命令进入自动放行；
+   * - 自动放行记录进入归档、防重放集合与伴工复盘，但不发放额外釉币以免刷币。
+   */
+  tryAutoApproveDecision(
+    input: CreateDecisionInput,
+  ):
+    | { matched: false }
+    | { matched: true; rule: ApprovalWhitelistRule; record: ResolvedDecisionRecord } {
+    this.pruneExpired();
+    const compressedOptions = compressDecisionOptions(input.options);
+    const kind = input.kind ?? (compressedOptions && compressedOptions.length > 0 ? 'choice' : 'approval');
+    const riskLevel = input.riskLevel ?? 'medium';
+    const source = input.source.trim() || 'Mac Agent';
+
+    const matchedRule = evaluateApprovalRules(this.approvalRules, {
+      source,
+      kind,
+      riskLevel,
+      commandPreview: input.commandPreview,
+      cwd: input.cwd,
+    });
+    if (!matchedRule) {
+      return { matched: false };
+    }
+
+    const explicitId = input.decisionId?.trim();
+    if (explicitId && (this.consumed.has(explicitId) || this.pending.has(explicitId))) {
+      return { matched: false };
+    }
+
+    const now = this.nowProvider();
+    const decisionId = explicitId || `dec-${now}-${crypto.randomBytes(4).toString('hex')}`;
+    const ttlMs = Math.max(5_000, input.ttlMs ?? this.config.defaultDecisionTtlMs);
+    const decision: PendingDecision = {
+      decisionId,
+      source,
+      kind,
+      riskLevel,
+      title: input.title.trim(),
+      summary: input.summary.trim(),
+      ...(input.commandPreview ? { commandPreview: input.commandPreview } : {}),
+      ...(input.diffPreview ? { diffPreview: input.diffPreview } : {}),
+      ...(compressedOptions ? { options: compressedOptions } : {}),
+      createdAt: now,
+      expiresAt: now + ttlMs,
+    };
+    const resolution: DecisionResolution = {
+      decisionId,
+      outcome: 'approved',
+      voiceNote: `命中白名单规则「${matchedRule.label}」自动放行`,
+      resolvedFrom: 'mac',
+      resolvedAt: now,
+    };
+    const record: ResolvedDecisionRecord = { decision, resolution };
+
+    this.consumed.set(decisionId, record);
+    this.recentResolutions.unshift(record);
+    if (this.recentResolutions.length > MAX_RECENT_RESOLUTIONS) {
+      this.recentResolutions.length = MAX_RECENT_RESOLUTIONS;
+    }
+    this.persistHistoryToDisk();
+
+    matchedRule.hitCount += 1;
+    matchedRule.lastHitAt = now;
+    matchedRule.updatedAt = now;
+    this.persistApprovalRulesToDisk();
+
+    recordCompanionDecision(this.companionStats, {
+      timestampMs: now,
+      source: decision.source,
+      kind: 'decision_auto_approved',
+      title: decision.title,
+      detail: decision.commandPreview ?? matchedRule.label,
+      earnedCoins: 0,
+      riskLevel: decision.riskLevel,
+    });
+    this.persistCompanionStatsToDisk();
+
+    this.broadcast({ type: 'decision.resolved', record });
+    this.appendLog(
+      'info',
+      'decision',
+      `白名单自动放行 [${decision.riskLevel}] ${decision.source} · ${decision.title}（规则：${matchedRule.label}）`,
+    );
+
+    if (input.callbackUrl) {
+      void this.callbackDispatcher(input.callbackUrl, record).catch(() => {});
+    }
+
+    return {
+      matched: true,
+      rule: { ...matchedRule },
+      record,
+    };
   }
 
   /** 读取单条未决或已归档决策 */
@@ -506,6 +891,7 @@ export class BridgeStore {
     const meta = this.pending.get(decisionId);
     const existed = this.pending.delete(decisionId);
     if (!existed) return false;
+    this.persistPendingDecisionsToDisk();
     this.settleWaiters(decisionId, null);
     this.broadcast({ type: 'decision.expired', decisionId });
     this.appendLog('info', 'decision', `已静默忽略待办：${meta?.decision.title ?? decisionId}`);
@@ -523,6 +909,7 @@ export class BridgeStore {
     const targetBeforePrune = this.pending.get(decisionId);
     if (targetBeforePrune && targetBeforePrune.decision.expiresAt <= now) {
       this.pending.delete(decisionId);
+      this.persistPendingDecisionsToDisk();
       this.settleWaiters(decisionId, null);
       this.broadcast({ type: 'decision.expired', decisionId });
       this.pruneExpired();
@@ -601,6 +988,7 @@ export class BridgeStore {
     }
 
     this.pending.delete(decisionId);
+    this.persistPendingDecisionsToDisk();
     const record: ResolvedDecisionRecord = {
       decision: meta.decision,
       resolution,
@@ -612,10 +1000,22 @@ export class BridgeStore {
     }
     this.persistHistoryToDisk();
 
-    // 拍板奖励计入本会话伴工收益
+    // 拍板奖励计入本会话伴工收益与持久化伴工复盘
+    let earnedCoins = 0;
     if (resolution.outcome !== 'deferred') {
-      this.earnedCoinsThisSession += 20;
+      earnedCoins = 20;
+      this.earnedCoinsThisSession += earnedCoins;
     }
+    recordCompanionDecision(this.companionStats, {
+      timestampMs: now,
+      source: meta.decision.source,
+      kind: 'decision_resolved',
+      title: meta.decision.title,
+      detail: meta.decision.commandPreview ?? resolution.outcome,
+      earnedCoins,
+      riskLevel: meta.decision.riskLevel,
+    });
+    this.persistCompanionStatsToDisk();
 
     this.settleWaiters(decisionId, record);
     this.broadcast({ type: 'decision.resolved', record });
@@ -687,6 +1087,11 @@ export class BridgeStore {
   reportAgentStatus(input: AgentStatusReportInput): AgentBridgeStatus {
     const now = this.nowProvider();
     const existing = this.agents.get(input.agentId);
+    const explicitDelta =
+      typeof input.earnedCoinsDelta === 'number' && input.earnedCoinsDelta > 0
+        ? Math.round(input.earnedCoinsDelta)
+        : 0;
+    let durationCoins = 0;
 
     if (input.state === 'working') {
       this.agents.set(input.agentId, {
@@ -698,17 +1103,40 @@ export class BridgeStore {
         updatedAt: now,
       });
     } else {
+      const durationSeconds =
+        existing?.state === 'working'
+          ? Math.max(0, Math.round((now - existing.startedAt) / 1000))
+          : typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds)
+            ? Math.max(0, Math.round(input.durationSeconds))
+            : 0;
+
       // 任务完成按伴工时长折算少量金币（最少 5 金币，封顶 40 金币），或叠加显式增量
       if (input.state === 'completed' && existing?.state === 'working') {
         const elapsedMinutes = Math.max(1, Math.round((now - existing.startedAt) / 60_000));
-        const durationCoins = Math.min(40, Math.max(5, elapsedMinutes * 2));
+        durationCoins = Math.min(40, Math.max(5, elapsedMinutes * 2));
         this.earnedCoinsThisSession += durationCoins;
+      }
+
+      if (input.state === 'completed' || input.state === 'error') {
+        recordCompanionSession(this.companionStats, {
+          timestampMs: now,
+          source: input.source,
+          kind: input.state === 'error' ? 'session_error' : 'session_completed',
+          title:
+            input.taskSummary?.trim() ||
+            existing?.taskSummary?.trim() ||
+            (input.state === 'error' ? `${input.source} 执行中断` : `${input.source} 完成本轮任务`),
+          ...(input.cwd ? { detail: input.cwd } : {}),
+          durationSeconds,
+          earnedCoins: durationCoins + explicitDelta,
+        });
+        this.persistCompanionStatsToDisk();
       }
       this.agents.delete(input.agentId);
     }
 
-    if (typeof input.earnedCoinsDelta === 'number' && input.earnedCoinsDelta > 0) {
-      this.earnedCoinsThisSession += Math.round(input.earnedCoinsDelta);
+    if (explicitDelta > 0) {
+      this.earnedCoinsThisSession += explicitDelta;
     }
 
     this.lastAgentUpdatedAt = now;
@@ -724,6 +1152,15 @@ export class BridgeStore {
       `${input.source} [${input.state}]${input.taskSummary ? ` · ${input.taskSummary}` : ''}`,
     );
     return status;
+  }
+
+  /** 获取今日与近 7 日伴工复盘聚合统计（实时叠加当前在途 working 时长） */
+  getCompanionSummary(): CompanionSummaryPayload {
+    return buildCompanionSummary(
+      this.companionStats,
+      this.listActiveAgents(),
+      this.nowProvider(),
+    );
   }
 
   /** 汇总当前 AgentBridgeStatus（与 packages/protocol/types.ts 严格对齐） */

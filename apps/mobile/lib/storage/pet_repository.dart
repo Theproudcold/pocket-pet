@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -55,6 +56,7 @@ class PetRepository {
   static const String desktopPetPreferencesKey = 'desktop_pet_preferences';
   static const String randomActionsEnabledKey = 'pet_random_actions_enabled';
   static const String aiModelConfigKey = 'ai_model_config';
+  static const String clientDeviceIdKey = 'client_device_id';
   final bool useMemoryOnly;
   final String? _explicitFileStorePath;
   final PetFileStore _fileStore;
@@ -75,6 +77,7 @@ class PetRepository {
   bool? _memoryRandomActionsEnabled;
   MacBridgeConfig? _memoryMacBridgeConfig;
   AiModelConfig? _memoryAiModelConfig;
+  String? _memoryClientDeviceId;
   bool _appPreferencesEnsured = false;
 
   bool get _shouldUseFileStore =>
@@ -224,6 +227,11 @@ class PetRepository {
         );
       } catch (_) {}
     }
+
+    final rawDeviceId = data[clientDeviceIdKey];
+    if (rawDeviceId is String && rawDeviceId.trim().isNotEmpty) {
+      _memoryClientDeviceId = rawDeviceId.trim();
+    }
   }
 
   /// 串行原子落盘 Windows / Linux 完整状态文件，防止高频写操作产生 `.tmp` 竞争
@@ -265,6 +273,8 @@ class PetRepository {
         macBridgeConfigKey: _memoryMacBridgeConfig!.toJson(),
       if (_memoryAiModelConfig != null)
         aiModelConfigKey: _memoryAiModelConfig!.toJson(),
+      if (_memoryClientDeviceId != null && _memoryClientDeviceId!.isNotEmpty)
+        clientDeviceIdKey: _memoryClientDeviceId,
     };
     _fileWriteQueue = _fileWriteQueue.then((_) => _fileStore.writeJsonMap(payload));
     await _fileWriteQueue;
@@ -591,6 +601,56 @@ class PetRepository {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  static String _generateDeviceId(String platformTag) {
+    final cleanTag = platformTag.trim().isEmpty ? 'device' : platformTag.trim();
+    final rng = math.Random.secure();
+    final buf = StringBuffer();
+    for (var i = 0; i < 12; i++) {
+      buf.write(rng.nextInt(16).toRadixString(16));
+    }
+    return '$cleanTag-$buf';
+  }
+
+  /// 读取或生成本机持久化的唯一同步设备标识（仅存本机偏好，不随存档导出迁移）
+  Future<String> loadOrCreateDeviceId(String platformTag) async {
+    final db = await _openDb();
+    if (db == null) {
+      await _ensureFileStoreLoaded();
+      final existing = _memoryClientDeviceId?.trim();
+      if (existing != null && existing.isNotEmpty) return existing;
+      final generated = _generateDeviceId(platformTag);
+      _memoryClientDeviceId = generated;
+      await _flushFileStore();
+      return generated;
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [clientDeviceIdKey],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      final raw = (rows.first['pref_value'] as String?)?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        _memoryClientDeviceId = raw;
+        return raw;
+      }
+    }
+    final generated = _generateDeviceId(platformTag);
+    _memoryClientDeviceId = generated;
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': clientDeviceIdKey,
+        'pref_value': generated,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return generated;
   }
 
   /// 读取本机保存的 Mac 协同桥接配对与语音引擎配置

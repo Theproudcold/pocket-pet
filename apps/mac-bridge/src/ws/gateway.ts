@@ -142,6 +142,7 @@ function attachWebSocketHandlers(ctx: {
       case 'pet.sync_snapshot': {
         const synced = store.syncPetSnapshot(msg.snapshot, {
           source: msg.source ?? 'client_ws',
+          deviceId: msg.deviceId,
           force: msg.force,
         });
         if (!synced.ok) {

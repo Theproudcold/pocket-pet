@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.2.0)"
         required: true
         type: string
       only_windows:
@@ -57,7 +57,7 @@ jobs:
           flutter test
 
   build-rearscreen-and-bridge:
-    name: Build Rearscreen Offline Pack
+    name: Build Rearscreen & Bridge Packs
     needs: verify
     if: ${{ !inputs.only_windows }}
     runs-on: ubuntu-latest
@@ -89,7 +89,11 @@ jobs:
           (cd release-artifacts/rearscreen-pack && zip -r "../pocket-pet-rearscreen-${TAG_NAME}.zip" .)
           rm -rf release-artifacts/rearscreen-pack
 
-      - name: Upload rearscreen artifact
+          node scripts/stage-bridge-bundle.mjs --out release-artifacts/bridge-pack --version "${TAG_NAME#v}"
+          (cd release-artifacts/bridge-pack && zip -r "../pocket-pet-bridge-${TAG_NAME}.zip" .)
+          rm -rf release-artifacts/bridge-pack
+
+      - name: Upload rearscreen & bridge artifacts
         uses: actions/upload-artifact@v4
         with:
           name: rearscreen-artifacts
@@ -117,9 +121,24 @@ jobs:
           channel: "stable"
           cache: true
 
+      - name: Prepare Android release keystore (optional)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/pocket-pet-release.jks"
+            echo "POCKET_PET_ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/pocket-pet-release.jks" >> "${GITHUB_ENV}"
+            echo "Configured release keystore from repository secret."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; release APK will use debug fallback signing."
+          fi
+
       - name: Build Android Release APK
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          POCKET_PET_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          POCKET_PET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          POCKET_PET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: apps/mobile
         run: |
           VERSION="${TAG_NAME#v}"
@@ -127,6 +146,10 @@ jobs:
           flutter build apk --release --dart-define=POCKET_PET_VERSION="${VERSION}"
           mkdir -p ../../release-artifacts
           cp build/app/outputs/flutter-apk/app-release.apk "../../release-artifacts/pocket-pet-android-${TAG_NAME}.apk"
+
+      - name: Clean temporary Android keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/pocket-pet-release.jks"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -143,6 +166,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Build self-contained desktop connector
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @pocket-pet/mac-bridge build
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -156,10 +193,23 @@ jobs:
         working-directory: apps/mobile
         run: |
           VERSION="${TAG_NAME#v}"
+          NODE_BIN="$(command -v node)"
+          echo "Embedding official Node binary: ${NODE_BIN} ($(${NODE_BIN} -v))"
+          if otool -L "${NODE_BIN}" | grep -E '(/opt/homebrew|/usr/local)' >/dev/null; then
+            echo "::error::Node binary depends on non-system local dylibs"
+            otool -L "${NODE_BIN}"
+            exit 1
+          fi
           flutter pub get
           flutter build macos --release --dart-define=POCKET_PET_VERSION="${VERSION}"
           mkdir -p ../../release-artifacts/dmg-stage
           cp -R "build/macos/Build/Products/Release/pocket_pet_mobile.app" "../../release-artifacts/dmg-stage/Pocket Pet.app"
+          node ../../scripts/stage-bridge-bundle.mjs \
+            --out "../../release-artifacts/dmg-stage/Pocket Pet.app/Contents/Resources/mac-bridge" \
+            --version "${VERSION}" \
+            --node-bin "${NODE_BIN}"
+          codesign --force --sign - "../../release-artifacts/dmg-stage/Pocket Pet.app/Contents/Resources/mac-bridge/runtime/node"
+          codesign --force --deep --sign - "../../release-artifacts/dmg-stage/Pocket Pet.app"
           ln -s /Applications "../../release-artifacts/dmg-stage/Applications"
           hdiutil create -volname "Pocket Pet ${TAG_NAME}" -srcfolder "../../release-artifacts/dmg-stage" -ov -format UDZO "../../release-artifacts/pocket-pet-macos-arm64-${TAG_NAME}.dmg"
           rm -rf "../../release-artifacts/dmg-stage"
@@ -171,12 +221,28 @@ jobs:
           path: release-artifacts/*.dmg
 
   build-windows:
-    name: Build Windows x64 Desktop ZIP
+    name: Build Windows x64 Installer (.exe)
     needs: verify
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Build self-contained desktop connector
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm install --frozen-lockfile
+          pnpm --filter @pocket-pet/mac-bridge build
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -185,13 +251,16 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: Build Windows x64 Release & Package Portable ZIP
+      - name: Build Windows x64 Release & Compile Setup Installer (.exe)
         shell: pwsh
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           $ErrorActionPreference = "Stop"
           $version = $env:TAG_NAME.TrimStart("v")
+          $nodeBin = (Get-Command node).Source
+          Write-Host "Embedding official Node binary: $nodeBin ($(& $nodeBin -v))"
+
           Push-Location apps/mobile
           flutter pub get
           flutter build windows --release --dart-define="POCKET_PET_VERSION=$version"
@@ -203,18 +272,69 @@ jobs:
           Copy-Item -Force "LICENSE" "$stageRoot/LICENSE"
           Copy-Item -Force "NOTICE" "$stageRoot/NOTICE"
           Copy-Item -Force "ASSETS_LICENSE.md" "$stageRoot/ASSETS_LICENSE.md"
+          node scripts/stage-bridge-bundle.mjs --out "$stageRoot/mac-bridge" --version "$version" --node-bin "$nodeBin"
+          if ($LASTEXITCODE -ne 0) { throw "stage-bridge-bundle failed" }
 
-          $zipPath = "release-artifacts/pocket-pet-windows-x64-$($env:TAG_NAME).zip"
-          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-          Compress-Archive -Path "$stageRoot" -DestinationPath $zipPath -CompressionLevel Optimal
+          function Resolve-InnoSetupCompiler {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($candidate in $candidates) {
+              if (Test-Path $candidate) { return $candidate }
+            }
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
+          }
+
+          $iscc = Resolve-InnoSetupCompiler
+          $needsInstall = $true
+          if ($iscc) {
+            $verInfo = (Get-Item $iscc).VersionInfo
+            $parsedVer = [Version]::new($verInfo.ProductMajorPart, $verInfo.ProductMinorPart, $verInfo.ProductBuildPart)
+            if ($parsedVer -ge [Version]::new(6, 3, 0)) {
+              $needsInstall = $false
+            } else {
+              Write-Host "Found older Inno Setup $parsedVer, upgrading via Chocolatey..."
+              choco upgrade innosetup -y --no-progress
+              if ($LASTEXITCODE -ne 0) { throw "choco upgrade innosetup failed" }
+              $iscc = Resolve-InnoSetupCompiler
+              $needsInstall = $false
+            }
+          }
+          if ($needsInstall) {
+            Write-Host "Inno Setup 6.3+ not found, installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+            $iscc = Resolve-InnoSetupCompiler
+          }
+          if (-not $iscc) { throw "ISCC.exe not found after setup" }
+          Write-Host "Using Inno Setup compiler: $iscc"
+
+          $stageRootAbs = (Resolve-Path $stageRoot).Path
+          $releaseOutDir = "release-artifacts"
+          New-Item -ItemType Directory -Force -Path $releaseOutDir | Out-Null
+          $releaseOutAbs = (Resolve-Path $releaseOutDir).Path
+
+          & $iscc `
+            "/DAppVersion=$version" `
+            "/DTagName=$($env:TAG_NAME)" `
+            "/DSourceDir=$stageRootAbs" `
+            "/DOutputDir=$releaseOutAbs" `
+            "apps/mobile/windows/installer/pocket_pet.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC installer compilation failed" }
+
+          $installerPath = Join-Path $releaseOutAbs "pocket-pet-windows-x64-setup-$($env:TAG_NAME).exe"
+          if (-not (Test-Path $installerPath)) { throw "Expected installer not found: $installerPath" }
           Remove-Item -Recurse -Force "release-artifacts/windows-stage"
-          Get-Item $zipPath | Select-Object Name, Length
+          Get-Item $installerPath | Select-Object Name, Length
 
-      - name: Upload Windows ZIP
+      - name: Upload Windows Installer
         uses: actions/upload-artifact@v4
         with:
           name: windows-artifact
-          path: release-artifacts/*.zip
+          path: release-artifacts/*.exe
 
   publish-release:
     name: Publish GitHub Release

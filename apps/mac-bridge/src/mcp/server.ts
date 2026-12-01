@@ -6,6 +6,7 @@ import type {
   PendingDecision,
 } from '@pocket-pet/protocol';
 import type { BridgeStore } from '../store.js';
+import { BRIDGE_APP_VERSION } from '../updateCheck.js';
 
 /** MCP Server 底层后端接口（支持进程内直连 BridgeStore 或经 HTTP 连接守护进程） */
 export interface McpBridgeBackend {
@@ -289,7 +290,7 @@ export class PocketPetMcpServer {
             capabilities: { tools: {} },
             serverInfo: {
               name: 'pocket-pet-mac-bridge',
-              version: '0.1.0',
+              version: BRIDGE_APP_VERSION,
             },
           },
         };

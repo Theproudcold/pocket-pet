@@ -138,6 +138,7 @@ export interface PetSnapshotSyncRecord {
   snapshot: PocketPetSnapshot;
   updatedAt: number;
   source: string;
+  deviceId?: string;
   revision: number;
 }
 
@@ -203,6 +204,7 @@ export type BridgeWsClientMessage =
       type: 'pet.sync_snapshot';
       snapshot: PocketPetSnapshot;
       source?: string;
+      deviceId?: string;
       force?: boolean;
     }
   | {

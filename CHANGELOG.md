@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.2.0] - 2026-12-01
+
+多端协同一致性、内嵌桌面连接器零依赖开箱与正式分发工程化版本。
+
+### 新增与优化
+- **跨端快照语义安全合并与稳定 `deviceId`（TS / Dart 双端一致）**：
+  - 在 [`packages/engine`](./packages/engine/src/snapshotMerge.ts) 与 [`apps/mobile`](./apps/mobile/lib/engine/snapshot_merge.dart) 双端实现纯函数 `mergeRemoteSnapshot` 与 `canonicalPetSyncKey`，新增 [`packages/protocol/merge-golden-cases.json`](./packages/protocol/merge-golden-cases.json) 跨语言 Golden Tests；
+  - 全端持久化稳定 `deviceId`，连接器与客户端切换为语义安全合并，彻底避免离线出游明信片/轻成就被覆盖、旧快照刷币与同步回环。
+- **桌面连接器真零依赖开箱（内嵌 Node 22 + 稳定目录增量同步）**：
+  - macOS `.dmg` 与 Windows 安装包均内嵌官方 Node 22 运行时及 `esbuild` 单目录自包含 `mac-bridge`（无需本机预先安装 Node.js 或拉取源码依赖）；
+  - macOS（`AppDelegate`）与 Windows / Linux（`pet_file_store_io`）在桌面应用启动或拉起连接器时按 `.bundle-stamp` 自动将连接器原子增量同步至 `~/.pocket-pet/runtime/mac-bridge/`，外部 AI 工具的 MCP / Hook 配置指向该固定路径，跨版本覆盖安装不失联。
+- **Windows 标准 `.exe` 安装向导**：
+  - 新增 Inno Setup 6.3+ 脚本 [`apps/mobile/windows/installer/pocket_pet.iss`](./apps/mobile/windows/installer/pocket_pet.iss)，Windows CI 改为产出带固定 `AppId`、桌面/开始菜单快捷方式与增量覆盖升级能力的 `pocket-pet-windows-x64-setup-v*.exe` 安装器，并调整客户端自动更新首选匹配 `.exe`。
+- **Android 正式签名与多端一致性门禁**：
+  - [`apps/mobile/android/app/build.gradle.kts`](./apps/mobile/android/app/build.gradle.kts) 支持外置正式 Release Keystore 与 GitHub Secrets 签名注入；
+  - 新增 [`scripts/check-sync-consistency.mjs`](./scripts/check-sync-consistency.mjs) 与 CI Android Kotlin 单元测试门禁（`verify-android-unit`），在发版前强制校验背屏资产同步、三份跨语言 Golden Tests、连接器自包含产物与安装器配置。
+
 ## [0.1.0] - 2026-11-27
 
 首个公开发布的开源版本（代码采用 Apache-2.0，原创角色「釉丸 / Youwan」及视听资产采用 CC BY-NC-SA 4.0）。

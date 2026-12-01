@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { canonicalPetSyncKey, mergeRemoteSnapshot } from '@pocket-pet/engine';
 import type {
   AgentBridgeStatus,
   DecisionOption,
@@ -260,6 +261,9 @@ export class BridgeStore {
               ? parsed.updatedAt
               : parsed.snapshot.events.lastTickAt,
           source: typeof parsed.source === 'string' && parsed.source ? parsed.source : 'disk',
+          ...(typeof parsed.deviceId === 'string' && parsed.deviceId.trim()
+            ? { deviceId: parsed.deviceId.trim() }
+            : {}),
           revision:
             typeof parsed.revision === 'number' && Number.isFinite(parsed.revision)
               ? parsed.revision
@@ -338,28 +342,59 @@ export class BridgeStore {
 
   /**
    * 同步来自手机主屏或桌面版的宠物快照：
-   * 遵循时间戳单调保护，防止离线旧端重连时倒灌覆盖较新存档；显式 force=true 可用于恢复备份。
+   * 非强制模式下执行跨端语义安全合并（mergeRemoteSnapshot），保留离线新增收藏/成就/高分；
+   * 若入参严格更旧且合并后未吸收任何新进度则拒绝覆盖（accepted=false）；
+   * 显式 force=true 可用于备份恢复覆盖。
    */
   syncPetSnapshot(
     snapshot: unknown,
-    options: { source?: string; force?: boolean } = {},
+    options: { source?: string; deviceId?: string; force?: boolean } = {},
   ):
-    | { ok: true; accepted: boolean; record: PetSnapshotSyncRecord }
+    | { ok: true; accepted: boolean; merged?: boolean; record: PetSnapshotSyncRecord }
     | { ok: false; message: string } {
     if (!isValidPetSnapshot(snapshot)) {
       return { ok: false, message: '宠物快照格式无效或缺少必要字段。' };
     }
     const existing = this.petSnapshotRecord;
-    const incomingTick = snapshot.events.lastTickAt;
-    if (existing && !options.force && incomingTick < existing.snapshot.events.lastTickAt) {
-      return { ok: true, accepted: false, record: { ...existing } };
-    }
     const source = (options.source ?? 'unknown').trim() || 'unknown';
+    const deviceId = options.deviceId?.trim() || undefined;
+
+    if (!existing || options.force) {
+      const nextRecord: PetSnapshotSyncRecord = {
+        snapshot,
+        updatedAt: this.nowProvider(),
+        source,
+        ...(deviceId ? { deviceId } : {}),
+        revision: (existing?.revision ?? 0) + 1,
+      };
+      this.petSnapshotRecord = nextRecord;
+      this.persistPetSnapshotToDisk();
+      this.broadcast({ type: 'pet.snapshot', record: nextRecord });
+      this.appendLog(
+        'info',
+        'pet',
+        `已同步宠物快照（${snapshot.pet.name} LV.${snapshot.pet.level} · 来源 ${source} · rev.${nextRecord.revision}）`,
+      );
+      return { ok: true, accepted: true, merged: false, record: { ...nextRecord } };
+    }
+
+    const mergedSnap = mergeRemoteSnapshot(existing.snapshot, snapshot);
+    const prevKey = canonicalPetSyncKey(existing.snapshot);
+    const nextKey = canonicalPetSyncKey(mergedSnap);
+    const incomingTick = snapshot.events.lastTickAt;
+    const existingTick = existing.snapshot.events.lastTickAt;
+
+    if (incomingTick < existingTick && nextKey === prevKey) {
+      return { ok: true, accepted: false, merged: false, record: { ...existing } };
+    }
+
+    const merged = incomingTick < existingTick || nextKey !== canonicalPetSyncKey(snapshot);
     const nextRecord: PetSnapshotSyncRecord = {
-      snapshot,
+      snapshot: mergedSnap,
       updatedAt: this.nowProvider(),
       source,
-      revision: (existing?.revision ?? 0) + 1,
+      ...(deviceId ? { deviceId } : {}),
+      revision: existing.revision + 1,
     };
     this.petSnapshotRecord = nextRecord;
     this.persistPetSnapshotToDisk();
@@ -367,9 +402,9 @@ export class BridgeStore {
     this.appendLog(
       'info',
       'pet',
-      `已同步宠物快照（${snapshot.pet.name} LV.${snapshot.pet.level} · 来源 ${source} · rev.${nextRecord.revision}）`,
+      `${merged ? '已语义合并' : '已同步'}宠物快照（${mergedSnap.pet.name} LV.${mergedSnap.pet.level} · 来源 ${source} · rev.${nextRecord.revision}）`,
     );
-    return { ok: true, accepted: true, record: { ...nextRecord } };
+    return { ok: true, accepted: true, merged, record: { ...nextRecord } };
   }
 
   /** 订阅桥接事件流（供 WebSocket 广播器挂载） */

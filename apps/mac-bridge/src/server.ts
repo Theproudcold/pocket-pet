@@ -328,10 +328,12 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     const body = (request.body ?? {}) as {
       snapshot?: unknown;
       source?: string;
+      deviceId?: string;
       force?: boolean;
     };
     const result = store.syncPetSnapshot(body.snapshot, {
       source: body.source,
+      deviceId: body.deviceId,
       force: body.force,
     });
     if (!result.ok) {
@@ -343,6 +345,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     return {
       ok: true,
       accepted: result.accepted,
+      merged: Boolean(result.merged),
       record: result.record,
     };
   });

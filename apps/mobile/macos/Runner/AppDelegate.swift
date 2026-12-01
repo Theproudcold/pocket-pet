@@ -76,6 +76,9 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
     loadSavedPetOrigin()
     setupStatusBarItem()
     registerAppLifecycleObservers()
+    bridgeLaunchQueue.async { [weak self] in
+      _ = self?.syncBundledBridgeToStableRuntime()
+    }
     if Bundle.main.bundleIdentifier != nil {
       UNUserNotificationCenter.current().delegate = self
     }
@@ -1699,7 +1702,69 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
     return (node: args[0], cli: args[1])
   }
 
-  /// 自动解析本机 mac-bridge 编译产物 `dist/cli.js`（支持环境变量、App 内嵌资源、工作区回溯与 launchd 配置）
+  /// 返回用户主目录下的稳定连接器运行目录：`~/.pocket-pet/runtime/mac-bridge`
+  private func stableBridgeRuntimeURL() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".pocket-pet/runtime/mac-bridge", isDirectory: true)
+  }
+
+  /// 将 `.app/Contents/Resources/mac-bridge/` 按 `.bundle-stamp` 增量同步到 `~/.pocket-pet/runtime/mac-bridge`，
+  /// 避免跨版本升级后外部 AI 工具的 MCP / Hook 路径随安装包变更而失效
+  private func syncBundledBridgeToStableRuntime() -> URL? {
+    let fm = FileManager.default
+    guard let bundledRoot = Bundle.main.resourceURL?.appendingPathComponent("mac-bridge", isDirectory: true),
+          fm.fileExists(atPath: bundledRoot.appendingPathComponent("dist/cli.js").path) else {
+      return nil
+    }
+
+    let targetUrl = stableBridgeRuntimeURL()
+    let sourceStamp = (try? String(contentsOf: bundledRoot.appendingPathComponent(".bundle-stamp"), encoding: .utf8))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let targetStamp = (try? String(contentsOf: targetUrl.appendingPathComponent(".bundle-stamp"), encoding: .utf8))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let sourceHasNode = fm.fileExists(atPath: bundledRoot.appendingPathComponent("runtime/node").path)
+    let targetCliReady = fm.fileExists(atPath: targetUrl.appendingPathComponent("dist/cli.js").path)
+    let targetNodeReady = !sourceHasNode || fm.fileExists(atPath: targetUrl.appendingPathComponent("runtime/node").path)
+
+    if let stamp = sourceStamp, !stamp.isEmpty, stamp == targetStamp, targetCliReady, targetNodeReady {
+      return targetUrl
+    }
+
+    let parentDir = targetUrl.deletingLastPathComponent()
+    let stagingUrl = parentDir.appendingPathComponent(".mac-bridge-staging-\(UUID().uuidString)", isDirectory: true)
+    do {
+      try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+      if fm.fileExists(atPath: stagingUrl.path) {
+        try fm.removeItem(at: stagingUrl)
+      }
+      try fm.copyItem(at: bundledRoot, to: stagingUrl)
+
+      let execRelPaths = [
+        "dist/cli.js",
+        "bin/mcp-server.mjs",
+        "bin/claude-code-hook.mjs",
+        "runtime/node",
+      ]
+      for rel in execRelPaths {
+        let execPath = stagingUrl.appendingPathComponent(rel).path
+        if fm.fileExists(atPath: execPath) {
+          try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execPath)
+        }
+      }
+
+      if fm.fileExists(atPath: targetUrl.path) {
+        _ = try fm.replaceItemAt(targetUrl, withItemAt: stagingUrl)
+      } else {
+        try fm.moveItem(at: stagingUrl, to: targetUrl)
+      }
+      return targetUrl
+    } catch {
+      try? fm.removeItem(at: stagingUrl)
+      return nil
+    }
+  }
+
+  /// 自动解析本机 mac-bridge 编译产物 `dist/cli.js`（支持环境变量、稳定运行目录同步、App 内嵌资源、工作区回溯与 launchd 配置）
   private func resolveBridgeCliPath(launchdArgs: (node: String, cli: String)?) -> String? {
     let fm = FileManager.default
     var candidates: [String] = []
@@ -1712,9 +1777,13 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
        !root.isEmpty {
       candidates.append((root as NSString).appendingPathComponent("dist/cli.js"))
     }
+    if let syncedRoot = syncBundledBridgeToStableRuntime() {
+      candidates.append(syncedRoot.appendingPathComponent("dist/cli.js").path)
+    }
     if let resourceUrl = Bundle.main.resourceURL {
       candidates.append(resourceUrl.appendingPathComponent("mac-bridge/dist/cli.js").path)
     }
+    candidates.append(stableBridgeRuntimeURL().appendingPathComponent("dist/cli.js").path)
     if let fromPlist = launchdArgs?.cli, !fromPlist.isEmpty {
       candidates.append(fromPlist)
     }
@@ -1740,8 +1809,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
     return nil
   }
 
-  /// 自动解析本机 Node.js 可执行文件（兼容 Homebrew / Apple Silicon / nvm / volta / fnm / launchd）
-  private func resolveNodeExecutable(launchdArgs: (node: String, cli: String)?) -> String? {
+  /// 自动解析本机 Node.js 可执行文件（优先连接器内嵌 runtime/node，再探测 Homebrew / nvm / volta / fnm / launchd）
+  private func resolveNodeExecutable(
+    launchdArgs: (node: String, cli: String)?,
+    bridgeCliPath: String? = nil
+  ) -> String? {
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser.path
     let env = ProcessInfo.processInfo.environment
@@ -1750,6 +1822,13 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
        !explicitNode.isEmpty {
       candidates.append(explicitNode)
     }
+    if let cliPath = bridgeCliPath, !cliPath.isEmpty {
+      let bridgeRoot = URL(fileURLWithPath: cliPath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+      candidates.append(bridgeRoot.appendingPathComponent("runtime/node").path)
+    }
+    candidates.append(stableBridgeRuntimeURL().appendingPathComponent("runtime/node").path)
     if let fromPlist = launchdArgs?.node, !fromPlist.isEmpty {
       candidates.append(fromPlist)
     }
@@ -1848,7 +1927,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
         }
         return
       }
-      guard let nodePath = self.resolveNodeExecutable(launchdArgs: launchdArgs) else {
+      guard let nodePath = self.resolveNodeExecutable(launchdArgs: launchdArgs, bridgeCliPath: cliPath) else {
         DispatchQueue.main.async {
           result([
             "ok": false,

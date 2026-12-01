@@ -1175,7 +1175,19 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
           idle: '安静待机', happy: '心情愉悦', hungry: '有点饿了', sleepy: '困倦小憩',
           sick: '虚弱需照料', working: '专注伴工', waiting_decision: '等你拍板', listening: '倾听中', speaking: '轻声回应'
         };
-        $('pet-sync-meta').textContent = '来源 ' + rec.source + ' · rev.' + rec.revision + ' · ' + new Date(rec.updatedAt).toLocaleTimeString();
+        const srcMap = {
+          mac: 'macOS 桌面端',
+          macos: 'macOS 桌面端',
+          macos_desktop: 'macOS 桌面端',
+          windows: 'Windows 桌面端',
+          linux: 'Linux 桌面端',
+          android: 'Android 手机',
+          ios: 'iOS 手机',
+          mobile_app: '手机主屏',
+        };
+        const srcText = srcMap[rec.source] || rec.source;
+        const devHint = rec.deviceId ? ' (' + String(rec.deviceId).slice(-6) + ')' : '';
+        $('pet-sync-meta').textContent = '来源 ' + srcText + devHint + ' · rev.' + rec.revision + ' · ' + new Date(rec.updatedAt).toLocaleTimeString();
         $('pet-expression-tag').textContent = moodMap[snap.expression] || snap.expression;
         const stats = [
           ['饱食', snap.stats.hunger],

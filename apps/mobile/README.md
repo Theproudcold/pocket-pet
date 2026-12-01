@@ -7,7 +7,7 @@
 - 本地共享 SQLite（`sqflite` WAL 模式 `pocket_pet.db`）与 JSON 备份主权导出/导入（自动剥离 Token）；
 - **Android 极薄原生层（Kotlin）**：自有 `PocketPetContentProvider` + 共享 `HardwareActionDispatcher`（零 Flutter Engine 唤醒供数与息屏直回）、线性马达波形、本地通知排程与背屏 MAML 包导出（MediaStore 下载导出 + Shizuku 安装探测与指引）；
 - **iOS 极薄原生层（Swift）**：Keychain 安全存 Token、App Group 快照预写、Deep Link（`pocketpet://`）、`SFSpeechRecognizer` / `AVSpeechSynthesizer` 与 Taptic Engine（WidgetKit / Live Activities Extension Target 待后续真机阶段补建）。
-- **macOS / Windows 桌面宿主**：macOS 支持双窗口并存（标准工作台 + 独立透明自由桌宠）与菜单栏常驻；Windows（`windows/runner/pocket_pet_bridge.cpp`）提供完整宽屏桌面工作台、Win32 窑瓷 WAV 音效、窗口置顶、浏览器外链打开、`%LOCALAPPDATA%\PocketPet\` 原子 JSON 持久化与本机 `~/.pocket-pet/bridge-config.json` 自动探测。
+- **macOS / Windows 桌面宿主**：macOS 支持双窗口并存（标准工作台 + 独立透明自由桌宠）与菜单栏常驻；Windows（`windows/runner/pocket_pet_bridge.cpp` 与 `windows/installer/pocket_pet.iss` 标准 `.exe` 安装向导）提供完整宽屏桌面工作台、Win32 窑瓷 WAV 音效、窗口置顶、浏览器外链打开、`%LOCALAPPDATA%\PocketPet\` 原子 JSON 持久化，且双端启动时均自动将内嵌 Node 22 连接器同步到 `~/.pocket-pet/runtime/mac-bridge` 实现真零依赖开箱。
 
 ## 当前实际依赖与架构说明
 

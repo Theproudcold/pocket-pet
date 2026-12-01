@@ -1,6 +1,6 @@
 {
   "name": "@pocket-pet/protocol",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "主屏 App、小米 17 Pro 背屏与 Mac 协同桥接共享数据契约",
@@ -8,6 +8,7 @@
   "exports": {
     ".": "./types.ts",
     "./golden-cases.json": "./golden-cases.json",
-    "./band-golden-cases.json": "./band-golden-cases.json"
+    "./band-golden-cases.json": "./band-golden-cases.json",
+    "./merge-golden-cases.json": "./merge-golden-cases.json"
   }
 }

@@ -947,6 +947,23 @@ class NativeBridge {
         config: discovery,
       );
     } on MissingPluginException {
+      if (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux) {
+        final desktopRes = await ensureLocalBridgeRunningDesktop();
+        final rawCfg = desktopRes['config'];
+        final discovery = rawCfg is Map
+            ? _parseLocalBridgeDiscovery(
+                rawCfg.map((k, v) => MapEntry(k.toString(), v)),
+              )
+            : null;
+        return LocalBridgeLaunchResult(
+          ok: (desktopRes['ok'] as bool?) ?? false,
+          started: (desktopRes['started'] as bool?) ?? false,
+          running: (desktopRes['running'] as bool?) ?? false,
+          message: (desktopRes['message'] as String?) ?? '',
+          config: discovery,
+        );
+      }
       // 旧宿主未注册 ensureLocalBridgeRunning 时回退读取本地配置
       final fallback = await readLocalBridgeConfig();
       if (fallback != null) {

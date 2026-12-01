@@ -85,6 +85,21 @@ function escapeTomlString(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
+/**
+ * 解析连接器应使用的 Node 可执行命令：优先使用内嵌 runtime/node(.exe)，缺失时回退到系统 PATH 中的 node。
+ */
+export function resolveBridgeNodeCommand(
+  bridgeRootDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const runtimeFileName = platform === 'win32' ? 'node.exe' : 'node';
+  const embeddedNode = path.resolve(bridgeRootDir, 'runtime', runtimeFileName);
+  if (fs.existsSync(embeddedNode)) {
+    return embeddedNode;
+  }
+  return 'node';
+}
+
 function buildSharedMcpServerEntry(options: {
   bridgeRootDir: string;
   config: BridgeConfig;
@@ -92,7 +107,7 @@ function buildSharedMcpServerEntry(options: {
   const mcpBin = path.resolve(options.bridgeRootDir, 'bin/mcp-server.mjs');
   const localUrl = `http://127.0.0.1:${options.config.port}`;
   return {
-    command: 'node',
+    command: resolveBridgeNodeCommand(options.bridgeRootDir),
     args: [mcpBin],
     env: {
       POCKET_PET_BRIDGE_URL: localUrl,
@@ -110,6 +125,8 @@ export function buildClaudeIntegrationSnippet(options: {
   config: BridgeConfig;
 }): ClaudeIntegrationSnippet {
   const hookBin = path.resolve(options.bridgeRootDir, 'bin/claude-code-hook.mjs');
+  const nodeCmd = resolveBridgeNodeCommand(options.bridgeRootDir);
+  const hookCommand = nodeCmd === 'node' ? `node "${hookBin}"` : `"${nodeCmd}" "${hookBin}"`;
 
   return {
     hooks: {
@@ -119,7 +136,7 @@ export function buildClaudeIntegrationSnippet(options: {
           hooks: [
             {
               type: 'command',
-              command: `node "${hookBin}"`,
+              command: hookCommand,
             },
           ],
         },
@@ -129,7 +146,7 @@ export function buildClaudeIntegrationSnippet(options: {
           hooks: [
             {
               type: 'command',
-              command: `node "${hookBin}"`,
+              command: hookCommand,
             },
           ],
         },
@@ -139,7 +156,7 @@ export function buildClaudeIntegrationSnippet(options: {
           hooks: [
             {
               type: 'command',
-              command: `node "${hookBin}"`,
+              command: hookCommand,
             },
           ],
         },

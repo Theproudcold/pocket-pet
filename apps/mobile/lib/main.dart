@@ -172,6 +172,28 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       _isDesktopHost && _capabilities.desktopMultiWindowSupported;
 
   String get _clientDeviceSource => _isDesktopHost ? 'mac' : 'mobile_app';
+
+  String get _petSyncPlatformTag {
+    if (kIsWeb) return 'web';
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.windows => 'windows',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      _ => _isDesktopHost ? 'mac' : 'mobile_app',
+    };
+  }
+
+  String _formatSyncSourceLabel(String source) => switch (source.trim()) {
+        'mac' || 'macos' || 'macos_desktop' => 'macOS 桌面端',
+        'windows' => 'Windows 桌面端',
+        'linux' => 'Linux 桌面端',
+        'android' || 'ios' || 'mobile_app' => '手机主屏',
+        _ => '另一端',
+      };
+
+  String _clientDeviceId = '';
   PetFxTrigger? _fxTrigger;
   PetPromotionEvent? _ceremony;
   TravelPostcard? _unreadPostcard;
@@ -453,6 +475,8 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final permissionFuture = _notificationCoordinator.refreshPermissionStatus();
     final initialRouteFuture =
         NativeBridge.instance.consumeInitialNotificationRoute();
+    final deviceIdFuture =
+        _repository.loadOrCreateDeviceId(_petSyncPlatformTag);
 
     final caps = await capsFuture;
     final hydrated = await hydratedFuture;
@@ -465,7 +489,9 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final voiceTimeline = await voiceTimelineFuture;
     final permission = await permissionFuture;
     final initialRoute = await initialRouteFuture;
+    final deviceId = await deviceIdFuture;
     if (!mounted) return;
+    _clientDeviceId = deviceId;
     SoundDirector.instance.updateNotificationPreferences(prefs);
     SoundDirector.instance.updatePreferences(soundPrefs);
     setState(() {
@@ -653,47 +679,61 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       unawaited(
         _bridgeClient.syncPetSnapshot(
           _snapshot,
-          source: _clientDeviceSource,
+          source: _petSyncPlatformTag,
+          deviceId: _clientDeviceId.isEmpty ? null : _clientDeviceId,
           force: force,
         ),
       );
     });
   }
 
-  /// 合并来自另一端（手机主屏 / 桌面版）的最新宠物快照：遵循时间戳单调保护并经 settleState 归一化
-  void _applyRemotePetSnapshot(
+  /// 语义安全合并来自另一端（手机主屏 / 桌面版）的最新宠物快照：
+  /// 保留离线新增明信片/成就/连击并经 settleState 归一化，同时跳过同设备回显与无差异推送防止乒乓循环。
+  bool _applyRemotePetSnapshot(
     RemotePetSnapshotRecord remote, {
     required bool announce,
   }) {
-    if (remote.source == _clientDeviceSource) return;
-    final remoteTick = remote.snapshot.events.lastTickAt;
-    if (remoteTick <= _snapshot.events.lastTickAt) return;
+    if (remote.deviceId != null &&
+        remote.deviceId!.isNotEmpty &&
+        _clientDeviceId.isNotEmpty &&
+        remote.deviceId == _clientDeviceId) {
+      return false;
+    }
+
+    final merged = mergeRemoteSnapshot(_snapshot, remote.snapshot);
+    final mergedKey = canonicalPetSyncKey(merged);
+    if (mergedKey == canonicalPetSyncKey(_snapshot)) {
+      return false;
+    }
 
     final now = DateTime.now().millisecondsSinceEpoch;
-    final mergedRaw = remote.snapshot.copyWith(
-      agentBridge: _snapshot.agentBridge,
-      pendingDecisions: _snapshot.pendingDecisions,
-      voice: _snapshot.voice,
-      calibration: _snapshot.calibration,
-    );
-    final settled = settleState(mergedRaw, now);
+    final settled = settleState(merged, now);
     final encoded = jsonEncode(settled.toJson());
-    if (encoded == _lastRemoteSyncedSnapshotJson) return;
-    _lastRemoteSyncedSnapshotJson = encoded;
+    if (encoded == _lastRemoteSyncedSnapshotJson) return false;
+
+    final remoteNeedsMergedPush =
+        mergedKey != canonicalPetSyncKey(remote.snapshot);
+    if (!remoteNeedsMergedPush) {
+      _lastRemoteSyncedSnapshotJson = encoded;
+    }
 
     setState(() {
       _maybeDetectPromotion(settled);
       _snapshot = settled;
     });
     _persistSnapshot(pushToBridge: false);
+    if (remoteNeedsMergedPush) {
+      _scheduleRemoteSnapshotSync();
+    }
     if (announce) {
-      final fromLabel = remote.source == 'mac' ? '桌面端' : '手机主屏';
+      final fromLabel = _formatSyncSourceLabel(remote.source);
       _showWhisper(
         '已同步$fromLabel宠物进度 · ${settled.pet.name} LV.${settled.pet.level}',
         tone: WhisperTone.sync,
         targets: const [LinkageTarget.statusBadge, LinkageTarget.levelStrip],
       );
     }
+    return true;
   }
 
   void _onWhisperChangedForOverlay() {
@@ -2075,25 +2115,36 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       return (ok: false, message: '桌面连接器尚未连线');
     }
     final remote = await _bridgeClient.fetchRemotePetSnapshot();
-    if (remote != null &&
-        remote.source != _clientDeviceSource &&
-        remote.snapshot.events.lastTickAt > _snapshot.events.lastTickAt) {
-      _applyRemotePetSnapshot(remote, announce: false);
-      return (
-        ok: true,
-        message: '已拉取最新跨端宠物存档（LV.${remote.snapshot.pet.level}）',
-      );
+    var localChanged = false;
+    if (remote != null) {
+      final merged = mergeRemoteSnapshot(_snapshot, remote.snapshot);
+      final mergedKey = canonicalPetSyncKey(merged);
+      localChanged = mergedKey != canonicalPetSyncKey(_snapshot);
+      final remoteNeedsUpdate =
+          mergedKey != canonicalPetSyncKey(remote.snapshot);
+      if (localChanged) {
+        _applyRemotePetSnapshot(remote, announce: false);
+      }
+      if (localChanged && !remoteNeedsUpdate) {
+        return (
+          ok: true,
+          message: '已拉取最新跨端宠物存档（LV.${_snapshot.pet.level}）',
+        );
+      }
     }
     final pushed = await _bridgeClient.syncPetSnapshot(
       _snapshot,
-      source: _clientDeviceSource,
+      source: _petSyncPlatformTag,
+      deviceId: _clientDeviceId.isEmpty ? null : _clientDeviceId,
       preferHttp: true,
     );
     if (pushed) {
       _lastRemoteSyncedSnapshotJson = jsonEncode(_snapshot.toJson());
       return (
         ok: true,
-        message: '已将「${_snapshot.pet.name}」最新进度同步至连接器',
+        message: localChanged
+            ? '已双向合并并同步「${_snapshot.pet.name}」最新进度'
+            : '已将「${_snapshot.pet.name}」最新进度同步至连接器',
       );
     }
     return (ok: false, message: '同步失败，请检查桌面连接器连通性');
@@ -3122,11 +3173,16 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
           unawaited(_repository.appendDecisionHistory(entry));
         }
         final remotePet = event.petSnapshot;
-        if (remotePet != null &&
-            remotePet.source != _clientDeviceSource &&
-            remotePet.snapshot.events.lastTickAt >
-                _snapshot.events.lastTickAt) {
-          _applyRemotePetSnapshot(remotePet, announce: true);
+        if (remotePet != null) {
+          final applied = _applyRemotePetSnapshot(remotePet, announce: true);
+          if (!applied) {
+            _persistSnapshot(pushToBridge: false);
+            final merged = mergeRemoteSnapshot(_snapshot, remotePet.snapshot);
+            if (canonicalPetSyncKey(merged) !=
+                canonicalPetSyncKey(remotePet.snapshot)) {
+              _scheduleRemoteSnapshotSync();
+            }
+          }
         } else {
           _persistSnapshot();
         }

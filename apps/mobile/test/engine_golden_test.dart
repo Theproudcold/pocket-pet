@@ -92,4 +92,119 @@ void main() {
       });
     }
   });
+
+  group('Dart 跨端快照语义合并与 merge-golden-cases 跨语言一致校验', () {
+    final mergeFixtureFile = File(
+      '../../packages/protocol/merge-golden-cases.json',
+    );
+    final raw =
+        jsonDecode(mergeFixtureFile.readAsStringSync()) as Map<String, dynamic>;
+    final cases = raw['cases'] as List<dynamic>;
+
+    for (final entry in cases) {
+      final testCase = entry as Map<String, dynamic>;
+      final name = testCase['name'] as String;
+      final description = testCase['description'] as String;
+
+      test('$name: $description', () {
+        final base = PocketPetSnapshot.fromJson(
+          testCase['base'] as Map<String, dynamic>,
+        );
+        final incoming = PocketPetSnapshot.fromJson(
+          testCase['incoming'] as Map<String, dynamic>,
+        );
+        final merged = mergeRemoteSnapshot(base, incoming);
+        final expected = testCase['expected'] as Map<String, dynamic>;
+
+        if (expected['pet'] != null) {
+          final expPet = expected['pet'] as Map<String, dynamic>;
+          final actualPet = merged.pet.toJson();
+          for (final kv in expPet.entries) {
+            expect(actualPet[kv.key], kv.value, reason: 'pet.${kv.key}');
+          }
+        }
+        if (expected['stats'] != null) {
+          final expStats = expected['stats'] as Map<String, dynamic>;
+          final actualStats = merged.stats.toJson();
+          for (final kv in expStats.entries) {
+            expect(actualStats[kv.key], kv.value, reason: 'stats.${kv.key}');
+          }
+        }
+        if (expected['inventory'] != null) {
+          final expInv = expected['inventory'] as Map<String, dynamic>;
+          final actualInv = merged.inventory.toJson();
+          for (final kv in expInv.entries) {
+            expect(actualInv[kv.key], kv.value, reason: 'inventory.${kv.key}');
+          }
+        }
+        if (expected['events'] != null) {
+          final expEvents = expected['events'] as Map<String, dynamic>;
+          final actualEvents = merged.events.toJson();
+          for (final kv in expEvents.entries) {
+            expect(actualEvents[kv.key], kv.value, reason: 'events.${kv.key}');
+          }
+        }
+        if (expected['calibration'] != null) {
+          final expCal = expected['calibration'] as Map<String, dynamic>;
+          final actualCal = merged.calibration.toJson();
+          for (final kv in expCal.entries) {
+            expect(actualCal[kv.key], kv.value, reason: 'calibration.${kv.key}');
+          }
+        }
+        if (expected['agentBridge'] != null) {
+          final expBridge = expected['agentBridge'] as Map<String, dynamic>;
+          final actualBridge = merged.agentBridge.toJson();
+          for (final kv in expBridge.entries) {
+            expect(
+              actualBridge[kv.key],
+              kv.value,
+              reason: 'agentBridge.${kv.key}',
+            );
+          }
+        }
+        if (expected['voice'] != null) {
+          final expVoice = expected['voice'] as Map<String, dynamic>;
+          final actualVoice = merged.voice.toJson();
+          for (final kv in expVoice.entries) {
+            expect(actualVoice[kv.key], kv.value, reason: 'voice.${kv.key}');
+          }
+        }
+        if (expected['pendingDecisionIds'] != null) {
+          expect(
+            merged.pendingDecisions.map((d) => d.decisionId).toList(),
+            expected['pendingDecisionIds'],
+          );
+        }
+        if (expected['postcardIds'] != null) {
+          expect(
+            merged.postcards.map((p) => p.id).toList(),
+            expected['postcardIds'],
+          );
+        }
+        if (expected['expression'] != null) {
+          expect(merged.expression.wireValue, expected['expression']);
+        }
+      });
+    }
+
+    test('canonicalPetSyncKey 忽略本地设备态字段且保持稳定', () {
+      final base = createInitialSnapshot(1700000000000);
+      final adjusted = base.copyWith(
+        agentBridge: const AgentBridgeStatus(
+          connected: true,
+          activeCount: 2,
+          earnedCoinsThisSession: 30,
+          updatedAt: 1700000120000,
+        ),
+        voice: const VoiceState(
+          status: 'listening',
+          route: 'mac_mic',
+          silentSubtitleOnly: false,
+          updatedAt: 1700000120000,
+        ),
+        calibration: base.calibration.copyWith(offsetX: 8),
+      );
+      expect(canonicalPetSyncKey(base), canonicalPetSyncKey(adjusted));
+    });
+  });
 }

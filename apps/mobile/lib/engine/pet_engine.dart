@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import '../protocol/models.dart';
 
+export 'snapshot_merge.dart';
+
 // 离线养宠纯函数状态机引擎（Dart 实现）
 // 与 packages/engine/src/stateMachine.ts 保持 100% 数值一致，由 Golden Tests 交叉验证。
 

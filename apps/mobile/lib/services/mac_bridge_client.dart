@@ -230,12 +230,14 @@ class RemotePetSnapshotRecord {
     required this.snapshot,
     required this.updatedAt,
     required this.source,
+    this.deviceId,
     required this.revision,
   });
 
   final PocketPetSnapshot snapshot;
   final int updatedAt;
   final String source;
+  final String? deviceId;
   final int revision;
 
   static RemotePetSnapshotRecord? tryFromJson(Map<String, dynamic>? json) {
@@ -243,10 +245,14 @@ class RemotePetSnapshotRecord {
     final rawSnap = json['snapshot'];
     if (rawSnap is! Map<String, dynamic>) return null;
     try {
+      final rawDeviceId = (json['deviceId'] as String?)?.trim();
       return RemotePetSnapshotRecord(
         snapshot: PocketPetSnapshot.fromJson(rawSnap),
         updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
         source: (json['source'] as String?) ?? 'remote',
+        deviceId: (rawDeviceId != null && rawDeviceId.isNotEmpty)
+            ? rawDeviceId
+            : null,
         revision: (json['revision'] as num?)?.toInt() ?? 1,
       );
     } catch (_) {
@@ -1367,11 +1373,13 @@ class MacBridgeClient {
   Future<bool> syncPetSnapshot(
     PocketPetSnapshot snapshot, {
     required String source,
+    String? deviceId,
     bool force = false,
     bool preferHttp = false,
   }) async {
     final cfg = _config;
     if (cfg == null || !cfg.isConfigured || !cfg.enabled) return false;
+    final cleanDeviceId = deviceId?.trim();
 
     if (!preferHttp &&
         _ws != null &&
@@ -1382,6 +1390,8 @@ class MacBridgeClient {
             'type': 'pet.sync_snapshot',
             'snapshot': snapshot.toJson(),
             'source': source,
+            if (cleanDeviceId != null && cleanDeviceId.isNotEmpty)
+              'deviceId': cleanDeviceId,
             if (force) 'force': true,
           }),
         );
@@ -1404,6 +1414,8 @@ class MacBridgeClient {
         body: jsonEncode({
           'snapshot': snapshot.toJson(),
           'source': source,
+          if (cleanDeviceId != null && cleanDeviceId.isNotEmpty)
+            'deviceId': cleanDeviceId,
           if (force) 'force': true,
         }),
       );

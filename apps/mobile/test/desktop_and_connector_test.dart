@@ -270,15 +270,21 @@ void main() {
       expect(removed.ok, isTrue);
       expect(removed.status?.installed, isFalse);
 
-      // 3. 宠物快照 WS 推送、HTTP 同步与 WS 下行接收
+      // 3. 宠物快照 WS 推送、HTTP 同步与 WS 下行接收（含 deviceId 透传）
       final snap = createInitialSnapshot(1700008888000);
-      final wsPushed = await client.syncPetSnapshot(snap, source: 'mac');
+      final wsPushed = await client.syncPetSnapshot(
+        snap,
+        source: 'macos',
+        deviceId: 'macos-dev-01',
+      );
       expect(wsPushed, isTrue);
       expect(transport.socket.sent.last, contains('pet.sync_snapshot'));
+      expect(transport.socket.sent.last, contains('macos-dev-01'));
 
       final httpPushed = await client.syncPetSnapshot(
         snap,
-        source: 'mac',
+        source: 'macos',
+        deviceId: 'macos-dev-01',
         preferHttp: true,
       );
       expect(httpPushed, isTrue);
@@ -297,12 +303,16 @@ void main() {
         'record': {
           'snapshot': snap.toJson(),
           'updatedAt': 1700008888000,
-          'source': 'mobile_app',
+          'source': 'windows',
+          'deviceId': 'windows-dev-02',
           'revision': 4,
         },
       });
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(events.whereType<MacBridgePetSnapshotEvent>(), hasLength(1));
+      final snapEvents = events.whereType<MacBridgePetSnapshotEvent>().toList();
+      expect(snapEvents, hasLength(1));
+      expect(snapEvents.first.record.deviceId, 'windows-dev-02');
+      expect(snapEvents.first.record.source, 'windows');
     });
 
     testWidgets(

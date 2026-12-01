@@ -1,6 +1,6 @@
 {
   "name": "@pocket-pet/engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Pocket Pet 纯函数离线时间戳养宠状态机引擎",

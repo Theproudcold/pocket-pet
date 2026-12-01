@@ -97,6 +97,8 @@ void main() {
           enabled: true,
         ),
       );
+      final devId1 = await repo1.loadOrCreateDeviceId('windows');
+      expect(devId1, startsWith('windows-'));
 
       // 确认无残留 .tmp 临时文件
       expect(await File(statePath).exists(), isTrue);
@@ -140,6 +142,9 @@ void main() {
       final aiCfg = await repo2.loadAiModelConfig();
       expect(aiCfg.model, 'qwen2.5:7b');
       expect(aiCfg.enabled, isTrue);
+
+      final devId2 = await repo2.loadOrCreateDeviceId('windows');
+      expect(devId2, devId1);
     });
 
     test('存档恢复落盘与损坏 JSON 优雅兜底不崩溃', () async {
@@ -212,6 +217,11 @@ void main() {
                 'https://github.com/Theproudcold/pocket-pet/releases/download/v0.2.0/pocket-pet-android-v0.2.0.apk',
           ),
           ReleaseAssetInfo(
+            name: 'pocket-pet-windows-x64-setup-v0.2.0.exe',
+            downloadUrl:
+                'https://github.com/Theproudcold/pocket-pet/releases/download/v0.2.0/pocket-pet-windows-x64-setup-v0.2.0.exe',
+          ),
+          ReleaseAssetInfo(
             name: 'pocket-pet-windows-x64-v0.2.0.zip',
             downloadUrl:
                 'https://github.com/Theproudcold/pocket-pet/releases/download/v0.2.0/pocket-pet-windows-x64-v0.2.0.zip',
@@ -219,7 +229,208 @@ void main() {
         ],
         'windows',
       );
-      expect(picked?.name, 'pocket-pet-windows-x64-v0.2.0.zip');
+      expect(picked?.name, 'pocket-pet-windows-x64-setup-v0.2.0.exe');
+    });
+
+    test('Windows / Linux 桌面连接器路径解析、Node 探测与免终端自动拉起', () async {
+      final dir = await Directory.systemTemp.createTemp('pocket_pet_win_bridge_');
+      addTearDown(() async {
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
+      });
+
+      final exePath = p.join(dir.path, 'PocketPet', 'pocket_pet_mobile.exe');
+      final embeddedCli = p.join(
+        dir.path,
+        'PocketPet',
+        'mac-bridge',
+        'dist',
+        'cli.js',
+      );
+      final cfgPath = p.join(dir.path, 'bridge-config.json');
+
+      // 1. 解析发行包同级内嵌 mac-bridge/dist/cli.js
+      final foundCli = resolveDesktopBridgeCliPath(
+        resolvedExecutable: exePath,
+        currentDirectory: dir.path,
+        environment: const {},
+        fileExists: (path) => path == embeddedCli,
+      );
+      expect(foundCli, embeddedCli);
+
+      // 2. 探测 Windows 常见 Node.js 路径
+      const expectedWinNode = r'C:\Program Files\nodejs\node.exe';
+      final foundNode = await resolveDesktopNodeExecutable(
+        isWindows: true,
+        environment: const {'ProgramFiles': r'C:\Program Files'},
+        fileExists: (path) => path == expectedWinNode,
+      );
+      expect(foundNode, expectedWinNode);
+
+      // 3. 连接器未在线时自动后台拉起并等待健康探活与配置落盘
+      var healthReady = false;
+      String? launchedNode;
+      String? launchedCli;
+      String? launchedWorkDir;
+
+      final launchRes = await ensureLocalBridgeRunningDesktop(
+        bridgeConfigOverridePath: cfgPath,
+        resolvedExecutable: exePath,
+        currentDirectory: dir.path,
+        environment: const {'ProgramFiles': r'C:\Program Files'},
+        fileExists: (path) => path == embeddedCli || path == expectedWinNode,
+        probeHealth: (port) async => healthReady,
+        findNode: () async => expectedWinNode,
+        startDetached: (node, cli, workDir) async {
+          launchedNode = node;
+          launchedCli = cli;
+          launchedWorkDir = workDir;
+          await File(cfgPath).writeAsString(
+            jsonEncode({
+              'bridgeId': 'win-auto-01',
+              'bearerToken': 'pp_auto_started_123',
+              'port': 18765,
+            }),
+          );
+          healthReady = true;
+          return true;
+        },
+        pollInterval: Duration.zero,
+        maxWaitPolls: 3,
+      );
+      expect(launchRes['ok'], isTrue);
+      expect(launchRes['started'], isTrue);
+      expect(launchRes['running'], isTrue);
+      expect(launchedNode, expectedWinNode);
+      expect(launchedCli, embeddedCli);
+      expect(launchedWorkDir, p.join(dir.path, 'PocketPet', 'mac-bridge'));
+      final launchedCfg = launchRes['config'] as Map<String, dynamic>;
+      expect(launchedCfg['bearerToken'], 'pp_auto_started_123');
+
+      // 4. 缺失 Node.js 时给出明确中文指引
+      final missingNodeRes = await ensureLocalBridgeRunningDesktop(
+        bridgeConfigOverridePath: p.join(dir.path, 'missing-cfg.json'),
+        resolvedExecutable: exePath,
+        currentDirectory: dir.path,
+        environment: const {},
+        fileExists: (path) => path == embeddedCli,
+        probeHealth: (_) async => false,
+        findNode: () async => null,
+        pollInterval: Duration.zero,
+      );
+      expect(missingNodeRes['ok'], isFalse);
+      expect(missingNodeRes['message'], contains('Node.js'));
+
+      // 5. 缺失连接器构建产物时给出明确中文提示
+      final missingCliRes = await ensureLocalBridgeRunningDesktop(
+        bridgeConfigOverridePath: p.join(dir.path, 'missing-cfg.json'),
+        resolvedExecutable: exePath,
+        currentDirectory: dir.path,
+        environment: const {},
+        fileExists: (_) => false,
+        probeHealth: (_) async => false,
+        pollInterval: Duration.zero,
+      );
+      expect(missingCliRes['ok'], isFalse);
+      expect(missingCliRes['message'], contains('mac-bridge'));
+
+      // 6. resolveDesktopNodeExecutable 优先命中内嵌 runtime/node.exe（高于系统 Program Files）
+      final embeddedNodeWin = p.join(
+        dir.path,
+        'PocketPet',
+        'mac-bridge',
+        'runtime',
+        'node.exe',
+      );
+      final preferredEmbedded = await resolveDesktopNodeExecutable(
+        isWindows: true,
+        bridgeCliPath: embeddedCli,
+        environment: const {'ProgramFiles': r'C:\Program Files'},
+        fileExists: (path) =>
+            path == embeddedNodeWin || path == expectedWinNode,
+      );
+      expect(preferredEmbedded, embeddedNodeWin);
+    });
+
+    test('内嵌连接器按 .bundle-stamp 增量同步到 ~/.pocket-pet/runtime/mac-bridge', () async {
+      final root = await Directory.systemTemp.createTemp('pocket_pet_sync_');
+      addTearDown(() async {
+        if (await root.exists()) {
+          await root.delete(recursive: true);
+        }
+      });
+
+      final installBundleDir = p.join(root.path, 'app', 'mac-bridge');
+      final fakeHome = p.join(root.path, 'home');
+      final fakeEnv = {'HOME': fakeHome, 'USERPROFILE': fakeHome};
+
+      await Directory(p.join(installBundleDir, 'dist', 'mcp'))
+          .create(recursive: true);
+      await Directory(p.join(installBundleDir, 'bin')).create(recursive: true);
+      await Directory(p.join(installBundleDir, 'runtime'))
+          .create(recursive: true);
+      await File(p.join(installBundleDir, 'dist', 'cli.js'))
+          .writeAsString('console.log("v1");');
+      await File(p.join(installBundleDir, 'dist', 'mcp', 'stdioMain.js'))
+          .writeAsString('// mcp');
+      await File(p.join(installBundleDir, 'bin', 'mcp-server.mjs'))
+          .writeAsString('// mcp-bin');
+      await File(p.join(installBundleDir, 'bin', 'claude-code-hook.mjs'))
+          .writeAsString('// hook-bin');
+      await File(p.join(installBundleDir, 'runtime', 'node.exe'))
+          .writeAsString('FAKE_NODE_V1');
+      await File(p.join(installBundleDir, '.bundle-stamp'))
+          .writeAsString('0.2.0+aaa111+node\n');
+
+      // 1. 首次同步完整复制包括 runtime/node.exe 与 .bundle-stamp
+      final synced = syncBundledBridgeToStableDir(
+        sourceBridgeRoot: installBundleDir,
+        isWindows: true,
+        environment: fakeEnv,
+      );
+      final expectedStable =
+          p.join(fakeHome, '.pocket-pet', 'runtime', 'mac-bridge');
+      expect(synced, expectedStable);
+      expect(
+        await File(p.join(expectedStable, 'dist', 'cli.js')).readAsString(),
+        'console.log("v1");',
+      );
+      expect(
+        await File(p.join(expectedStable, 'runtime', 'node.exe'))
+            .readAsString(),
+        'FAKE_NODE_V1',
+      );
+
+      // 2. 指纹未变时跳过覆盖
+      await File(p.join(expectedStable, 'dist', 'cli.js'))
+          .writeAsString('sentinel-untouched');
+      final skipped = syncBundledBridgeToStableDir(
+        sourceBridgeRoot: installBundleDir,
+        isWindows: true,
+        environment: fakeEnv,
+      );
+      expect(skipped, expectedStable);
+      expect(
+        await File(p.join(expectedStable, 'dist', 'cli.js')).readAsString(),
+        'sentinel-untouched',
+      );
+
+      // 3. 应用更新带来新指纹时触发覆写同步
+      await File(p.join(installBundleDir, 'dist', 'cli.js'))
+          .writeAsString('console.log("v2");');
+      await File(p.join(installBundleDir, '.bundle-stamp'))
+          .writeAsString('0.2.1+bbb222+node\n');
+      final upgraded = syncBundledBridgeToStableDir(
+        sourceBridgeRoot: installBundleDir,
+        isWindows: true,
+        environment: fakeEnv,
+      );
+      expect(upgraded, expectedStable);
+      expect(
+        await File(p.join(expectedStable, 'dist', 'cli.js')).readAsString(),
+        'console.log("v2");',
+      );
     });
   });
 }

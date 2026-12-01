@@ -547,6 +547,49 @@ describe('M10 桌面连接器内置 Web 控制中心、全生态接入、跨平�
     expect(staleJson.accepted).toBe(false);
     expect(staleJson.record.snapshot.pet.level).toBe(8);
 
+    // 较旧时间戳快照若携带离线新明信片与成就，应语义合并保留双端成果并透传 deviceId
+    const offlineProgressSnap: PocketPetSnapshot = {
+      ...createSampleSnapshot(1_700_002_000_000, '旧名字', 4),
+      pet: {
+        ...createSampleSnapshot(1_700_002_000_000, '旧名字', 4).pet,
+        claimedAchievements: ['travel_card'],
+        maxTapCombo: 42,
+      },
+      postcards: [
+        {
+          id: 'pc_1700001800000_jingdezhen_kiln',
+          destinationId: 'jingdezhen_kiln',
+          title: '景德镇 · 清晨柴窑',
+          note: '窑火正暖',
+          collectedAt: 1_700_001_800_000,
+          durationHours: 4,
+        },
+      ],
+    };
+    const putMerged = await fetch(`http://127.0.0.1:${port}/v1/pet/snapshot`, {
+      method: 'PUT',
+      headers: auth,
+      body: JSON.stringify({
+        snapshot: offlineProgressSnap,
+        source: 'android',
+        deviceId: 'android-pixel17-abc123',
+      }),
+    });
+    expect(putMerged.status).toBe(200);
+    const mergedJson = (await putMerged.json()) as {
+      accepted: boolean;
+      merged?: boolean;
+      record: { deviceId?: string; source: string; snapshot: PocketPetSnapshot };
+    };
+    expect(mergedJson.accepted).toBe(true);
+    expect(mergedJson.merged).toBe(true);
+    expect(mergedJson.record.deviceId).toBe('android-pixel17-abc123');
+    expect(mergedJson.record.snapshot.pet.name).toBe('釉丸');
+    expect(mergedJson.record.snapshot.pet.level).toBe(8);
+    expect(mergedJson.record.snapshot.pet.maxTapCombo).toBe(42);
+    expect(mergedJson.record.snapshot.pet.claimedAchievements).toContain('travel_card');
+    expect(mergedJson.record.snapshot.postcards).toHaveLength(1);
+
     // 显式 force=true（备份恢复场景）允许覆盖
     const putForced = await fetch(`http://127.0.0.1:${port}/v1/pet/snapshot`, {
       method: 'PUT',

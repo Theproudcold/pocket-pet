@@ -1,9 +1,37 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.isFile) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+
+fun readSigningProperty(propKey: String, envKey: String): String? {
+    val fromEnv = System.getenv(envKey)?.trim()
+    if (!fromEnv.isNullOrEmpty()) return fromEnv
+    val fromProp = keystoreProperties.getProperty(propKey)?.trim()
+    return if (fromProp.isNullOrEmpty()) null else fromProp
+}
+
+val releaseStorePath = readSigningProperty("storeFile", "POCKET_PET_ANDROID_KEYSTORE_PATH")
+val releaseStorePassword = readSigningProperty("storePassword", "POCKET_PET_ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = readSigningProperty("keyAlias", "POCKET_PET_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = readSigningProperty("keyPassword", "POCKET_PET_ANDROID_KEY_PASSWORD")
+val releaseKeystoreFile = releaseStorePath?.let { path ->
+    val direct = file(path)
+    if (direct.isFile) direct else rootProject.file(path).takeIf { it.isFile }
+}
+val hasReleaseSigning = releaseKeystoreFile != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "com.pocketpet.pocket_pet_mobile"
@@ -20,21 +48,32 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.pocketpet.pocket_pet_mobile"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.lifecycle("Pocket Pet Android release signing not configured; falling back to debug keystore.")
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

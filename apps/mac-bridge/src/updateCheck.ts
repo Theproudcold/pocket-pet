@@ -1,7 +1,7 @@
 /**
  * 桌面连接器内置 GitHub Releases 检查更新模块（零三方依赖，仅校验官方仓库域名）。
  */
-export const BRIDGE_APP_VERSION = process.env.POCKET_PET_VERSION?.trim() || '0.2.0';
+export const BRIDGE_APP_VERSION = process.env.POCKET_PET_VERSION?.trim() || '0.3.0';
 export const GITHUB_OWNER = 'Theproudcold';
 export const GITHUB_REPO = 'pocket-pet';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;

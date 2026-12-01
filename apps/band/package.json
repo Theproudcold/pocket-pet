@@ -1,6 +1,6 @@
 {
   "name": "@pocket-pet/band",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "小米手环 9 / 9 Pro / 10 腕上延伸端（Xiaomi Vela 快应用清单 + 桌面 1:1 三机型模拟器）",

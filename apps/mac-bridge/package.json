@@ -1,6 +1,6 @@
 {
   "name": "@pocket-pet/mac-bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Pocket Pet Mac 协同桥接守护进程（Fastify + WebSocket + Webhook / Claude Code Hooks / 轻量 MCP + 双路语音与 LLM 意图分流）",

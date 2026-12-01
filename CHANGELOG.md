@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.3.0] - 2026-12-01
+
+Windows 二期宿主拉齐与 AI 协同深度提效版本。
+
+### 新增与优化
+- **Windows 原生宿主二期与 DirectShow 自动枚举（M12-2）**：
+  - [`apps/mobile/windows/runner`](./apps/mobile/windows/runner/pocket_pet_bridge.cpp) 补齐 Win32 系统托盘常驻与关闭截留、单实例互斥锁唤醒、`NIF_INFO` 原生通知与定时提醒、无边框透明置顶迷你桌宠（60fps 拖拽 / 30Hz 悬停与视线追踪 / 右键快捷菜单）及瓷白圆角桌面图层保护；
+  - [`MacMicRecorder`](./apps/mac-bridge/src/voice/micRecorder.ts) 在 Windows 下新增 DirectShow 真实音频设备动态枚举（支持 `POCKET_PET_WIN_AUDIO_DEVICE` 覆盖）。
+- **AI 协同深度提效（M13）**：
+  - **待办队列持久化**：未决审批自动落盘至 `0600` 权限 `pending-decisions.json`，连接器重启自动恢复未过期队列并保持 `409` 防重放；
+  - **低/中危审批白名单减噪**：新增 [`approvalRules.ts`](./apps/mac-bridge/src/approvalRules.ts) 与 `/v1/approval-rules` CRUD 及控制台配置卡，硬件级禁止 `high` / `critical`、壳链式注入与路径越界进入白名单；
+  - **伴工复盘与任务卡片**：新增 [`companionStats.ts`](./apps/mac-bridge/src/companionStats.ts) 与 `GET /v1/companion/summary`，Web 控制中心与 Flutter 成长档案同步展示按日与按 Agent 聚合的伴工专注时长及近期任务记录；
+  - **多 Agent 运行态自动感知**：新增通用 [`agent-notify-hook.mjs`](./apps/mac-bridge/bin/agent-notify-hook.mjs) 与 `POST /v1/hooks/agent-notify`，升级 Codex CLI `config.toml` 与 Cursor `hooks.json` 安全合并并纳入自包含构建包。
+- **CI 修复**：补齐 Android 单元测试前的 Gradle Wrapper 生成，确保多端 CI 门禁稳定通过。
+
 ## [0.2.0] - 2026-12-01
 
 多端协同一致性、内嵌桌面连接器零依赖开箱与正式分发工程化版本。

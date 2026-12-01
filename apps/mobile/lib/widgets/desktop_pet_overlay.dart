@@ -316,7 +316,10 @@ class _DesktopPetOverlayViewState extends State<DesktopPetOverlayView>
     final hasCareHint =
         !isTeleporting && careQuickHint != null && topDecision == null;
 
-    return Material(
+    final isWindowsMiniSurface =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+    final Widget overlayContent = Material(
       key: const ValueKey('desktop_pet_overlay'),
       type: MaterialType.transparency,
       child: LayoutBuilder(
@@ -599,6 +602,24 @@ class _DesktopPetOverlayViewState extends State<DesktopPetOverlayView>
         },
       ),
     );
+
+    if (isWindowsMiniSurface) {
+      // 标准 Windows Flutter 宿主采用不透明 D3D SwapChain，无边框迷你窗需铺设方向 A 瓷白圆角卡片防黑底
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: DecoratedBox(
+          key: const ValueKey('windows_mini_pet_surface'),
+          decoration: BoxDecoration(
+            gradient: DirectionATokens.livingRoomGradient,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: DirectionATokens.subtleLine),
+          ),
+          child: overlayContent,
+        ),
+      );
+    }
+
+    return overlayContent;
   }
 
   ({IconData icon, String tooltip, PetAction action})? _resolveCareQuickHint(

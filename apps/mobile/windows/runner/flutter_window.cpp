@@ -54,6 +54,20 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && native_bridge_ &&
+      native_bridge_->ShouldInterceptClose()) {
+    native_bridge_->HideToTray();
+    return 0;
+  }
+
+  if (native_bridge_) {
+    std::optional<LRESULT> bridge_result =
+        native_bridge_->HandleWindowMessage(hwnd, message, wparam, lparam);
+    if (bridge_result.has_value()) {
+      return *bridge_result;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -66,7 +80,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

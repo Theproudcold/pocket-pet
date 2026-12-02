@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.pocketpet.pocket_pet_mobile.NativeFileLogger
 import java.io.File
 
 /**
@@ -74,7 +75,8 @@ object BandPackageExporter {
                 "outputPath" to outputPath,
                 "message" to message
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            NativeFileLogger.error("band", "导出小米手环侧载包失败", throwable = e)
             mapOf(
                 "success" to false,
                 "hasRpk" to false,

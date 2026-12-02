@@ -18,6 +18,12 @@ import { renderConnectorConsoleHtml } from './console/consoleHtml.js';
 import { handleClaudeCodeHook, type ClaudeCodeHookEvent } from './adapters/claudeCodeHook.js';
 import { handleAgentNotifyHook } from './adapters/agentNotifyHook.js';
 import { isT3AcpMcpAvailable } from './adapters/t3CodeAdapter.js';
+import {
+  buildBridgeSupportBundle,
+  formatBridgeSupportSummary,
+  parseBridgeLogLevel,
+  sanitizeLogText,
+} from './logger.js';
 import { getMicInstallHint, resolveDesktopPlatform } from './platform.js';
 import {
   getDesktopServiceStatus,
@@ -189,6 +195,62 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     }
   });
 
+  // HTTP 异常与慢/调试请求日志钩子（严格跳过 /v1/logs 与 /v1/logs/export 的 2xx 查询防自激循环）
+  app.addHook('onResponse', async (request: FastifyRequest, reply: FastifyReply) => {
+    const reqPath = (request.url ?? '').split('?')[0] ?? '/';
+    const statusCode = reply.statusCode;
+    if ((reqPath === '/v1/logs' || reqPath === '/v1/logs/export') && statusCode < 400) {
+      return;
+    }
+    const latencyMs = Math.max(0, Math.round(reply.elapsedTime));
+    if (statusCode >= 500) {
+      store.appendLog('error', 'http', `${request.method} ${reqPath} -> ${statusCode} (${latencyMs}ms)`, {
+        method: request.method,
+        path: reqPath,
+        statusCode,
+        latencyMs,
+        ip: request.ip,
+      });
+    } else if (statusCode >= 400) {
+      if (reqPath === '/favicon.ico' && statusCode === 404) return;
+      store.appendLog('warn', 'http', `${request.method} ${reqPath} -> ${statusCode} (${latencyMs}ms)`, {
+        method: request.method,
+        path: reqPath,
+        statusCode,
+        latencyMs,
+        ip: request.ip,
+      });
+    } else if (store.getLogLevel() === 'debug' && reqPath !== '/health') {
+      store.appendLog('debug', 'http', `${request.method} ${reqPath} -> ${statusCode} (${latencyMs}ms)`, {
+        method: request.method,
+        path: reqPath,
+        statusCode,
+        latencyMs,
+      });
+    }
+  });
+
+  app.setErrorHandler((err, request, reply) => {
+    const reqPath = (request.url ?? '').split('?')[0] ?? '/';
+    const statusCode =
+      typeof (err as { statusCode?: number }).statusCode === 'number' &&
+      (err as { statusCode: number }).statusCode >= 400
+        ? (err as { statusCode: number }).statusCode
+        : 500;
+    store.appendLog('error', 'http', `未捕获路由异常：${request.method} ${reqPath}`, {
+      method: request.method,
+      path: reqPath,
+      statusCode,
+      error: err,
+    });
+    if (!reply.sent) {
+      return reply.code(statusCode).send({
+        error: 'INTERNAL_SERVER_ERROR',
+        message: sanitizeLogText(err instanceof Error ? err.message : '服务内部错误'),
+      });
+    }
+  });
+
   const buildVoiceRuntimeView = async () => {
     const probe = await voicePipeline.probeCapabilities();
     return {
@@ -275,8 +337,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     };
   });
 
-  /** 运行态可观测诊断接口（严禁返回任何 Bearer Token / API Key 等敏感凭据） */
-  app.get('/v1/diagnostics', async () => {
+  const buildDiagnosticsPayload = async () => {
     const voice = await buildVoiceRuntimeView();
     const serviceStatus = getDesktopServiceStatus({
       platform,
@@ -285,6 +346,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       runner: options.serviceRunner,
     });
     const petSnapshot = store.getPetSnapshot();
+    const logFilePath = store.getLogFilePath();
     return {
       bridgeId: config.bridgeId,
       version: BRIDGE_APP_VERSION,
@@ -297,6 +359,9 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       pendingDecisionCount: store.listPendingDecisions().length,
       recentResolutionCount: store.listRecentResolutions().length,
       approvalRuleCount: store.listApprovalRules().length,
+      logLevel: store.getLogLevel(),
+      sessionId: store.getSessionId(),
+      ...(logFilePath ? { logFilePath: sanitizeLogText(logFilePath) } : {}),
       agentIntegrations: detectExtendedAgentIntegrations(homeDir, {
         platform,
         env,
@@ -308,7 +373,10 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       micInstallHint: getMicInstallHint(platform),
       ...voice,
     };
-  });
+  };
+
+  /** 运行态可观测诊断接口（严禁返回任何 Bearer Token / API Key 等敏感凭据） */
+  app.get('/v1/diagnostics', async () => buildDiagnosticsPayload());
 
   /** 检查 GitHub Releases 最新版本（不下载或执行远端二进制，仅返回官方发布页对比结果） */
   app.get('/v1/update-check', async () => {
@@ -406,6 +474,10 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
         }),
       };
     } catch (error) {
+      store.appendLog('warn', 'setup', '写入 AI 工具配置失败', {
+        target,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return reply.code(400).send({
         error: 'INTEGRATION_APPLY_FAILED',
         message: error instanceof Error ? error.message : '写入 AI 工具配置失败',
@@ -558,18 +630,84 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     return result;
   });
 
-  // ===== 脱敏运行日志路由 =====
+  // ===== 脱敏运行日志与排查包导出路由 =====
 
   app.get('/v1/logs', async (request) => {
-    const query = request.query as { limit?: string };
+    const query = request.query as {
+      limit?: string;
+      level?: string;
+      category?: string;
+      search?: string;
+      persisted?: string;
+    };
     const limit = query.limit ? Number.parseInt(query.limit, 10) : 60;
+    const level = query.level ? parseBridgeLogLevel(query.level, 'info') : undefined;
+    const includePersisted = query.persisted !== 'false';
     return {
-      logs: store.listLogs(Number.isFinite(limit) ? limit : 60),
+      logs: store.listLogs({
+        limit: Number.isFinite(limit) ? limit : 60,
+        ...(level && ['debug', 'info', 'warn', 'error'].includes(query.level!.trim().toLowerCase())
+          ? { level }
+          : {}),
+        ...(query.category?.trim() ? { category: query.category.trim() } : {}),
+        ...(query.search?.trim() ? { search: query.search.trim() } : {}),
+        includePersisted,
+      }),
+      logLevel: store.getLogLevel(),
+      sessionId: store.getSessionId(),
     };
   });
 
+  app.patch('/v1/logs/level', async (request, reply) => {
+    const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+      level?: unknown;
+    };
+    const raw = typeof body.level === 'string' ? body.level.trim().toLowerCase() : '';
+    if (raw !== 'debug' && raw !== 'info' && raw !== 'warn' && raw !== 'error') {
+      return reply.code(400).send({
+        error: 'INVALID_LOG_LEVEL',
+        message: 'level 必须为 debug / info / warn / error 之一。',
+      });
+    }
+    store.setLogLevel(raw);
+    return {
+      ok: true,
+      logLevel: store.getLogLevel(),
+    };
+  });
+
+  app.get('/v1/logs/export', async (request, reply) => {
+    const query = request.query as { format?: string };
+    const diagnostics = await buildDiagnosticsPayload();
+    const logs = store.listLogs({ limit: 300, includePersisted: true });
+    const bundle = buildBridgeSupportBundle({
+      config,
+      version: BRIDGE_APP_VERSION,
+      sessionId: store.getSessionId(),
+      logLevel: store.getLogLevel(),
+      diagnostics,
+      logs,
+      logDir: store.getLogFilePath()
+        ? path.dirname(store.getLogFilePath()!)
+        : path.join(path.dirname(config.configFilePath), 'logs'),
+    });
+    if (query.format === 'text') {
+      return reply
+        .code(200)
+        .header('Content-Type', 'text/plain; charset=utf-8')
+        .header('Cache-Control', 'no-store')
+        .send(formatBridgeSupportSummary(bundle));
+    }
+    return reply
+      .code(200)
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'attachment; filename="pocket-pet-bridge-diagnostics.json"')
+      .send(bundle);
+  });
+
   app.delete('/v1/logs', async () => {
-    store.clearLogs();
+    await store.clearLogsAsync();
     return { ok: true };
   });
 
@@ -932,6 +1070,11 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
             : upstream.status === 404
               ? `未找到模型或接口路径 (404)，请检查 Base URL 与模型名「${model}」`
               : `上游 AI 服务返回状态码 ${upstream.status}`;
+        store.appendLog('warn', 'ai', `AI 连通性测试失败：${statusMsg}`, {
+          model,
+          statusCode: upstream.status,
+          latencyMs,
+        });
         return reply.code(200).send({
           ok: false,
           latencyMs,
@@ -956,6 +1099,11 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       const friendly = rawMsg.toLowerCase().includes('abort')
         ? '连接 AI 服务超时（10s），请检查网络或代理设置'
         : `无法连接 AI 服务：${rawMsg}`;
+      store.appendLog('warn', 'ai', 'AI 连通性测试异常', {
+        model,
+        latencyMs,
+        error: rawMsg,
+      });
       return reply.code(200).send({
         ok: false,
         latencyMs,
@@ -1030,6 +1178,10 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       const outcome = await voicePipeline.handleUtterance(body);
       return { ok: true, ...outcome };
     } catch (error) {
+      store.appendLog('error', 'voice', '处理语音指令失败', {
+        route: body.route ?? config.voice.preferredRoute,
+        error: error instanceof Error ? error.message : String(error),
+      });
       store.updateVoiceState({
         status: 'idle',
         replyText: '语音转写暂不可用，请检查 STT 配置或改用文字输入。',
@@ -1053,6 +1205,10 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
         ...result,
       };
     } catch (error) {
+      store.appendLog('error', 'voice', '桌面麦克风采音失败', {
+        durationSec: body.durationSec,
+        error: error instanceof Error ? error.message : String(error),
+      });
       store.updateVoiceState({
         status: 'idle',
         route: 'mac_mic',

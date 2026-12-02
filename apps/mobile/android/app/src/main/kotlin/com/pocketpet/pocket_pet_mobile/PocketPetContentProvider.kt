@@ -21,6 +21,7 @@ class PocketPetContentProvider : ContentProvider() {
 
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
+        NativeFileLogger.init(ctx.applicationContext)
         dbHelper = PocketPetDatabaseHelper(ctx.applicationContext)
         return true
     }
@@ -91,6 +92,11 @@ class PocketPetContentProvider : ContentProvider() {
     }
 
     private fun handleRearAction(context: Context, actionType: String, payloadJson: String): Long {
+        NativeFileLogger.info(
+            "rearscreen",
+            "接收背屏原生动作",
+            mapOf("actionType" to actionType)
+        )
         return HardwareActionDispatcher.dispatchAction(
             context = context,
             dbHelper = dbHelper,

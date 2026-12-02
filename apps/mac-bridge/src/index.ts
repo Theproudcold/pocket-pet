@@ -1,6 +1,7 @@
 export * from './types.js';
 export * from './auth.js';
 export * from './config.js';
+export * from './logger.js';
 export * from './platform.js';
 export * from './launchd.js';
 export * from './serviceManager.js';

@@ -57,7 +57,13 @@ export class VoicePipeline {
     this.config = options.config;
     this.store = options.store;
     this.customSttProvider = options.sttProvider;
-    this.intentRouter = options.intentRouter ?? new VoiceIntentRouter(options.config.llm);
+    this.intentRouter =
+      options.intentRouter ??
+      new VoiceIntentRouter(options.config.llm, fetch, (reason) => {
+        this.store.appendLog('warn', 'voice', 'LLM 意图分流已降级为离线规则', {
+          reason,
+        });
+      });
     this.ttsSpeaker = options.ttsSpeaker ?? new MacTtsSpeaker(options.config.voice);
     this.micRecorder = options.micRecorder ?? new MacMicRecorder();
   }
@@ -104,10 +110,20 @@ export class VoicePipeline {
         transcript: '正在转写语音…',
       });
       const stt = this.customSttProvider ?? createSttProvider(this.config.stt);
-      const sttResult = await stt.transcribe({
-        audioBuffer: Buffer.from(input.audioBase64, 'base64'),
-        mimeType: input.mimeType,
-      });
+      let sttResult;
+      try {
+        sttResult = await stt.transcribe({
+          audioBuffer: Buffer.from(input.audioBase64, 'base64'),
+          mimeType: input.mimeType,
+        });
+      } catch (err) {
+        this.store.appendLog('error', 'voice', 'STT 语音转写失败', {
+          provider: this.config.stt.provider,
+          route,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
       transcript = sttResult.text;
       usedSttProvider = sttResult.provider;
     }
@@ -181,7 +197,16 @@ export class VoicePipeline {
       silentSubtitleOnly: this.config.voice.silentSubtitleOnly,
       transcript: '正在通过 Mac 麦克风收音…',
     });
-    const capture = await this.micRecorder.captureWav(durationSec);
+    let capture;
+    try {
+      capture = await this.micRecorder.captureWav(durationSec);
+    } catch (err) {
+      this.store.appendLog('error', 'voice', 'Mac 麦克风采音失败', {
+        durationSec,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
     const outcome = await this.handleUtterance({
       audioBase64: capture.audioBuffer.toString('base64'),
       mimeType: capture.mimeType,

@@ -71,6 +71,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
   private var lifecycleObservers: [NSObjectProtocol] = []
   private var managedBridgeProcess: Process?
   private let bridgeLaunchQueue = DispatchQueue(label: "com.pocketpet.bridge.launch")
+  private let nativeLogQueue = DispatchQueue(label: "com.pocketpet.native-logger")
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     loadSavedPetOrigin()
@@ -901,6 +902,33 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
     case "openExternalUrl":
       let rawUrl = (args["url"] as? String) ?? ""
       result(openValidatedUrl(rawUrl))
+
+    case "getAppLogDirectory":
+      result(resolveDesktopLogDirURL().path)
+
+    case "revealFileInExplorer":
+      let rawPath = ((args["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if rawPath.isEmpty || !FileManager.default.fileExists(atPath: rawPath) {
+        result(false)
+      } else {
+        DispatchQueue.main.async {
+          NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: rawPath)])
+          result(true)
+        }
+      }
+
+    case "readNativeLogs":
+      let limit = (args["limit"] as? NSNumber)?.intValue ?? 200
+      nativeLogQueue.async { [weak self] in
+        let entries = self?.readMacNativeLogs(limit: limit) ?? []
+        DispatchQueue.main.async { result(entries) }
+      }
+
+    case "clearNativeLogs":
+      nativeLogQueue.async { [weak self] in
+        self?.clearMacNativeLogs()
+        DispatchQueue.main.async { result(true) }
+      }
 
     case "saveBridgeCredentials":
       let baseUrl = (args["baseUrl"] as? String) ?? ""
@@ -1917,6 +1945,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
 
       let launchdArgs = self.readLaunchdProgramArgs()
       guard let cliPath = self.resolveBridgeCliPath(launchdArgs: launchdArgs) else {
+        self.appendMacNativeLog(level: "warn", category: "bridge", message: "未找到桌面连接器 dist/cli.js")
         DispatchQueue.main.async {
           result([
             "ok": false,
@@ -1928,6 +1957,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
         return
       }
       guard let nodePath = self.resolveNodeExecutable(launchdArgs: launchdArgs, bridgeCliPath: cliPath) else {
+        self.appendMacNativeLog(level: "warn", category: "bridge", message: "未检测到 Node.js 22+ 运行时")
         DispatchQueue.main.async {
           result([
             "ok": false,
@@ -1940,9 +1970,9 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
       }
 
       let fm = FileManager.default
-      let logDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".pocket-pet/logs")
-      try? fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+      let logDir = self.resolveDesktopLogDirURL()
       let logUrl = logDir.appendingPathComponent("mac-bridge-managed.log")
+      self.rotateLogFileIfNeeded(url: logUrl, maxBytes: 2 * 1024 * 1024)
       if !fm.fileExists(atPath: logUrl.path) {
         fm.createFile(atPath: logUrl.path, contents: nil)
       }
@@ -1971,6 +2001,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
         self.managedBridgeProcess = proc
       } catch {
         try? logHandle?.close()
+        self.appendMacNativeLog(
+          level: "error",
+          category: "bridge",
+          message: "后台拉起桌面连接器失败：\(error.localizedDescription)"
+        )
         DispatchQueue.main.async {
           result([
             "ok": false,
@@ -1988,6 +2023,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
         let latestCfg = self.loadLocalBridgeConfigDict()
         let latestPort = (latestCfg?["port"] as? Int) ?? port
         if self.probeLocalBridgeHealth(port: latestPort), let readyCfg = self.loadLocalBridgeConfigDict() {
+          self.appendMacNativeLog(level: "info", category: "bridge", message: "macOS 宿主已自动拉起桌面连接器 (port \(latestPort))")
           DispatchQueue.main.async {
             result([
               "ok": true,
@@ -2004,6 +2040,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
         }
       }
 
+      self.appendMacNativeLog(level: "warn", category: "bridge", message: "macOS 宿主等待桌面连接器启动超时")
       DispatchQueue.main.async {
         result([
           "ok": false,
@@ -2012,6 +2049,121 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
           "message": "桌面连接器启动超时，请检查 ~/.pocket-pet/logs/mac-bridge-managed.log 或运行 `pnpm quickstart`",
         ])
       }
+    }
+  }
+
+  private func resolveDesktopLogDirURL() -> URL {
+    let fm = FileManager.default
+    let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".pocket-pet/logs")
+    if !fm.fileExists(atPath: dir.path) {
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    return dir
+  }
+
+  private func rotateLogFileIfNeeded(url: URL, maxBytes: UInt64) {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: url.path),
+          let attrs = try? fm.attributesOfItem(atPath: url.path),
+          let size = attrs[.size] as? NSNumber,
+          size.uint64Value >= maxBytes else {
+      return
+    }
+    let backupUrl = url.deletingLastPathComponent()
+      .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).1.\(url.pathExtension)")
+    try? fm.removeItem(at: backupUrl)
+    try? fm.moveItem(at: url, to: backupUrl)
+  }
+
+  /// 脱敏 macOS 原生侧异常描述与系统用户名路径，避免 Token/API Key 落盘
+  private func sanitizeMacLogText(_ raw: String) -> String {
+    var out = raw
+    let rules: [(String, String, NSRegularExpression.Options)] = [
+      (#"\bBearer\s+[A-Za-z0-9._~+/=-]+"#, "Bearer ***REDACTED***", [.caseInsensitive]),
+      (#"\bpp_[A-Za-z0-9_-]{6,}\b"#, "pp_***REDACTED***", []),
+      (#"\bsk-[A-Za-z0-9_-]{8,}\b"#, "sk-***REDACTED***", []),
+      (#"/Users/[^/\s"'`]+"#, "/Users/<USER>", []),
+    ]
+    for (pattern, replacement, options) in rules {
+      if let re = try? NSRegularExpression(pattern: pattern, options: options) {
+        let range = NSRange(out.startIndex..., in: out)
+        out = re.stringByReplacingMatches(
+          in: out,
+          options: [],
+          range: range,
+          withTemplate: replacement
+        )
+      }
+    }
+    if out.count > 1000 {
+      out = "\(out.prefix(1000))…(truncated)"
+    }
+    return out
+  }
+
+  /// 串行写入 macOS 原生侧 JSONL 日志（按 512 KB 滚动保留 1 个归档）
+  private func appendMacNativeLog(level: String, category: String, message: String) {
+    let ts = Int64(Date().timeIntervalSince1970 * 1000.0)
+    let safeMessage = sanitizeMacLogText(message)
+    nativeLogQueue.async { [weak self] in
+      guard let self else { return }
+      let logUrl = self.resolveDesktopLogDirURL().appendingPathComponent("macos-native.jsonl")
+      self.rotateLogFileIfNeeded(url: logUrl, maxBytes: 512 * 1024)
+      let entry: [String: Any] = [
+        "ts": ts,
+        "level": level,
+        "source": "macos_native",
+        "category": category,
+        "message": safeMessage,
+      ]
+      guard let data = try? JSONSerialization.data(withJSONObject: entry),
+            var line = String(data: data, encoding: .utf8) else {
+        return
+      }
+      line.append("\n")
+      guard let lineData = line.data(using: .utf8) else { return }
+      let fm = FileManager.default
+      if !fm.fileExists(atPath: logUrl.path) {
+        fm.createFile(atPath: logUrl.path, contents: lineData)
+        return
+      }
+      if let handle = try? FileHandle(forWritingTo: logUrl) {
+        handle.seekToEndOfFile()
+        handle.write(lineData)
+        try? handle.close()
+      }
+    }
+  }
+
+  private func readMacNativeLogs(limit: Int) -> [[String: Any]] {
+    let logDir = resolveDesktopLogDirURL()
+    let primary = logDir.appendingPathComponent("macos-native.jsonl")
+    let backup = logDir.appendingPathComponent("macos-native.1.jsonl")
+    let safeLimit = max(1, min(500, limit))
+    var out: [[String: Any]] = []
+    for url in [primary, backup] {
+      if out.count >= safeLimit { break }
+      guard let raw = try? String(contentsOf: url, encoding: .utf8) else { continue }
+      let lines = raw.components(separatedBy: .newlines)
+      for line in lines.reversed() {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { continue }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+          continue
+        }
+        out.append(obj)
+        if out.count >= safeLimit { break }
+      }
+    }
+    return out
+  }
+
+  private func clearMacNativeLogs() {
+    let fm = FileManager.default
+    let logDir = resolveDesktopLogDirURL()
+    for name in ["macos-native.jsonl", "macos-native.1.jsonl"] {
+      try? fm.removeItem(at: logDir.appendingPathComponent(name))
     }
   }
 
@@ -2025,7 +2177,10 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
     guard !token.isEmpty, let data = token.data(using: .utf8) else { return }
     var item = query
     item[kSecValueData as String] = data
-    SecItemAdd(item as CFDictionary, nil)
+    let status = SecItemAdd(item as CFDictionary, nil)
+    if status != errSecSuccess {
+      appendMacNativeLog(level: "warn", category: "security", message: "macOS Keychain 保存 Token 失败: OSStatus=\(status)")
+    }
   }
 
   // MARK: - 方向 A 窑瓷微声播放（复用 Flutter 打包 WAV 资产）

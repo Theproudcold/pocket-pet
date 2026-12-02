@@ -91,6 +91,7 @@ class PocketPetWindowsBridge {
   void TickPetMouseMonitor();
 
   bool OpenExternalUrl(const std::string& raw_url) const;
+  bool RevealFileInExplorer(const std::string& raw_path) const;
   bool OpenWindowsNotificationSettings() const;
   bool PlayCeramicSoundCue(const std::string& cue_key) const;
 

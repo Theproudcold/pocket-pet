@@ -17,9 +17,11 @@ import 'screens/growth_archive_sheet.dart';
 import 'screens/settings/settings_widgets.dart';
 import 'screens/shop_sheet.dart';
 import 'services/ai_model_client.dart';
+import 'services/app_logger.dart';
 import 'services/app_update_service.dart';
 import 'services/desktop_pet_controller.dart';
 import 'services/desktop_pet_overlay_bridge.dart';
+import 'services/diagnostic_bundle_service.dart';
 import 'services/feedback_choreographer.dart';
 import 'services/haptic_director.dart';
 import 'services/mac_bridge_client.dart';
@@ -59,13 +61,43 @@ import 'widgets/voice_overlay_sheet.dart';
 import 'widgets/whisper_toast.dart';
 
 void main() {
-  runApp(const PocketPetApp());
+  runZonedGuarded(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      AppLogger.instance.installGlobalErrorHandlers(entryName: 'main');
+      runApp(const PocketPetApp());
+    },
+    (error, stack) {
+      AppLogger.instance.error(
+        'crash',
+        '未捕获异步异常 (main)',
+        error: error,
+        stackTrace: stack,
+      );
+    },
+  );
 }
 
 /// macOS 独立无边框透明自由桌宠窗口专属入口（与控制台工作台主窗口完全并存）
 @pragma('vm:entry-point')
 void desktopPetOverlayMain() {
-  runApp(const DesktopPetWindowApp());
+  runZonedGuarded(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      AppLogger.instance.installGlobalErrorHandlers(
+        entryName: 'desktop_pet_overlay',
+      );
+      runApp(const DesktopPetWindowApp());
+    },
+    (error, stack) {
+      AppLogger.instance.error(
+        'crash',
+        '未捕获异步异常 (desktop_pet_overlay)',
+        error: error,
+        stackTrace: stack,
+      );
+    },
+  );
 }
 
 // Pocket Pet 跨端主屏 App（Android + iOS，方向 A · 温润极简）
@@ -99,6 +131,8 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   late final MacBridgeClient _bridgeClient;
   final AiModelClient _aiModelClient = AiModelClient();
   final AppUpdateService _updateService = AppUpdateService();
+  final DiagnosticBundleService _diagnosticService = DiagnosticBundleService();
+  bool _debugLogEnabled = false;
   AiModelConfig _aiModelConfig = const AiModelConfig();
   AppUpdateCheckResult? _latestUpdateResult;
   MacBridgeConfig? _bridgeConfig;
@@ -112,6 +146,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   List<ScheduledNotificationItem> _scheduledNotifications = const [];
   bool _notificationBaselineReady = false;
   bool _autoPermissionPrompted = false;
+  bool _loggedColdStart = false;
   NativeDeviceCapabilities _capabilities = NativeDeviceCapabilities.fallbackWeb;
   PetRivAssetManifest _rivAssetManifest = PetRivAssetManifest.empty;
   late PocketPetSnapshot _snapshot;
@@ -493,6 +528,8 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         NativeBridge.instance.consumeInitialNotificationRoute();
     final deviceIdFuture =
         _repository.loadOrCreateDeviceId(_petSyncPlatformTag);
+    final logDirFuture = NativeBridge.instance.getAppLogDirectory();
+    final debugLogFuture = _repository.loadDebugLogEnabled();
 
     final caps = await capsFuture;
     final hydrated = await hydratedFuture;
@@ -506,12 +543,34 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     final permission = await permissionFuture;
     final initialRoute = await initialRouteFuture;
     final deviceId = await deviceIdFuture;
+    final nativeLogDir = await logDirFuture;
+    final debugLogEnabled = await debugLogFuture;
+    final resolvedLogDir =
+        nativeLogDir ?? await _repository.resolveFallbackAppLogDirectory();
+    if (resolvedLogDir != null) {
+      AppLogger.instance.initializeFileSink(directoryPath: resolvedLogDir);
+    }
+    AppLogger.instance.setDebugEnabled(debugLogEnabled);
     if (!mounted) return;
     _clientDeviceId = deviceId;
+    if (!_loggedColdStart) {
+      _loggedColdStart = true;
+      AppLogger.instance.info(
+        'app',
+        '状态水合就绪',
+        fields: {
+          'platform': caps.platform,
+          'mergedRearActions': hydrated.mergedRearActionCount,
+          'bridgeConfigured': bridgeCfg?.isConfigured ?? false,
+          'bandStatus': caps.bandConnectionStatus,
+        },
+      );
+    }
     SoundDirector.instance.updateNotificationPreferences(prefs);
     SoundDirector.instance.updatePreferences(soundPrefs);
     setState(() {
       _capabilities = caps;
+      _debugLogEnabled = debugLogEnabled;
       // 冷启动 / 回前台与背屏动作合并后，跨阶段变化需补播晋升演出
       _maybeDetectPromotion(hydrated.snapshot);
       _snapshot = hydrated.snapshot;
@@ -2071,6 +2130,13 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         onTestAiModelConfig: _handleTestAiModelConfig,
         onFetchBridgeAiConfig: _bridgeClient.fetchAiConfig,
         onDiscoverAiProviders: _handleDiscoverAiProviders,
+        debugLogEnabled: _debugLogEnabled,
+        onToggleDebugLog: _handleToggleDebugLog,
+        onExportDiagnosticBundle: _handleExportDiagnosticBundle,
+        onCopyDiagnosticSummary: _handleCopyDiagnosticSummary,
+        onRevealDiagnosticFile: _handleRevealDiagnosticFile,
+        onClearDiagnosticLogs: _handleClearDiagnosticLogs,
+        onLoadDiagnosticLogs: _handleLoadDiagnosticLogs,
       );
 
   Future<void> _openQuickSetupModal() async {
@@ -2125,6 +2191,79 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
 
   Future<bool> _handleOpenExternalUrl(String url) async {
     return NativeBridge.instance.openExternalUrl(url);
+  }
+
+  DiagnosticBundleContext _buildDiagnosticContext() => DiagnosticBundleContext(
+        capabilities: _capabilities,
+        snapshot: _snapshot,
+        rivAssetManifest: _rivAssetManifest,
+        bridgeConnectionState: _bridgeConnectionState,
+        bridgeConfig: _bridgeConfig,
+        bridgeError: _bridgeError,
+        clientDeviceId: _clientDeviceId,
+        fetchRemoteBridgeBundle:
+            _bridgeConnectionState == MacBridgeConnectionState.connected
+                ? _bridgeClient.fetchDiagnosticExport
+                : null,
+      );
+
+  Future<void> _handleToggleDebugLog(bool enabled) async {
+    if (mounted) {
+      setState(() => _debugLogEnabled = enabled);
+    }
+    AppLogger.instance.setDebugEnabled(enabled);
+    await _repository.saveDebugLogEnabled(enabled);
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected) {
+      unawaited(
+        _bridgeClient.setRemoteLogLevel(enabled ? 'debug' : 'info'),
+      );
+    }
+  }
+
+  Future<DiagnosticExportResult> _handleExportDiagnosticBundle({
+    bool includeRemoteBridge = true,
+  }) async {
+    return _diagnosticService.exportBundleToDevice(
+      _buildDiagnosticContext(),
+      includeRemoteBridge: includeRemoteBridge,
+      preferShareSheet: defaultTargetPlatform == TargetPlatform.iOS,
+    );
+  }
+
+  Future<void> _handleCopyDiagnosticSummary({
+    bool includeRemoteBridge = true,
+  }) async {
+    await _diagnosticService.copySummaryToClipboard(
+      _buildDiagnosticContext(),
+      includeRemoteBridge: includeRemoteBridge,
+    );
+  }
+
+  Future<bool> _handleRevealDiagnosticFile(String filePath) async {
+    return NativeBridge.instance.revealFileInExplorer(filePath);
+  }
+
+  Future<void> _handleClearDiagnosticLogs() async {
+    await AppLogger.instance.clear();
+    await NativeBridge.instance.clearNativeLogs();
+  }
+
+  Future<List<AppLogEntry>> _handleLoadDiagnosticLogs() async {
+    final results = await Future.wait<Object?>([
+      AppLogger.instance.listEntries(limit: 200, includePersisted: true),
+      NativeBridge.instance.readNativeLogs(limit: 120),
+    ]);
+    final flutterEntries = results[0] as List<AppLogEntry>;
+    final rawNative = results[1] as List<Map<String, dynamic>>;
+    final merged = List<AppLogEntry>.from(flutterEntries);
+    for (final raw in rawNative) {
+      final parsed = AppLogEntry.tryFromJson(raw);
+      if (parsed != null) {
+        merged.add(parsed);
+      }
+    }
+    merged.sort((a, b) => b.ts.compareTo(a.ts));
+    return merged;
   }
 
   Future<({bool ok, String message})> _handleSyncPetSnapshotNow() async {
@@ -3080,6 +3219,15 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     MacBridgeConnectionState state,
     String? error,
   ) {
+    if (error != null && error.isNotEmpty) {
+      AppLogger.instance.warn(
+        'bridge',
+        'Mac 桥接状态切换：${state.name}',
+        fields: {'error': error},
+      );
+    } else {
+      AppLogger.instance.info('bridge', 'Mac 桥接状态切换：${state.name}');
+    }
     if (!mounted) return;
     setState(() {
       _bridgeConnectionState = state;
@@ -3660,8 +3808,15 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
       _scheduleRemoteSnapshotSync(force: true);
       return (ok: true, message: '存档恢复成功');
     } on FormatException catch (e) {
+      AppLogger.instance.warn('backup', '存档备份格式校验失败', error: e);
       return (ok: false, message: e.message);
-    } catch (_) {
+    } catch (err, st) {
+      AppLogger.instance.error(
+        'backup',
+        '存档恢复失败',
+        error: err,
+        stackTrace: st,
+      );
       return (ok: false, message: '恢复存档失败，请确认备份内容完整无误。');
     }
   }
@@ -4528,6 +4683,13 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
           latestUpdateResult: _latestUpdateResult,
           onCheckAppUpdate: _handleCheckAppUpdate,
           onOpenExternalUrl: _handleOpenExternalUrl,
+          debugLogEnabled: _debugLogEnabled,
+          onToggleDebugLog: _handleToggleDebugLog,
+          onExportDiagnosticBundle: _handleExportDiagnosticBundle,
+          onCopyDiagnosticSummary: _handleCopyDiagnosticSummary,
+          onRevealDiagnosticFile: _handleRevealDiagnosticFile,
+          onClearDiagnosticLogs: _handleClearDiagnosticLogs,
+          onLoadDiagnosticLogs: _handleLoadDiagnosticLogs,
           snapshot: _snapshot,
           iosLiveActivityEnabled: _iosLiveActivityEnabled,
           hapticsEnabled: _hapticsEnabled,

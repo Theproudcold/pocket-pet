@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../services/app_logger.dart';
+
 /// Windows / Linux 桌面端基于 `dart:io` 的零依赖原子 JSON 持久化存储
 /// （替代无官方实现的 sqflite，采用 `.tmp` 写入后原子替换防止掉电损坏存档）
 class PetFileStore {
@@ -64,8 +66,9 @@ class PetFileStore {
         return decoded.map((k, v) => MapEntry(k.toString(), v));
       }
       return null;
-    } catch (_) {
+    } catch (err) {
       // 文件损坏或不可读时不阻断启动，上层回落默认状态
+      AppLogger.instance.warn('storage', '读取桌面存档 JSON 失败', error: err);
       return null;
     }
   }
@@ -80,7 +83,8 @@ class PetFileStore {
       final encoded = jsonEncode(data);
       await tmpFile.writeAsString(encoded, flush: true);
       await tmpFile.rename(targetPath);
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.error('storage', '写入桌面存档 JSON 失败', error: err);
       // 清理残留临时文件，避免影响后续写入
       try {
         if (await tmpFile.exists()) {
@@ -565,6 +569,7 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
     fileExists: fileExists,
   );
   if (cliPath == null) {
+    AppLogger.instance.warn('bridge', '未找到本机桌面连接器构建产物 dist/cli.js');
     return const {
       'ok': false,
       'started': false,
@@ -582,6 +587,7 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
           fileExists: fileExists,
         ));
   if (nodePath == null) {
+    AppLogger.instance.warn('bridge', '未检测到 Node.js 22+ 运行时，无法拉起桌面连接器');
     return const {
       'ok': false,
       'started': false,
@@ -595,6 +601,7 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
   try {
     final launched = await launcher(nodePath, cliPath, workingDir);
     if (!launched) {
+      AppLogger.instance.warn('bridge', '后台拉起桌面连接器返回 false');
       return const {
         'ok': false,
         'started': false,
@@ -603,6 +610,7 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
       };
     }
   } catch (e) {
+    AppLogger.instance.error('bridge', '后台拉起桌面连接器异常', error: e);
     return {
       'ok': false,
       'started': false,
@@ -620,6 +628,11 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
     );
     final latestPort = (latestCfg?['port'] as int?) ?? initialPort;
     if (latestCfg != null && await probe(latestPort)) {
+      AppLogger.instance.info(
+        'bridge',
+        '桌面端已自动拉起本机桌面连接器',
+        fields: {'port': latestPort},
+      );
       return {
         'ok': true,
         'started': true,
@@ -630,6 +643,11 @@ Future<Map<String, dynamic>> ensureLocalBridgeRunningDesktop({
     }
   }
 
+  AppLogger.instance.warn(
+    'bridge',
+    '桌面连接器启动等待超时',
+    fields: {'port': initialPort, 'maxWaitPolls': maxWaitPolls},
+  );
   return const {
     'ok': false,
     'started': false,

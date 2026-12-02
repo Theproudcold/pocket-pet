@@ -38,6 +38,7 @@ export class VoiceIntentRouter {
   constructor(
     private readonly config: LlmProviderConfig,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly onFallback?: (reason: string) => void,
   ) {}
 
   async route(ctx: VoiceRoutingContext): Promise<VoiceIntentResult> {
@@ -52,7 +53,15 @@ export class VoiceIntentRouter {
 
     let rawResult: VoiceIntentResult | null = null;
     if (isLlmConfigReady(this.config)) {
-      rawResult = await this.tryOpenAiCompatibleRouting(cleaned, ctx).catch(() => null);
+      let fallbackReported = false;
+      rawResult = await this.tryOpenAiCompatibleRouting(cleaned, ctx).catch((err) => {
+        fallbackReported = true;
+        this.onFallback?.(err instanceof Error ? err.message : String(err));
+        return null;
+      });
+      if (!rawResult && !fallbackReported) {
+        this.onFallback?.('LLM 返回空或非预期格式，已回落本地规则');
+      }
     }
 
     const result = rawResult ?? routeByDeterministicRules(cleaned, ctx);

@@ -227,7 +227,7 @@ export interface ActiveAgentSummary {
 }
 
 /** 脱敏运行日志级别 */
-export type BridgeLogLevel = 'info' | 'warn' | 'error';
+export type BridgeLogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /** 连接器结构化运行日志条目（绝不包含任何 Token 或 API Key） */
 export interface BridgeLogEntry {
@@ -236,6 +236,9 @@ export interface BridgeLogEntry {
   level: BridgeLogLevel;
   category: string;
   message: string;
+  sessionId?: string;
+  source?: string;
+  fields?: Record<string, unknown>;
 }
 
 /** 跨端共享的宠物实时快照封装（手机主屏 <-> 桌面连接器 <-> 桌面版双向同步） */

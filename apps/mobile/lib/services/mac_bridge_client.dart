@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../protocol/models.dart';
+import 'app_logger.dart';
 import 'local_voice_intent_router.dart';
 import 'mac_bridge_transport_stub.dart'
     if (dart.library.io) 'mac_bridge_transport_io.dart';
@@ -951,17 +952,33 @@ class MacBridgeClient {
         _ws = session;
         _activeBaseUrl = candidateBase;
         _reconnectAttempt = 0;
+        AppLogger.instance.info(
+          'bridge',
+          'WebSocket 已连接桌面连接器',
+          fields: {'baseUrl': candidateBase},
+        );
         _setState(MacBridgeConnectionState.connected);
 
         _wsSub = session.messages.listen(
           _handleRawWsMessage,
-          onError: (_) {
+          onError: (Object err) {
             if (myEpoch == _connectEpoch) {
+              AppLogger.instance.warn(
+                'bridge',
+                'WebSocket 会话出错，准备重连',
+                error: err,
+                fields: {'baseUrl': candidateBase},
+              );
               _scheduleReconnect('连接中断，正在尝试重连');
             }
           },
           onDone: () {
             if (myEpoch == _connectEpoch) {
+              AppLogger.instance.warn(
+                'bridge',
+                'WebSocket 连接已关闭，准备重连',
+                fields: {'baseUrl': candidateBase},
+              );
               _scheduleReconnect('连接已断开，正在尝试重连');
             }
           },
@@ -969,6 +986,12 @@ class MacBridgeClient {
         return;
       } catch (err) {
         lastErr = err;
+        AppLogger.instance.warn(
+          'bridge',
+          '尝试连接桌面连接器候选地址失败',
+          error: err,
+          fields: {'baseUrl': candidateBase},
+        );
       }
     }
 
@@ -1064,8 +1087,24 @@ class MacBridgeClient {
         },
         body: jsonEncode(resolution.toJson()),
       );
+      if (res.statusCode != 200 && res.statusCode != 409) {
+        AppLogger.instance.warn(
+          'bridge',
+          'HTTP 决策回执返回异常状态码',
+          fields: {
+            'decisionId': resolution.decisionId,
+            'statusCode': res.statusCode,
+          },
+        );
+      }
       return res.statusCode == 200 || res.statusCode == 409;
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.error(
+        'bridge',
+        '决策回执发送失败',
+        error: err,
+        fields: {'decisionId': resolution.decisionId},
+      );
       return false;
     }
   }
@@ -1633,12 +1672,97 @@ class MacBridgeClient {
         uri: Uri.parse('$base/v1/diagnostics'),
         headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
       );
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) {
+        AppLogger.instance.warn(
+          'bridge',
+          '拉取桌面连接器诊断信息返回非 200 状态码',
+          fields: {'statusCode': res.statusCode},
+        );
+        return null;
+      }
       return MacBridgeDiagnostics.fromJson(
         jsonDecode(res.body) as Map<String, dynamic>,
       );
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.warn('bridge', '拉取桌面连接器诊断信息异常', error: err);
       return null;
+    }
+  }
+
+  /// 从桌面连接器导出完整脱敏运行日志与环境体检包（GET /v1/logs/export）
+  Future<Map<String, dynamic>?> fetchDiagnosticExport() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        base == null ||
+        base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/logs/export'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+        timeout: const Duration(seconds: 3),
+      );
+      if (res.statusCode != 200) {
+        AppLogger.instance.warn(
+          'bridge',
+          '拉取远端诊断日志包返回非 200 状态码',
+          fields: {'statusCode': res.statusCode},
+        );
+        return null;
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return null;
+    } catch (err) {
+      AppLogger.instance.warn('bridge', '拉取远端诊断日志包失败', error: err);
+      return null;
+    }
+  }
+
+  /// 动态热切换远端桌面连接器日志级别（PATCH /v1/logs/level）
+  Future<bool> setRemoteLogLevel(String level) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.isConfigured ||
+        base == null ||
+        base.isEmpty) {
+      return false;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'PATCH',
+        uri: Uri.parse('$base/v1/logs/level'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'level': level}),
+      );
+      if (res.statusCode != 200) {
+        AppLogger.instance.warn(
+          'bridge',
+          '切换远端日志级别失败',
+          fields: {'level': level, 'statusCode': res.statusCode},
+        );
+        return false;
+      }
+      return true;
+    } catch (err) {
+      AppLogger.instance.warn(
+        'bridge',
+        '切换远端日志级别请求异常',
+        error: err,
+        fields: {'level': level},
+      );
+      return false;
     }
   }
 
@@ -1741,8 +1865,14 @@ class MacBridgeClient {
           fallbackTranscript: (map['transcript'] as String?) ?? '',
         );
       }
+      AppLogger.instance.warn(
+        'bridge',
+        '触发桌面麦克风采音返回异常状态码',
+        fields: {'statusCode': res.statusCode},
+      );
       return null;
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.error('bridge', '触发桌面麦克风采音异常', error: err);
       return null;
     }
   }
@@ -1763,7 +1893,8 @@ class MacBridgeClient {
     Map<String, dynamic> msg;
     try {
       msg = jsonDecode(raw) as Map<String, dynamic>;
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.warn('bridge', '解析 WebSocket 下行 JSON 失败', error: err);
       return;
     }
 

@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        NativeFileLogger.init(applicationContext)
         dbHelper = PocketPetDatabaseHelper(applicationContext)
         ceramicSoundPlayer = CeramicSoundPlayer(applicationContext)
         LocalNotificationScheduler.ensureChannels(this)
@@ -423,6 +424,40 @@ class MainActivity : FlutterActivity() {
                             false
                         }
                         result.success(opened)
+                    }
+                }
+
+                "getAppLogDirectory" -> {
+                    val dir = NativeFileLogger.logDirectory(applicationContext)
+                    runCatching { if (!dir.exists()) dir.mkdirs() }
+                    result.success(dir.absolutePath)
+                }
+
+                "readNativeLogs" -> {
+                    val limit = call.argument<Number>("limit")?.toInt() ?: 200
+                    ioExecutor.execute {
+                        val entries = NativeFileLogger.readRecentEntries(limit)
+                        runOnUiThread { result.success(entries) }
+                    }
+                }
+
+                "clearNativeLogs" -> {
+                    ioExecutor.execute {
+                        NativeFileLogger.clear()
+                        runOnUiThread { result.success(true) }
+                    }
+                }
+
+                "exportDiagnosticBundle" -> {
+                    val fileName = call.argument<String>("fileName") ?: "pocket-pet-diagnostics.json"
+                    val content = call.argument<String>("content") ?: "{}"
+                    ioExecutor.execute {
+                        val exportRes = DiagnosticLogExporter.exportBundle(
+                            context = this@MainActivity,
+                            rawFileName = fileName,
+                            content = content
+                        )
+                        runOnUiThread { result.success(exportRes) }
                     }
                 }
 

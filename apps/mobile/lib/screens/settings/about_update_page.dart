@@ -344,6 +344,51 @@ class _AboutUpdatePageState extends State<AboutUpdatePage> {
                   ],
                 ),
               ),
+              if (data.onExportDiagnosticBundle != null ||
+                  data.onCopyDiagnosticSummary != null) ...[
+                const SizedBox(height: 18),
+                const SettingsGroupHeader('问题排查'),
+                const SizedBox(height: 8),
+                SettingsCard(
+                  child: Column(
+                    children: [
+                      if (data.onExportDiagnosticBundle != null)
+                        SettingsNavRow(
+                          key: const ValueKey('about_export_diagnostics'),
+                          title: '导出排查日志包',
+                          subtitle: '自动剥离密钥，便于反馈给开发者定位问题',
+                          onTap: () async {
+                            final res = await data.onExportDiagnosticBundle!(
+                              includeRemoteBridge: true,
+                            );
+                            if (!mounted) return;
+                            setState(() {
+                              _linkFeedback = res.message;
+                            });
+                          },
+                        ),
+                      if (data.onExportDiagnosticBundle != null &&
+                          data.onCopyDiagnosticSummary != null)
+                        const SettingsDivider(),
+                      if (data.onCopyDiagnosticSummary != null)
+                        SettingsNavRow(
+                          key: const ValueKey('about_copy_diagnostics_summary'),
+                          title: '复制排查摘要',
+                          subtitle: '复制环境信息与近期脱敏错误记录',
+                          onTap: () async {
+                            await data.onCopyDiagnosticSummary!(
+                              includeRemoteBridge: true,
+                            );
+                            if (!mounted) return;
+                            setState(() {
+                              _linkFeedback = '已复制脱敏问题排查摘要到剪贴板';
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         );

@@ -397,7 +397,45 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
     .log-line:last-child { border-bottom: none; }
     .log-time { color: var(--muted); flex-shrink: 0; }
     .log-cat { color: var(--amber); font-weight: 600; flex-shrink: 0; }
+    .log-cat.warn { color: var(--amber); }
     .log-cat.error { color: var(--crimson); }
+    .log-cat.debug { color: var(--muted); }
+    .log-fields { color: var(--muted); font-size: 10.5px; word-break: break-all; }
+    .log-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .log-chip {
+      border: 1px solid var(--line);
+      background: #FFFFFF;
+      color: var(--sub);
+      border-radius: var(--radius-pill);
+      padding: 4px 10px;
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .log-chip.active {
+      background: var(--ink);
+      color: #FFFFFF;
+      border-color: var(--ink);
+    }
+    .log-search {
+      flex: 1 1 120px;
+      min-width: 110px;
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--line);
+      background: #FFFFFF;
+      color: var(--ink);
+      font-size: 11.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    .log-search:focus { border-color: var(--ink); }
     .toast {
       position: fixed;
       left: 50%;
@@ -714,9 +752,19 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
             <div class="card-header">
               <div>
                 <h2 class="card-title">实时脱敏运行日志</h2>
-                <p class="card-subtitle">自动过滤 Bearer Token 与 API Key</p>
+                <p class="card-subtitle">自动过滤 Bearer Token 与 API Key · 已持久化滚动归档</p>
               </div>
-              <button class="btn btn-ghost btn-sm" id="btn-clear-logs">清空</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-primary btn-sm" id="btn-export-logs">导出排查包</button>
+                <button class="btn btn-ghost btn-sm" id="btn-copy-logs-summary">复制摘要</button>
+                <button class="btn btn-ghost btn-sm" id="btn-clear-logs">清空</button>
+              </div>
+            </div>
+            <div class="log-toolbar">
+              <button class="log-chip active" id="log-filter-all" type="button">全部</button>
+              <button class="log-chip" id="log-filter-warn" type="button">告警与错误</button>
+              <button class="log-chip" id="btn-toggle-debug-log" type="button">调试日志：关</button>
+              <input class="log-search" id="log-search-input" type="search" placeholder="筛选分类或关键词…" />
             </div>
             <div class="log-list" id="logs-box"></div>
           </section>
@@ -758,6 +806,9 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         companionSummary: null,
         recapRange: 'today',
         logs: [],
+        logLevel: 'info',
+        logFilterLevel: '',
+        logSearch: '',
         ws: null,
         reconnectTimer: null,
         criticalUnlocked: new Set(),
@@ -954,7 +1005,7 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
               renderPetMirror();
             }
           } else if (msg.type === 'bridge.log') {
-            state.logs = [msg.entry, ...state.logs.filter((l) => l.id !== msg.entry.id)].slice(0, 120);
+            state.logs = [msg.entry, ...state.logs.filter((l) => l.id !== msg.entry.id || l.sessionId !== msg.entry.sessionId)].slice(0, 300);
             renderLogs();
           }
         });
@@ -994,7 +1045,7 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
           api('/v1/pairing'),
           api('/v1/pairing/qr.svg'),
           api('/v1/integrations'),
-          api('/v1/logs?limit=60'),
+          api('/v1/logs?limit=120'),
           api('/v1/ai/config'),
           api('/v1/ai/discover').catch(() => ({ ok: false })),
           api('/v1/approval-rules').catch(() => ({ ok: false })),
@@ -1023,6 +1074,7 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         if (logRes.ok) {
           const data = await logRes.json();
           state.logs = data.logs || [];
+          if (data.logLevel) state.logLevel = data.logLevel;
         }
         if (aiRes.ok) {
           const data = await aiRes.json();
@@ -1570,17 +1622,42 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
       }
 
       function renderLogs() {
-        const list = state.logs || [];
+        const isDebug = state.logLevel === 'debug';
+        const debugBtn = $('btn-toggle-debug-log');
+        if (debugBtn) {
+          debugBtn.textContent = '调试日志：' + (isDebug ? '开' : '关');
+          debugBtn.classList.toggle('active', isDebug);
+        }
+        const filterAll = $('log-filter-all');
+        const filterWarn = $('log-filter-warn');
+        if (filterAll) filterAll.classList.toggle('active', state.logFilterLevel !== 'warn');
+        if (filterWarn) filterWarn.classList.toggle('active', state.logFilterLevel === 'warn');
+
+        const query = (state.logSearch || '').trim().toLowerCase();
+        const list = (state.logs || []).filter((item) => {
+          if (state.logFilterLevel === 'warn' && item.level !== 'warn' && item.level !== 'error') {
+            return false;
+          }
+          if (query) {
+            const hay = (item.category + ' ' + item.message + ' ' + (item.fields ? JSON.stringify(item.fields) : '')).toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+
         if (list.length === 0) {
-          $('logs-box').innerHTML = '<div style="color:var(--muted);">暂无运行日志</div>';
+          $('logs-box').innerHTML = '<div style="color:var(--muted);">暂无匹配的运行日志</div>';
           return;
         }
         $('logs-box').innerHTML = list.map((item) => {
           const t = new Date(item.timestamp).toLocaleTimeString();
+          const fieldsHtml = item.fields
+            ? ' <span class="log-fields">' + esc(JSON.stringify(item.fields)) + '</span>'
+            : '';
           return '<div class="log-line">' +
             '<span class="log-time">' + esc(t) + '</span>' +
             '<span class="log-cat ' + esc(item.level) + '">[' + esc(item.category) + ']</span>' +
-            '<span>' + esc(item.message) + '</span>' +
+            '<span>' + esc(item.message) + fieldsHtml + '</span>' +
           '</div>';
         }).join('');
       }
@@ -1901,6 +1978,74 @@ export function renderConnectorConsoleHtml(options: { bridgeId: string }): strin
         state.approvalRules = data.rules || [];
         renderApprovalRules();
         showToast('已添加低/中危白名单规则');
+      });
+
+      $('log-filter-all').addEventListener('click', () => {
+        state.logFilterLevel = '';
+        renderLogs();
+      });
+
+      $('log-filter-warn').addEventListener('click', () => {
+        state.logFilterLevel = 'warn';
+        renderLogs();
+      });
+
+      $('log-search-input').addEventListener('input', (e) => {
+        state.logSearch = (e.target && e.target.value) || '';
+        renderLogs();
+      });
+
+      $('btn-toggle-debug-log').addEventListener('click', async () => {
+        const nextLevel = state.logLevel === 'debug' ? 'info' : 'debug';
+        const res = await api('/v1/logs/level', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ level: nextLevel }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          state.logLevel = data.logLevel || nextLevel;
+          const logRes = await api('/v1/logs?limit=120');
+          if (logRes.ok) {
+            const logData = await logRes.json();
+            state.logs = logData.logs || state.logs;
+          }
+          renderLogs();
+          showToast(state.logLevel === 'debug' ? '已开启详细调试日志' : '已切回标准运行日志');
+        }
+      });
+
+      $('btn-export-logs').addEventListener('click', async () => {
+        try {
+          const res = await api('/v1/logs/export');
+          if (!res.ok) { showToast('导出排查包失败'); return; }
+          const jsonText = await res.text();
+          const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          a.href = url;
+          a.download = 'pocket-pet-bridge-diagnostics-' + stamp + '.json';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast('已下载脱敏排查包');
+        } catch (_) {
+          showToast('导出排查包失败');
+        }
+      });
+
+      $('btn-copy-logs-summary').addEventListener('click', async () => {
+        try {
+          const res = await api('/v1/logs/export?format=text');
+          if (!res.ok) { showToast('获取诊断摘要失败'); return; }
+          const text = await res.text();
+          await navigator.clipboard.writeText(text);
+          showToast('已复制脱敏诊断摘要到剪贴板');
+        } catch (_) {
+          showToast('复制诊断摘要失败');
+        }
       });
 
       $('btn-clear-logs').addEventListener('click', async () => {

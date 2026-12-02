@@ -20,9 +20,16 @@ import {
   parseCompanionStatsState,
   recordCompanionDecision,
   recordCompanionSession,
-  sanitizeBridgeText,
   type CompanionStatsState,
 } from './companionStats.js';
+import {
+  createLogSessionId,
+  LOG_LEVEL_WEIGHT,
+  parseBridgeLogLevel,
+  RotatingJsonlLogSink,
+  sanitizeLogFields,
+  sanitizeLogText,
+} from './logger.js';
 import {
   isLlmConfigReady,
   maskApiKey,
@@ -60,19 +67,25 @@ interface InternalDecisionMeta {
 const MAX_RECENT_RESOLUTIONS = 50;
 const MAX_OPTION_COUNT = 3;
 const MAX_OPTION_LABEL_LEN = 12;
-const MAX_LOG_ENTRIES = 120;
+const MAX_LOG_ENTRIES = 300;
 
 /** 串行队列化 JSON 原子落盘器（0700 目录 + 0600 文件权限，避免并发写覆盖与主链路阻塞） */
 class QueuedJsonFileWriter {
   private readonly filePath: string;
   private readonly serialize: () => string;
+  private readonly onError?: (filePath: string, error: unknown) => void;
   private inFlight: Promise<void> | null = null;
   private dirty = false;
   private dirReady = false;
 
-  constructor(filePath: string, serialize: () => string) {
+  constructor(
+    filePath: string,
+    serialize: () => string,
+    onError?: (filePath: string, error: unknown) => void,
+  ) {
     this.filePath = filePath;
     this.serialize = serialize;
+    this.onError = onError;
   }
 
   enqueue(): void {
@@ -109,8 +122,9 @@ class QueuedJsonFileWriter {
           await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
           await fs.promises.writeFile(this.filePath, content, { encoding: 'utf8', mode: 0o600 });
         }
-      } catch {
-        // 落盘失败不阻塞实时拍板主链路
+      } catch (err) {
+        // 落盘失败不阻塞实时拍板主链路，但通过回调暴露排查告警
+        this.onError?.(this.filePath, err);
       }
     }
   }
@@ -118,7 +132,7 @@ class QueuedJsonFileWriter {
 
 /** 对日志正文做敏感凭据脱敏，严禁将 Bearer Token / API Key 写入运行日志 */
 export function sanitizeLogMessage(message: string): string {
-  return sanitizeBridgeText(message);
+  return sanitizeLogText(message);
 }
 
 /** 校验宠物同步快照的基本结构合法性 */
@@ -224,6 +238,11 @@ export class BridgeStore {
   private readonly pendingDecisionsWriter?: QueuedJsonFileWriter;
   private readonly approvalRulesWriter?: QueuedJsonFileWriter;
   private readonly companionStatsWriter?: QueuedJsonFileWriter;
+  private readonly logSink?: RotatingJsonlLogSink;
+  private readonly sessionId: string;
+  private minLogLevel: BridgeLogLevel;
+  private readonly onPersistenceError?: (filePath: string, err: unknown) => void;
+  private readonly reportedStorageFailures = new Set<string>();
   private logSeq = 0;
 
   private earnedCoinsThisSession = 0;
@@ -242,6 +261,10 @@ export class BridgeStore {
       approvalRulesFilePath?: string;
       companionStatsFilePath?: string;
       persistConfigToDisk?: boolean;
+      logFilePath?: string;
+      minLogLevel?: BridgeLogLevel;
+      sessionId?: string;
+      onPersistenceError?: (filePath: string, err: unknown) => void;
     } = {},
   ) {
     this.config = config;
@@ -253,17 +276,36 @@ export class BridgeStore {
     this.approvalRulesFilePath = options.approvalRulesFilePath;
     this.companionStatsFilePath = options.companionStatsFilePath;
     this.persistConfigToDisk = options.persistConfigToDisk ?? false;
+    this.sessionId = options.sessionId?.trim() || createLogSessionId();
+    this.minLogLevel = parseBridgeLogLevel(
+      options.minLogLevel ?? process.env.POCKET_PET_LOG_LEVEL,
+      'info',
+    );
+    this.onPersistenceError = options.onPersistenceError;
+    if (options.logFilePath) {
+      this.logSink = new RotatingJsonlLogSink({
+        filePath: options.logFilePath,
+        maxBytes: 2 * 1024 * 1024,
+        maxFiles: 3,
+      });
+    }
+
+    const handleWriteError = (filePath: string, err: unknown) => {
+      this.reportStorageIssue('写入持久化文件失败', filePath, err);
+    };
 
     if (this.historyFilePath) {
       this.historyWriter = new QueuedJsonFileWriter(
         this.historyFilePath,
         () => `${JSON.stringify(this.recentResolutions, null, 2)}\n`,
+        handleWriteError,
       );
     }
     if (this.petSnapshotFilePath) {
       this.petSnapshotWriter = new QueuedJsonFileWriter(
         this.petSnapshotFilePath,
         () => `${JSON.stringify(this.petSnapshotRecord, null, 2)}\n`,
+        handleWriteError,
       );
     }
     if (this.pendingDecisionsFilePath) {
@@ -278,18 +320,21 @@ export class BridgeStore {
             null,
             2,
           )}\n`,
+        handleWriteError,
       );
     }
     if (this.approvalRulesFilePath) {
       this.approvalRulesWriter = new QueuedJsonFileWriter(
         this.approvalRulesFilePath,
         () => `${JSON.stringify(this.approvalRules, null, 2)}\n`,
+        handleWriteError,
       );
     }
     if (this.companionStatsFilePath) {
       this.companionStatsWriter = new QueuedJsonFileWriter(
         this.companionStatsFilePath,
         () => `${JSON.stringify(this.companionStats, null, 2)}\n`,
+        handleWriteError,
       );
     }
 
@@ -306,10 +351,24 @@ export class BridgeStore {
     this.loadApprovalRulesFromDisk();
     this.loadCompanionStatsFromDisk();
     this.loadPetSnapshotFromDisk();
-    this.appendLog('info', 'system', `桌面连接器已就绪（节点 ${config.bridgeId}）`);
+    this.appendLog('info', 'system', `桌面连接器已就绪（节点 ${config.bridgeId}）`, {
+      sessionId: this.sessionId,
+      logLevel: this.minLogLevel,
+    });
   }
 
-  /** 启动时从本地 JSON 文件恢复最近决策归档（损坏时静默跳过，不阻塞服务） */
+  private reportStorageIssue(action: string, filePath: string, error: unknown): void {
+    this.onPersistenceError?.(filePath, error);
+    const key = `${action}:${filePath}`;
+    if (this.reportedStorageFailures.has(key)) return;
+    this.reportedStorageFailures.add(key);
+    this.appendLog('warn', 'storage', `${action}（已忽略以保持运行）`, {
+      file: path.basename(filePath),
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  /** 启动时从本地 JSON 文件恢复最近决策归档（损坏时跳过并记告警，不阻塞服务） */
   private loadHistoryFromDisk(): void {
     if (!this.historyFilePath || !fs.existsSync(this.historyFilePath)) return;
     try {
@@ -322,8 +381,8 @@ export class BridgeStore {
           this.consumed.set(item.decision.decisionId, item);
         }
       }
-    } catch {
-      // 归档文件损坏不阻塞桥接服务启动
+    } catch (err) {
+      this.reportStorageIssue('加载决策归档文件失败', this.historyFilePath, err);
     }
   }
 
@@ -370,8 +429,8 @@ export class BridgeStore {
       if (needCleanup) {
         this.persistPendingDecisionsToDisk();
       }
-    } catch {
-      // 待办缓存损坏不阻塞桥接服务启动
+    } catch (err) {
+      this.reportStorageIssue('加载待拍板队列文件失败', this.pendingDecisionsFilePath, err);
     }
   }
 
@@ -427,8 +486,8 @@ export class BridgeStore {
       if (rejectedAny) {
         this.persistApprovalRulesToDisk();
       }
-    } catch {
-      // 规则文件损坏不阻塞启动
+    } catch (err) {
+      this.reportStorageIssue('加载审批白名单文件失败', this.approvalRulesFilePath, err);
     }
   }
 
@@ -438,8 +497,8 @@ export class BridgeStore {
     try {
       const raw = fs.readFileSync(this.companionStatsFilePath, 'utf8');
       this.companionStats = parseCompanionStatsState(JSON.parse(raw));
-    } catch {
-      // 统计文件损坏自动降级为空结构
+    } catch (err) {
+      this.reportStorageIssue('加载伴工统计文件失败', this.companionStatsFilePath, err);
     }
   }
 
@@ -471,10 +530,11 @@ export class BridgeStore {
       this.pendingDecisionsWriter?.flush(),
       this.approvalRulesWriter?.flush(),
       this.companionStatsWriter?.flush(),
+      this.logSink?.flush(),
     ]);
   }
 
-  /** 启动时恢复最近一次跨端同步的宠物状态快照（损坏时静默忽略） */
+  /** 启动时恢复最近一次跨端同步的宠物状态快照（损坏时记录告警并忽略） */
   private loadPetSnapshotFromDisk(): void {
     if (!this.petSnapshotFilePath || !fs.existsSync(this.petSnapshotFilePath)) return;
     try {
@@ -497,8 +557,8 @@ export class BridgeStore {
               : 1,
         };
       }
-    } catch {
-      // 快照文件损坏不阻塞连接器启动
+    } catch (err) {
+      this.reportStorageIssue('加载宠物快照缓存失败', this.petSnapshotFilePath, err);
     }
   }
 
@@ -508,32 +568,145 @@ export class BridgeStore {
     this.petSnapshotWriter?.enqueue();
   }
 
-  /** 追加一条脱敏结构化运行日志并推送给控制台客户端 */
-  appendLog(level: BridgeLogLevel, category: string, message: string): BridgeLogEntry {
+  /** 获取当前运行日志级别 */
+  getLogLevel(): BridgeLogLevel {
+    return this.minLogLevel;
+  }
+
+  /** 热更新运行日志级别 */
+  setLogLevel(level: BridgeLogLevel): void {
+    const next = parseBridgeLogLevel(level, this.minLogLevel);
+    if (next === this.minLogLevel) return;
+    this.minLogLevel = next;
+    this.appendLog('info', 'system', `运行日志级别已调整为 ${next}`, { logLevel: next });
+  }
+
+  /** 获取当前进程运行会话 ID */
+  getSessionId(): string {
+    return this.sessionId;
+  }
+
+  /** 获取 JSONL 持久化日志路径（未启用持久化时返回 undefined） */
+  getLogFilePath(): string | undefined {
+    return this.logSink?.filePath;
+  }
+
+  /** 获取底层滚动 JSONL 日志写入器（供崩溃兜底同步落盘使用） */
+  getLogSink(): RotatingJsonlLogSink | undefined {
+    return this.logSink;
+  }
+
+  /** 追加一条脱敏结构化运行日志、落盘 JSONL 并按需推送给控制台客户端 */
+  appendLog(
+    level: BridgeLogLevel,
+    category: string,
+    message: string,
+    fields?: Record<string, unknown>,
+  ): BridgeLogEntry {
+    const cleanCategory = sanitizeLogText(category.trim() || 'system', 48);
+    if (LOG_LEVEL_WEIGHT[level] < LOG_LEVEL_WEIGHT[this.minLogLevel]) {
+      return {
+        id: 0,
+        timestamp: this.nowProvider(),
+        level,
+        category: cleanCategory,
+        message: sanitizeLogMessage(message),
+        sessionId: this.sessionId,
+        source: 'mac-bridge',
+      };
+    }
+
+    const cleanFields = sanitizeLogFields(fields);
     const entry: BridgeLogEntry = {
       id: ++this.logSeq,
       timestamp: this.nowProvider(),
       level,
-      category,
+      category: cleanCategory,
       message: sanitizeLogMessage(message),
+      sessionId: this.sessionId,
+      source: 'mac-bridge',
+      ...(cleanFields ? { fields: cleanFields } : {}),
     };
+
     this.logs.unshift(entry);
     if (this.logs.length > MAX_LOG_ENTRIES) {
       this.logs.length = MAX_LOG_ENTRIES;
     }
-    this.broadcast({ type: 'bridge.log', entry });
+    this.logSink?.append(entry);
+    if (level !== 'debug' || this.minLogLevel === 'debug') {
+      this.broadcast({ type: 'bridge.log', entry });
+    }
     return entry;
   }
 
-  /** 读取最近的结构化脱敏运行日志（最新在前） */
-  listLogs(limit = 60): BridgeLogEntry[] {
-    const safeLimit = Math.max(1, Math.min(MAX_LOG_ENTRIES, Math.round(limit)));
-    return this.logs.slice(0, safeLimit).map((item) => ({ ...item }));
+  /** 读取最近的结构化脱敏运行日志（最新在前），支持条件筛选与磁盘持久化合并 */
+  listLogs(
+    limitOrOptions:
+      | number
+      | {
+          limit?: number;
+          level?: BridgeLogLevel;
+          category?: string;
+          search?: string;
+          includePersisted?: boolean;
+        } = 60,
+  ): BridgeLogEntry[] {
+    const opts =
+      typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
+    const safeLimit = Math.max(1, Math.min(MAX_LOG_ENTRIES, Math.round(opts.limit ?? 60)));
+    const minWeight = opts.level ? LOG_LEVEL_WEIGHT[opts.level] : 0;
+    const catFilter = opts.category?.trim().toLowerCase();
+    const searchFilter = opts.search?.trim().toLowerCase();
+
+    const merged: BridgeLogEntry[] = [...this.logs];
+    if (opts.includePersisted && this.logSink) {
+      const diskEntries = this.logSink.readEntries({
+        limit: safeLimit * 2,
+        minLevel: opts.level,
+        category: opts.category,
+        search: opts.search,
+      });
+      const seen = new Set(
+        merged.map(
+          (item) => `${item.sessionId ?? ''}:${item.id}:${item.timestamp}:${item.category}:${item.message}`,
+        ),
+      );
+      for (const diskItem of diskEntries) {
+        const key = `${diskItem.sessionId ?? ''}:${diskItem.id}:${diskItem.timestamp}:${diskItem.category}:${diskItem.message}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(diskItem);
+        }
+      }
+      merged.sort((a, b) => (b.timestamp !== a.timestamp ? b.timestamp - a.timestamp : b.id - a.id));
+    }
+
+    const filtered: BridgeLogEntry[] = [];
+    for (const item of merged) {
+      if (minWeight > 0 && LOG_LEVEL_WEIGHT[item.level] < minWeight) continue;
+      if (catFilter && item.category.toLowerCase() !== catFilter) continue;
+      if (searchFilter) {
+        const hay = `${item.category} ${item.message} ${
+          item.fields ? JSON.stringify(item.fields) : ''
+        }`.toLowerCase();
+        if (!hay.includes(searchFilter)) continue;
+      }
+      filtered.push({ ...item });
+      if (filtered.length >= safeLimit) break;
+    }
+    return filtered;
   }
 
-  /** 清空内存日志缓冲 */
+  /** 清空内存与异步清理持久化日志文件 */
   clearLogs(): void {
     this.logs.length = 0;
+    void this.logSink?.clear();
+  }
+
+  /** 异步清空内存与持久化日志文件（等待清理落盘） */
+  async clearLogsAsync(): Promise<void> {
+    this.logs.length = 0;
+    await this.logSink?.clear();
   }
 
   /** 读取当前跨端共享的最新宠物快照 */
@@ -847,7 +1020,12 @@ export class BridgeStore {
     );
 
     if (input.callbackUrl) {
-      void this.callbackDispatcher(input.callbackUrl, record).catch(() => {});
+      void this.callbackDispatcher(input.callbackUrl, record).catch((err) => {
+        this.appendLog('warn', 'decision', '自动放行回调推送失败', {
+          decisionId: decision.decisionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
 
     return {
@@ -1031,8 +1209,12 @@ export class BridgeStore {
     );
 
     if (meta.callbackUrl) {
-      void this.callbackDispatcher(meta.callbackUrl, record).catch(() => {
-        // 异步回调失败不影响主流程与幂等状态
+      void this.callbackDispatcher(meta.callbackUrl, record).catch((err) => {
+        // 异步回调失败不影响主流程与幂等状态，但写入告警日志便于排查
+        this.appendLog('warn', 'decision', '决策回调推送失败', {
+          decisionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
     }
 
@@ -1230,8 +1412,11 @@ export class BridgeStore {
     if (this.persistConfigToDisk) {
       try {
         savePersistedBridgeConfig(this.config);
-      } catch {
+      } catch (err) {
         // 配置落盘异常不阻塞运行态广播
+        this.appendLog('warn', 'storage', '语音配置热落盘失败', {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     this.broadcast({ type: 'bridge.state', payload: this.getStatePayload() });
@@ -1305,8 +1490,11 @@ export class BridgeStore {
     if (this.persistConfigToDisk) {
       try {
         savePersistedBridgeConfig(this.config);
-      } catch {
+      } catch (err) {
         // 落盘失败不阻塞内存热生效
+        this.appendLog('warn', 'storage', 'AI 配置热落盘失败', {
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
 import '../services/ai_model_client.dart';
+import '../services/app_logger.dart';
 import '../services/app_update_service.dart';
 import '../services/desktop_pet_controller.dart';
 import '../services/haptic_director.dart';
@@ -104,6 +105,13 @@ class DeviceSyncSheet extends StatefulWidget {
     this.latestUpdateResult,
     this.onCheckAppUpdate,
     this.onOpenExternalUrl,
+    this.debugLogEnabled = false,
+    this.onToggleDebugLog,
+    this.onExportDiagnosticBundle,
+    this.onCopyDiagnosticSummary,
+    this.onRevealDiagnosticFile,
+    this.onClearDiagnosticLogs,
+    this.onLoadDiagnosticLogs,
   });
 
   final PocketPetSnapshot snapshot;
@@ -197,6 +205,15 @@ class DeviceSyncSheet extends StatefulWidget {
   final AppUpdateCheckResult? latestUpdateResult;
   final Future<AppUpdateCheckResult> Function()? onCheckAppUpdate;
   final Future<bool> Function(String url)? onOpenExternalUrl;
+  final bool debugLogEnabled;
+  final Future<void> Function(bool enabled)? onToggleDebugLog;
+  final Future<DiagnosticExportResult> Function({bool includeRemoteBridge})?
+      onExportDiagnosticBundle;
+  final Future<void> Function({bool includeRemoteBridge})?
+      onCopyDiagnosticSummary;
+  final Future<bool> Function(String filePath)? onRevealDiagnosticFile;
+  final Future<void> Function()? onClearDiagnosticLogs;
+  final Future<List<AppLogEntry>> Function()? onLoadDiagnosticLogs;
 
   @override
   State<DeviceSyncSheet> createState() => _DeviceSyncSheetState();
@@ -279,6 +296,13 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
         latestUpdateResult: widget.latestUpdateResult,
         onCheckAppUpdate: widget.onCheckAppUpdate,
         onOpenExternalUrl: widget.onOpenExternalUrl,
+        debugLogEnabled: widget.debugLogEnabled,
+        onToggleDebugLog: widget.onToggleDebugLog,
+        onExportDiagnosticBundle: widget.onExportDiagnosticBundle,
+        onCopyDiagnosticSummary: widget.onCopyDiagnosticSummary,
+        onRevealDiagnosticFile: widget.onRevealDiagnosticFile,
+        onClearDiagnosticLogs: widget.onClearDiagnosticLogs,
+        onLoadDiagnosticLogs: widget.onLoadDiagnosticLogs,
       );
 
   @override

@@ -293,9 +293,101 @@ import WidgetKit
         }
       }
 
+    case "getAppLogDirectory":
+      let fm = FileManager.default
+      if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+        let logDir = caches.appendingPathComponent("logs", isDirectory: true)
+        try? fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+        result(logDir.path)
+      } else {
+        result(nil)
+      }
+
+    case "exportDiagnosticBundle":
+      let rawName = (args["fileName"] as? String) ?? "pocket-pet-diagnostics.json"
+      let content = (args["content"] as? String) ?? "{}"
+      let shareSheet = (args["shareSheet"] as? Bool) ?? false
+      exportIosDiagnosticBundle(
+        rawFileName: rawName,
+        content: content,
+        shareSheet: shareSheet,
+        result: result
+      )
+
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func sanitizeDiagnosticFileName(_ raw: String) -> String {
+    let base = (raw as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+    let cleanedScalars = base.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+    let cleaned = String(cleanedScalars)
+    if cleaned.isEmpty { return "pocket-pet-diagnostics.json" }
+    return cleaned.lowercased().hasSuffix(".json") ? cleaned : "\(cleaned).json"
+  }
+
+  private func exportIosDiagnosticBundle(
+    rawFileName: String,
+    content: String,
+    shareSheet: Bool,
+    result: @escaping FlutterResult
+  ) {
+    let fm = FileManager.default
+    guard let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+      result([
+        "ok": false,
+        "channel": "ios_cache_error",
+        "message": "无法定位系统缓存目录",
+      ])
+      return
+    }
+    let exportDir = caches.appendingPathComponent("exports", isDirectory: true)
+    try? fm.createDirectory(at: exportDir, withIntermediateDirectories: true)
+    let safeName = sanitizeDiagnosticFileName(rawFileName)
+    let fileUrl = exportDir.appendingPathComponent(safeName)
+    do {
+      try content.write(to: fileUrl, atomically: true, encoding: .utf8)
+    } catch {
+      result([
+        "ok": false,
+        "channel": "ios_write_error",
+        "message": "写入诊断文件失败：\(error.localizedDescription)",
+      ])
+      return
+    }
+
+    if shareSheet {
+      DispatchQueue.main.async { [weak self] in
+        if var presenter = self?.window?.rootViewController {
+          while let next = presenter.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+          }
+          let activity = UIActivityViewController(activityItems: [fileUrl], applicationActivities: nil)
+          if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+              x: presenter.view.bounds.midX,
+              y: presenter.view.bounds.midY,
+              width: 1,
+              height: 1
+            )
+          }
+          presenter.present(activity, animated: true)
+        }
+      }
+    }
+
+    result([
+      "ok": true,
+      "channel": shareSheet ? "ios_share" : "ios_file",
+      "filePath": fileUrl.path,
+      "canRevealInExplorer": false,
+      "message": shareSheet
+          ? "已生成脱敏排查包并通过系统分享面板导出：\(safeName)"
+          : "已导出脱敏排查包至 \(safeName)",
+    ])
   }
 
   /// 差分替换以 `pocketpet.sched.` 为前缀的定时预约，保持至多一轮最新计划

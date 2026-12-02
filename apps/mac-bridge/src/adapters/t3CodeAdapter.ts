@@ -97,6 +97,7 @@ export class T3CodeBridgeAdapter {
   private timer: NodeJS.Timeout | null = null;
   private unsubscribeStore: (() => void) | null = null;
   private activeSyncPromise: Promise<void> | null = null;
+  private lastSyncErrorLoggedAt = 0;
 
   constructor(store: BridgeStore, options: T3CodeAdapterOptions = {}) {
     this.store = store;
@@ -144,8 +145,15 @@ export class T3CodeBridgeAdapter {
 
         this.syncWorkingThreads(threads);
         await this.syncPendingRequests(threads);
-      } catch {
-        // T3 Code 临时不可达或瞬时抖动不中断守护进程
+      } catch (err) {
+        // T3 Code 临时不可达或瞬时抖动不中断守护进程（按 60s 节流写告警日志防 3s 轮询刷屏）
+        const now = Date.now();
+        if (now - this.lastSyncErrorLoggedAt >= 60_000) {
+          this.lastSyncErrorLoggedAt = now;
+          this.store.appendLog('warn', 't3_sync', 'T3 Code 状态同步暂时不可达', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       } finally {
         this.activeSyncPromise = null;
       }
@@ -286,8 +294,13 @@ export class T3CodeBridgeAdapter {
           [tracked.answerKey]: answerValue,
         },
       });
-    } catch {
-      // 若 T3 Code 端已被手动关闭或超时，忽略回写异常
+    } catch (err) {
+      // 若 T3 Code 端已被手动关闭或超时，忽略回写异常并记排查告警
+      this.store.appendLog('warn', 't3_sync', 'T3 Code 待决回复回写失败', {
+        threadId: tracked.threadId,
+        requestId: tracked.requestId,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 }

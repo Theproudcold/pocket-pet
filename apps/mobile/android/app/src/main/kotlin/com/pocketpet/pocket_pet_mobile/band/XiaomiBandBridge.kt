@@ -2,6 +2,7 @@ package com.pocketpet.pocket_pet_mobile.band
 
 import android.content.Context
 import com.pocketpet.pocket_pet_mobile.HardwareActionDispatcher
+import com.pocketpet.pocket_pet_mobile.NativeFileLogger
 import com.pocketpet.pocket_pet_mobile.PocketPetDatabaseHelper
 import java.util.concurrent.Executors
 
@@ -29,8 +30,10 @@ object XiaomiBandBridge {
         if (initialized) return
         val appContext = context.applicationContext
         val selectedTransport: BandTransport = if (XmsInterconnectTransport.isWearableSdkPresent()) {
+            NativeFileLogger.info("band", "小米穿戴互联桥接已启用 (XmsInterconnectTransport)")
             XmsInterconnectTransport(appContext)
         } else {
+            NativeFileLogger.info("band", "未内置穿戴 SDK，已启用降级通道 (StubBandTransport)")
             StubBandTransport()
         }
         val packetProcessor = BandPacketProcessor(

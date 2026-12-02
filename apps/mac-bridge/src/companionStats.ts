@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { DecisionRiskLevel } from '@pocket-pet/protocol';
+import { sanitizeLogText } from './logger.js';
 import type {
   ActiveAgentSummary,
   CompanionAgentDailyMetrics,
@@ -20,11 +21,7 @@ export interface CompanionStatsState {
 
 /** 统一脱敏日志与伴工摘要文本，严禁携带 Bearer Token / API Key */
 export function sanitizeBridgeText(message: string): string {
-  return message
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***REDACTED***')
-    .replace(/\bpp_[A-Za-z0-9_-]{6,}\b/g, 'pp_***REDACTED***')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, 'sk-***REDACTED***')
-    .replace(/([?&]token=)[^&\s]+/gi, '$1***REDACTED***');
+  return sanitizeLogText(message);
 }
 
 /** 将毫秒时间戳格式化为宿主机本地自然日 YYYY-MM-DD */

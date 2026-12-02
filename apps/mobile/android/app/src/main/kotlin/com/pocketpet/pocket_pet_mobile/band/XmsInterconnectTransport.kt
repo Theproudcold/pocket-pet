@@ -2,6 +2,7 @@ package com.pocketpet.pocket_pet_mobile.band
 
 import android.content.Context
 import android.util.Log
+import com.pocketpet.pocket_pet_mobile.NativeFileLogger
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
@@ -436,10 +437,12 @@ class XmsInterconnectTransport(private val appContext: Context) : BandTransport 
 
     private fun logInfo(message: String) {
         runCatching { Log.i(TAG, message) }
+        NativeFileLogger.info("band", message)
     }
 
     private fun logWarn(message: String) {
         runCatching { Log.w(TAG, message) }
+        NativeFileLogger.warn("band", message)
     }
 
     /** 将小米官方 XMS SDK 英文异常映射为清晰可操作的中文诊断提示 */

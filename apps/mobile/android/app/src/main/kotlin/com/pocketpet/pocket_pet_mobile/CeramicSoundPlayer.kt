@@ -132,6 +132,7 @@ class CeramicSoundPlayer(private val appContext: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to load sound asset: $assetPath", e)
+            NativeFileLogger.warn("sound", "加载音效资产失败", mapOf("asset" to assetPath), e)
             null
         }
     }

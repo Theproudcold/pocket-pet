@@ -796,6 +796,12 @@ void PocketPetWindowsBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "revealFileInExplorer") {
+    const std::string raw_path = GetStringArg(args, "path");
+    result->Success(flutter::EncodableValue(RevealFileInExplorer(raw_path)));
+    return;
+  }
+
   if (method == "playSoundCue") {
     const std::string cue_key = GetStringArg(args, "cueKey");
     result->Success(flutter::EncodableValue(PlayCeramicSoundCue(cue_key)));
@@ -1810,6 +1816,31 @@ bool PocketPetWindowsBridge::OpenExternalUrl(const std::string& raw_url) const {
   const HINSTANCE launched =
       ::ShellExecuteW(hwnd_, L"open", wide_url.c_str(), nullptr, nullptr,
                       SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(launched) > 32;
+}
+
+bool PocketPetWindowsBridge::RevealFileInExplorer(
+    const std::string& raw_path) const {
+  const std::string trimmed = TrimAscii(raw_path);
+  if (trimmed.empty()) {
+    return false;
+  }
+  for (const unsigned char ch : trimmed) {
+    if (ch < 0x20 || ch == '"') {
+      return false;
+    }
+  }
+  const std::wstring wide_path = Utf16FromUtf8(trimmed);
+  if (wide_path.empty()) {
+    return false;
+  }
+  const DWORD attrs = ::GetFileAttributesW(wide_path.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    return false;
+  }
+  const std::wstring param = L"/select,\"" + wide_path + L"\"";
+  const HINSTANCE launched = ::ShellExecuteW(
+      hwnd_, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
   return reinterpret_cast<INT_PTR>(launched) > 32;
 }
 

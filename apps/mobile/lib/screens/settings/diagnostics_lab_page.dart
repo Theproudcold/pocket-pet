@@ -4,11 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../engine/band_projection.dart';
+import '../../services/app_logger.dart';
+import '../../services/diagnostic_bundle_service.dart';
 import '../../theme/direction_a_theme.dart';
+import 'diagnostics_log_viewer_page.dart';
 import 'settings_widgets.dart';
 
-// 二级设置页：诊断与演练（收纳 Rive 引擎状态、背屏供数通道与离线/模拟演练工具）
-class DiagnosticsLabPage extends StatelessWidget {
+// 二级设置页：诊断与演练（收纳 Rive 引擎状态、背屏供数通道、排查日志导出与离线/模拟演练工具）
+class DiagnosticsLabPage extends StatefulWidget {
   const DiagnosticsLabPage({
     super.key,
     required this.dataListenable,
@@ -17,9 +20,81 @@ class DiagnosticsLabPage extends StatelessWidget {
   final ValueListenable<SettingsViewData> dataListenable;
 
   @override
+  State<DiagnosticsLabPage> createState() => _DiagnosticsLabPageState();
+}
+
+class _DiagnosticsLabPageState extends State<DiagnosticsLabPage> {
+  final DiagnosticBundleService _fallbackService = DiagnosticBundleService();
+  bool _busy = false;
+  String? _diagnosticFeedback;
+  DiagnosticExportResult? _lastExport;
+
+  DiagnosticBundleContext _fallbackContext(SettingsViewData data) =>
+      DiagnosticBundleContext(
+        capabilities: data.capabilities,
+        snapshot: data.snapshot,
+        rivAssetManifest: data.rivAssetManifest,
+        bridgeConnectionState: data.macBridgeConnectionState,
+        bridgeConfig: data.macBridgeConfig,
+        bridgeError: data.macBridgeError,
+      );
+
+  Future<void> _handleExportBundle(SettingsViewData data) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _diagnosticFeedback = null;
+    });
+    try {
+      final res = data.onExportDiagnosticBundle != null
+          ? await data.onExportDiagnosticBundle!(includeRemoteBridge: true)
+          : await _fallbackService.exportBundleToDevice(
+              _fallbackContext(data),
+              includeRemoteBridge: true,
+              preferShareSheet: true,
+            );
+      if (!mounted) return;
+      setState(() {
+        _lastExport = res;
+        _diagnosticFeedback = res.message;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _handleCopySummary(SettingsViewData data) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _diagnosticFeedback = null;
+    });
+    try {
+      if (data.onCopyDiagnosticSummary != null) {
+        await data.onCopyDiagnosticSummary!(includeRemoteBridge: true);
+      } else {
+        await _fallbackService.copySummaryToClipboard(
+          _fallbackContext(data),
+          includeRemoteBridge: true,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _diagnosticFeedback = '已复制脱敏排查摘要到剪贴板';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<SettingsViewData>(
-      valueListenable: dataListenable,
+      valueListenable: widget.dataListenable,
       builder: (context, data, _) {
         final hasRealMac = data.macBridgeConfig?.isConfigured == true;
         final bandLiteJson = jsonEncode(
@@ -30,6 +105,9 @@ class DiagnosticsLabPage extends StatelessWidget {
         );
         final bandLiteBytes = utf8.encode(bandLiteJson).length;
         final bandBytesOk = bandLiteBytes <= bandSnapshotMaxBytes;
+        final debugOn = data.onToggleDebugLog != null
+            ? data.debugLogEnabled
+            : AppLogger.instance.isDebugEnabled;
 
         return SettingsSubpageScaffold(
           title: '诊断与演练',
@@ -201,6 +279,170 @@ class DiagnosticsLabPage extends StatelessWidget {
                         ],
                       ),
                     ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 18),
+              const SettingsGroupHeader('排查日志与问题诊断'),
+              const SizedBox(height: 8),
+              SettingsCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ValueListenableBuilder<int>(
+                      valueListenable: AppLogger.instance.revision,
+                      builder: (context, _, _) {
+                        final stats = AppLogger.instance.countSummary();
+                        return SettingsNavRow(
+                          key: const ValueKey('diagnostics_open_log_viewer'),
+                          title: '查看运行日志',
+                          subtitle: '自动脱敏 Bearer Token 与 API Key，可实时检索排查',
+                          trailingText: stats.errorCount > 0
+                              ? '${stats.total} 条 · ${stats.errorCount} 错'
+                              : '${stats.total} 条',
+                          trailingColor: stats.errorCount > 0
+                              ? DirectionATokens.dangerCrimson
+                              : null,
+                          dotColor: stats.errorCount > 0
+                              ? DirectionATokens.dangerCrimson
+                              : null,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => DiagnosticsLogViewerPage(
+                                  dataListenable: widget.dataListenable,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                    const SettingsDivider(),
+                    SettingsSwitchRow(
+                      key: const ValueKey('switch_debug_log_enabled'),
+                      title: '详细调试日志（Debug）',
+                      subtitle: '排查偶发连接或同步问题时开启，记录网络与状态机细节',
+                      value: debugOn,
+                      activeColor: DirectionATokens.warmAmber,
+                      onChanged: (v) {
+                        if (data.onToggleDebugLog != null) {
+                          data.onToggleDebugLog!(v);
+                        } else {
+                          AppLogger.instance.setDebugEnabled(v);
+                          setState(() {});
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            key: const ValueKey('diagnostics_export_bundle_btn'),
+                            onPressed:
+                                _busy ? null : () => _handleExportBundle(data),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: DirectionATokens.graphiteInk,
+                              foregroundColor: Colors.white,
+                              shape: const StadiumBorder(),
+                              minimumSize: const Size(0, 42),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                            ),
+                            child: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '导出排查包',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            key: const ValueKey('diagnostics_copy_summary_btn'),
+                            onPressed:
+                                _busy ? null : () => _handleCopySummary(data),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DirectionATokens.charcoalSub,
+                              side: const BorderSide(
+                                color: DirectionATokens.subtleLine,
+                              ),
+                              shape: const StadiumBorder(),
+                              minimumSize: const Size(0, 42),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                            ),
+                            child: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '复制摘要',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_diagnosticFeedback != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: DirectionATokens.warmAmberSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _diagnosticFeedback!,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: DirectionATokens.graphiteInk,
+                                height: 1.4,
+                              ),
+                            ),
+                            if (_lastExport?.canRevealInExplorer == true &&
+                                _lastExport?.filePath != null &&
+                                data.onRevealDiagnosticFile != null) ...[
+                              const SizedBox(height: 6),
+                              TextButton(
+                                onPressed: () => data.onRevealDiagnosticFile!(
+                                  _lastExport!.filePath!,
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  foregroundColor: DirectionATokens.warmAmber,
+                                ),
+                                child: const Text(
+                                  '打开所在目录',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
                   ],
                 ),
               ),

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../protocol/models.dart';
 import '../storage/pet_file_store_stub.dart'
     if (dart.library.io) '../storage/pet_file_store_io.dart';
+import 'app_logger.dart';
 import 'desktop_pet_controller.dart';
 import 'desktop_pet_overlay_bridge.dart';
 import 'notification_models.dart';
@@ -298,6 +299,23 @@ class PhoneVoiceCaptureResult {
   final String transcript;
   final String? errorCode;
   final String message;
+}
+
+/// 排查诊断导出结果（供全端统一导出路径与桌面目录定位使用）
+class DiagnosticExportResult {
+  const DiagnosticExportResult({
+    required this.ok,
+    required this.channel,
+    required this.message,
+    this.filePath,
+    this.canRevealInExplorer = false,
+  });
+
+  final bool ok;
+  final String channel;
+  final String? filePath;
+  final String message;
+  final bool canRevealInExplorer;
 }
 
 // 跨端原生硬件通道（Android Kotlin / iOS Swift 统一对接，Web 与单测自动安全降级）
@@ -1180,6 +1198,11 @@ class NativeBridge {
         message: '当前宿主暂不支持自动拉起连接器，请在终端运行 `pnpm quickstart`',
       );
     } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '拉起本机桌面连接器异常',
+        fields: {'code': e.code, 'message': e.message},
+      );
       return LocalBridgeLaunchResult(
         ok: false,
         started: false,
@@ -1496,7 +1519,133 @@ class NativeBridge {
       return ok ?? false;
     } on MissingPluginException {
       return false;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '打开外部链接失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
+      return false;
+    }
+  }
+
+  /// 获取原生宿主建议的应用日志目录（供 Flutter AppLogger 初始化滚动落盘使用）
+  Future<String?> getAppLogDirectory() async {
+    if (!_supportsNative) return null;
+    try {
+      final dir = await _channel.invokeMethod<String>('getAppLogDirectory');
+      final trimmed = dir?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '读取原生日志目录失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
+      return null;
+    }
+  }
+
+  /// 读取原生侧最近持久化运行日志（Android ContentProvider/手环、macOS 守护拉起等）
+  Future<List<Map<String, dynamic>>> readNativeLogs({int limit = 200}) async {
+    if (!_supportsNative) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('readNativeLogs', {
+        'limit': limit,
+      });
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map>()
+          .map((item) => item.map((k, v) => MapEntry(k.toString(), v)))
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '读取原生日志失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
+      return const [];
+    }
+  }
+
+  /// 清空原生宿主持久化运行日志
+  Future<bool> clearNativeLogs() async {
+    if (!_supportsNative) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('clearNativeLogs');
+      return ok ?? true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '清理原生日志失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
+      return false;
+    }
+  }
+
+  /// 导出全链路脱敏排查包到移动端目录或系统分享面板（Android Download / iOS ShareSheet）
+  Future<DiagnosticExportResult?> exportDiagnosticBundle({
+    required String fileName,
+    required String content,
+    bool shareSheet = false,
+  }) async {
+    if (!_supportsNative) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'exportDiagnosticBundle',
+        {
+          'fileName': fileName,
+          'content': content,
+          'shareSheet': shareSheet,
+        },
+      );
+      if (res == null) return null;
+      return DiagnosticExportResult(
+        ok: (res['ok'] as bool?) ?? false,
+        channel: (res['channel'] as String?) ?? 'native',
+        filePath: res['filePath'] as String?,
+        message: (res['message'] as String?) ?? '',
+        canRevealInExplorer: (res['canRevealInExplorer'] as bool?) ?? false,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '原生导出诊断包失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
+      return DiagnosticExportResult(
+        ok: false,
+        channel: 'native_error',
+        message: e.message ?? '导出诊断包失败',
+      );
+    }
+  }
+
+  /// 在 macOS Finder / Windows 资源管理器中选中并高亮目标文件
+  Future<bool> revealFileInExplorer(String filePath) async {
+    if (!_supportsNative || filePath.trim().isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('revealFileInExplorer', {
+        'path': filePath.trim(),
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'native',
+        '打开文件所在目录失败',
+        fields: {'code': e.code, 'message': e.message},
+      );
       return false;
     }
   }

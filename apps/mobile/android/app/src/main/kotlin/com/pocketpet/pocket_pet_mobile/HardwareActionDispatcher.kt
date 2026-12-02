@@ -58,7 +58,14 @@ object HardwareActionDispatcher {
             Context.MODE_PRIVATE
         )
         val baseUrl = prefs.getString(PocketPetContentProvider.KEY_BASE_URL, null)
-            ?.trimEnd('/') ?: return
+            ?.trimEnd('/') ?: run {
+            NativeFileLogger.warn(
+                "rearscreen",
+                "息屏直回跳过：未配置桥接地址",
+                mapOf("endpoint" to endpointPath)
+            )
+            return
+        }
         val token = prefs.getString(PocketPetContentProvider.KEY_BEARER_TOKEN, null) ?: return
         if (baseUrl.isEmpty() || token.isEmpty()) return
 
@@ -78,9 +85,22 @@ object HardwareActionDispatcher {
                     writer.write(payloadJson.ifBlank { "{}" })
                     writer.flush()
                 }
-                conn.responseCode
-            } catch (_: Exception) {
-                // 网络抖动时不崩溃，动作已安全入队，待主屏 App 同步重放
+                val code = conn.responseCode
+                if (code !in 200..299 && code != 409) {
+                    NativeFileLogger.warn(
+                        "rearscreen",
+                        "原生直回 Mac 桥接返回非 2xx 状态码",
+                        mapOf("endpoint" to endpointPath, "statusCode" to code)
+                    )
+                }
+            } catch (e: Exception) {
+                // 网络抖动时不崩溃，动作已安全入队，待主屏 App 同步重放；同时记录排查错误
+                NativeFileLogger.error(
+                    "rearscreen",
+                    "原生直回 Mac 桥接网络失败",
+                    fields = mapOf("endpoint" to endpointPath),
+                    throwable = e
+                )
             } finally {
                 conn?.disconnect()
             }

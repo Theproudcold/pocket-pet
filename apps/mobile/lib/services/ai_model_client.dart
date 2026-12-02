@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../protocol/models.dart';
+import 'app_logger.dart';
 import 'mac_bridge_client.dart';
 import 'mac_bridge_transport_stub.dart'
     if (dart.library.io) 'mac_bridge_transport_io.dart';
@@ -373,6 +374,11 @@ class AiModelClient {
         );
       }
       if (res.statusCode < 200 || res.statusCode >= 300) {
+        AppLogger.instance.warn(
+          'ai',
+          'AI 连通性测试失败',
+          fields: {'model': config.trimmedModel, 'statusCode': res.statusCode},
+        );
         return AiModelTestResult(
           ok: false,
           latencyMs: latency,
@@ -403,6 +409,12 @@ class AiModelClient {
       );
     } catch (err) {
       sw.stop();
+      AppLogger.instance.warn(
+        'ai',
+        'AI 连通性测试异常',
+        error: err,
+        fields: {'model': config.trimmedModel},
+      );
       final msg = err.toString();
       if (msg.contains('TimeoutException')) {
         return const AiModelTestResult(
@@ -528,7 +540,14 @@ class AiModelClient {
         );
       }
 
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        AppLogger.instance.warn(
+          'ai',
+          'AI 语音意图分流请求返回非 2xx 状态码，将回落离线规则',
+          fields: {'model': config.trimmedModel, 'statusCode': res.statusCode},
+        );
+        return null;
+      }
       final decoded = jsonDecode(res.body) as Map<String, dynamic>;
       final choices = decoded['choices'] as List<dynamic>?;
       final first =
@@ -544,7 +563,13 @@ class AiModelClient {
       );
       if (parsed == null) return null;
       return _enforceRiskPolicy(parsed, pendingDecisions);
-    } catch (_) {
+    } catch (err) {
+      AppLogger.instance.warn(
+        'ai',
+        'AI 语音意图分流异常，已回落离线规则',
+        error: err,
+        fields: {'model': config.trimmedModel},
+      );
       return null;
     }
   }

@@ -1,4 +1,5 @@
 import '../protocol/models.dart';
+import 'app_logger.dart';
 import 'native_bridge.dart';
 import 'notification_models.dart';
 import 'notification_planner.dart';
@@ -178,7 +179,14 @@ class NotificationCoordinator {
         );
         // 免打扰静默的决策不登记，待免打扰结束后可再次评估
         if (item == null) continue;
-        await _gateway.showLocalNotification(item.toJson());
+        final delivered = await _gateway.showLocalNotification(item.toJson());
+        if (!delivered) {
+          AppLogger.instance.warn(
+            'notify',
+            '展示决策通知未成功投递',
+            fields: {'decisionId': decision.decisionId},
+          );
+        }
         _notifiedDecisionIds.add(decision.decisionId);
       }
     } else {
@@ -209,6 +217,11 @@ class NotificationCoordinator {
       current = await requestPermission();
     }
     if (current != NotificationPermissionStatus.granted) {
+      AppLogger.instance.warn(
+        'notify',
+        '发送测试通知时未获得系统通知权限',
+        fields: {'permission': current.name},
+      );
       return (delivered: false, permission: current);
     }
     final delivered = await sendTestNotification(petName);
@@ -238,6 +251,11 @@ class NotificationCoordinator {
       current = await requestPermission();
     }
     if (current != NotificationPermissionStatus.granted) {
+      AppLogger.instance.warn(
+        'notify',
+        '发送手环测试通知时未获得系统通知权限',
+        fields: {'permission': current.name},
+      );
       return (delivered: false, permission: current);
     }
     final delivered = await sendBandTestNotification(petName);

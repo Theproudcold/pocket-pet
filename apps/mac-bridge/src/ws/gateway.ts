@@ -56,6 +56,9 @@ export function handleWebSocketUpgrade(ctx: {
   }
   const remoteIp = req.socket.remoteAddress;
   if (!isRemoteIpAllowed(remoteIp, config.allowNonPrivateRemote)) {
+    store.appendLog('warn', 'ws', '拦截非私网 WebSocket 连接请求', {
+      ip: remoteIp ?? 'unknown',
+    });
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return;
@@ -68,6 +71,7 @@ export function handleWebSocketUpgrade(ctx: {
     attachWebSocketHandlers({
       ws,
       preAuthenticated,
+      remoteIp: remoteIp ?? 'unknown',
       config,
       store,
       authenticatedSockets,
@@ -79,17 +83,22 @@ export function handleWebSocketUpgrade(ctx: {
 function attachWebSocketHandlers(ctx: {
   ws: WebSocket;
   preAuthenticated: boolean;
+  remoteIp: string;
   config: BridgeConfig;
   store: BridgeStore;
   authenticatedSockets: Set<WebSocket>;
   voicePipeline: VoicePipeline;
 }): void {
-  const { ws, config, store, authenticatedSockets, voicePipeline } = ctx;
+  const { ws, remoteIp, config, store, authenticatedSockets, voicePipeline } = ctx;
   let authed = ctx.preAuthenticated;
 
   const completeAuth = (): void => {
     authed = true;
     authenticatedSockets.add(ws);
+    store.appendLog('info', 'ws', 'WebSocket 客户端已完成鉴权接入', {
+      ip: remoteIp,
+      clients: authenticatedSockets.size,
+    });
     sendWs(ws, { type: 'auth.ok', bridgeId: config.bridgeId, serverTimeMs: Date.now() });
     sendWs(ws, { type: 'bridge.state', payload: store.getStatePayload() });
   };
@@ -101,6 +110,7 @@ function attachWebSocketHandlers(ctx: {
   } else {
     authTimeout = setTimeout(() => {
       if (!authed) {
+        store.appendLog('warn', 'ws', 'WebSocket 首帧鉴权超时断开', { ip: remoteIp });
         sendWs(ws, { type: 'auth.error', message: '鉴权超时，请提供有效 Bearer Token。' });
         ws.close(4001, 'Auth timeout');
       }
@@ -113,6 +123,7 @@ function attachWebSocketHandlers(ctx: {
     try {
       msg = JSON.parse(raw.toString('utf8')) as BridgeWsClientMessage;
     } catch {
+      store.appendLog('warn', 'ws', '收到无效 WebSocket JSON 消息', { ip: remoteIp });
       sendWs(ws, {
         type: 'error',
         code: 'INVALID_JSON',
@@ -126,6 +137,7 @@ function attachWebSocketHandlers(ctx: {
         if (authTimeout) clearTimeout(authTimeout);
         completeAuth();
       } else {
+        store.appendLog('warn', 'ws', 'WebSocket Bearer Token 校验失败', { ip: remoteIp });
         sendWs(ws, { type: 'auth.error', message: 'Bearer Token 校验失败。' });
         ws.close(4003, 'Unauthorized');
       }
@@ -180,6 +192,9 @@ function attachWebSocketHandlers(ctx: {
             petName: msg.petName,
           })
           .catch((err) => {
+            store.appendLog('error', 'voice', 'WebSocket 语音指令处理失败', {
+              error: err instanceof Error ? err.message : String(err),
+            });
             sendWs(ws, {
               type: 'error',
               code: 'VOICE_FAILED',
@@ -194,6 +209,9 @@ function attachWebSocketHandlers(ctx: {
             petName: msg.petName,
           })
           .catch((err) => {
+            store.appendLog('error', 'voice', 'WebSocket 触发桌面麦克风失败', {
+              error: err instanceof Error ? err.message : String(err),
+            });
             sendWs(ws, {
               type: 'error',
               code: 'MAC_MIC_CAPTURE_FAILED',
@@ -204,8 +222,15 @@ function attachWebSocketHandlers(ctx: {
     }
   });
 
-  ws.on('close', () => {
+  ws.on('close', (code) => {
     if (authTimeout) clearTimeout(authTimeout);
-    authenticatedSockets.delete(ws);
+    const wasAuthed = authenticatedSockets.delete(ws);
+    if (wasAuthed && code !== 1000 && code !== 1001) {
+      store.appendLog('warn', 'ws', `WebSocket 客户端异常断开（code=${code}）`, {
+        ip: remoteIp,
+        code,
+        clients: authenticatedSockets.size,
+      });
+    }
   });
 }

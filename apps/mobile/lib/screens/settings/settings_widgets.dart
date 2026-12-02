@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../protocol/models.dart';
 import '../../services/ai_model_client.dart';
+import '../../services/app_logger.dart';
 import '../../services/app_update_service.dart';
 import '../../services/desktop_pet_controller.dart';
 import '../../services/mac_bridge_client.dart';
@@ -86,6 +87,13 @@ class SettingsViewData {
     this.latestUpdateResult,
     this.onCheckAppUpdate,
     this.onOpenExternalUrl,
+    this.debugLogEnabled = false,
+    this.onToggleDebugLog,
+    this.onExportDiagnosticBundle,
+    this.onCopyDiagnosticSummary,
+    this.onRevealDiagnosticFile,
+    this.onClearDiagnosticLogs,
+    this.onLoadDiagnosticLogs,
   });
 
   final PocketPetSnapshot snapshot;
@@ -177,6 +185,15 @@ class SettingsViewData {
   final AppUpdateCheckResult? latestUpdateResult;
   final Future<AppUpdateCheckResult> Function()? onCheckAppUpdate;
   final Future<bool> Function(String url)? onOpenExternalUrl;
+  final bool debugLogEnabled;
+  final Future<void> Function(bool enabled)? onToggleDebugLog;
+  final Future<DiagnosticExportResult> Function({bool includeRemoteBridge})?
+      onExportDiagnosticBundle;
+  final Future<void> Function({bool includeRemoteBridge})?
+      onCopyDiagnosticSummary;
+  final Future<bool> Function(String filePath)? onRevealDiagnosticFile;
+  final Future<void> Function()? onClearDiagnosticLogs;
+  final Future<List<AppLogEntry>> Function()? onLoadDiagnosticLogs;
 }
 
 // 设置分组小标题
@@ -547,70 +564,73 @@ class SettingsSubpageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: DirectionATokens.livingRoomGradient,
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: maxContentWidth),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 10, 20, 8),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('settings_subpage_back'),
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(
-                          Icons.arrow_back_ios_new_rounded,
-                          size: 18,
-                          color: DirectionATokens.graphiteInk,
-                        ),
-                        tooltip: '返回设置',
-                      ),
-                      Expanded(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
+    return Material(
+      type: MaterialType.transparency,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: DirectionATokens.livingRoomGradient,
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: maxContentWidth),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 20, 8),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('settings_subpage_back'),
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 18,
                             color: DirectionATokens.graphiteInk,
-                            letterSpacing: -0.3,
+                          ),
+                          tooltip: '返回设置',
+                        ),
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w600,
+                              color: DirectionATokens.graphiteInk,
+                              letterSpacing: -0.3,
+                            ),
                           ),
                         ),
-                      ),
-                      if (trailing != null) ...[
-                        const SizedBox(width: 8),
-                        trailing!,
+                        if (trailing != null) ...[
+                          const SizedBox(width: 8),
+                          trailing!,
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(20, 6, 20, 32 + bottomInset),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: maxContentWidth - 40,
                     ),
-                    child: child,
                   ),
                 ),
               ),
-            ),
-          ],
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(20, 6, 20, 32 + bottomInset),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: maxContentWidth - 40,
+                      ),
+                      child: child,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

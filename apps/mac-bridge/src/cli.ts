@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,13 @@ import {
   rotateBridgeBearerToken,
   savePersistedBridgeConfig,
 } from './config.js';
+import {
+  buildBridgeSupportBundle,
+  parseBridgeLogLevel,
+  RotatingJsonlLogSink,
+  sanitizeLogFields,
+  sanitizeLogText,
+} from './logger.js';
 import { getMicInstallHint, openUrlInSystemBrowser, resolveDesktopPlatform } from './platform.js';
 import { createBridgeServer } from './server.js';
 import {
@@ -29,6 +37,7 @@ import {
   type AgentIntegrationTarget,
 } from './setup.js';
 import { BridgeStore } from './store.js';
+import { BRIDGE_APP_VERSION } from './updateCheck.js';
 import { MacMicRecorder } from './voice/micRecorder.js';
 
 const BRIDGE_ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -385,6 +394,113 @@ async function runServiceCommand(args: string[]): Promise<void> {
   console.log('- 用法:      service install [--no-load] | service uninstall | service status\n');
 }
 
+function readCliFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx >= 0 && idx + 1 < args.length) {
+    return args[idx + 1]?.trim();
+  }
+  const eqPrefix = `${flag}=`;
+  const found = args.find((item) => item.startsWith(eqPrefix));
+  return found ? found.slice(eqPrefix.length).trim() : undefined;
+}
+
+/** 离线读取并筛选 ~/.pocket-pet/logs/bridge.jsonl 运行日志 */
+function runLogsCommand(args: string[]): void {
+  const config = loadOrCreateBridgeConfig({ persistToDisk: false });
+  const logFilePath = path.join(path.dirname(config.configFilePath), 'logs', 'bridge.jsonl');
+  const tailRaw = readCliFlagValue(args, '--tail');
+  const tail = tailRaw ? Number.parseInt(tailRaw, 10) : 80;
+  const levelRaw = readCliFlagValue(args, '--level');
+  const category = readCliFlagValue(args, '--category');
+  const search = readCliFlagValue(args, '--search');
+
+  const sink = new RotatingJsonlLogSink({ filePath: logFilePath });
+  const entries = sink.readEntries({
+    limit: Number.isFinite(tail) && tail > 0 ? tail : 80,
+    ...(levelRaw ? { minLevel: parseBridgeLogLevel(levelRaw) } : {}),
+    ...(category ? { category } : {}),
+    ...(search ? { search } : {}),
+  });
+
+  if (entries.length === 0) {
+    console.log(`\n暂无匹配的运行日志（文件：${logFilePath}）。\n`);
+    return;
+  }
+
+  console.log(`\nPocket Pet · 脱敏运行日志（共 ${entries.length} 条，时间正序）：\n`);
+  for (const item of [...entries].reverse()) {
+    const ts = new Date(item.timestamp).toISOString();
+    const fieldsText = item.fields ? ` ${JSON.stringify(item.fields)}` : '';
+    console.log(
+      `[${ts}] [${item.level.toUpperCase()}] [${item.category}] ${item.message}${fieldsText}`,
+    );
+  }
+  console.log('');
+}
+
+/** 离线生成脱敏诊断排查包，支持在连接器启动失败时独立收集日志与环境体检 */
+async function runSupportBundleCommand(args: string[]): Promise<void> {
+  const config = loadOrCreateBridgeConfig({ persistToDisk: false });
+  const dataDir = path.dirname(config.configFilePath);
+  const logDir = path.join(dataDir, 'logs');
+  const logFilePath = path.join(logDir, 'bridge.jsonl');
+  const sink = new RotatingJsonlLogSink({ filePath: logFilePath });
+  const logs = sink.readEntries({ limit: 300 });
+
+  const recorder = new MacMicRecorder();
+  const backend = await recorder.detectBackend().catch(() => 'none' as const);
+  const homeDir = os.homedir();
+  const t3SyncActive = isT3AcpMcpAvailable() && process.env.POCKET_PET_DISABLE_T3_SYNC !== 'true';
+  const serviceStatus = getDesktopServiceStatus({ checkRuntime: true });
+  const integrations = detectExtendedAgentIntegrations(homeDir, { t3SyncActive });
+
+  const diagnostics = {
+    bridgeId: config.bridgeId,
+    version: BRIDGE_APP_VERSION,
+    platform: resolveDesktopPlatform(),
+    port: config.port,
+    host: config.host,
+    logFilePath,
+    recorderBackend: backend,
+    sttProvider: config.stt.provider,
+    silentSubtitleOnly: config.voice.silentSubtitleOnly,
+    llmConfigured: isLlmConfigReady(config.llm),
+    cloudSttConfigured: Boolean(config.stt.cloudApiKey),
+    t3SyncActive,
+    serviceStatus,
+    agentIntegrations: integrations,
+  };
+
+  const bundle = buildBridgeSupportBundle({
+    config,
+    version: BRIDGE_APP_VERSION,
+    sessionId: 'cli-offline',
+    logLevel: parseBridgeLogLevel(process.env.POCKET_PET_LOG_LEVEL),
+    diagnostics,
+    logs,
+    logDir,
+  });
+
+  const outArg = readCliFlagValue(args, '--out');
+  const stamp = new Date(bundle.generatedAt)
+    .toISOString()
+    .replace(/[:.]/g, '-')
+    .slice(0, 19);
+  const outPath = outArg
+    ? path.resolve(outArg)
+    : path.join(logDir, `support-bundle-${stamp}.json`);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(outPath, `${JSON.stringify(bundle, null, 2)}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  console.log(`\n已生成脱敏排查诊断包：${outPath}`);
+  console.log(`- 日志条目: ${bundle.logs.length}`);
+  console.log(
+    `- 辅助日志: ${Object.keys(bundle.auxiliaryLogTails).join(', ') || '无额外辅助日志'}\n`,
+  );
+}
+
 async function main(): Promise<void> {
   // pnpm 10 会把 `--` 透传到脚本参数首位，统一剥离以兼容 `pnpm ... start -- <subcommand>` 与直接调用
   const rawArgs = process.argv.slice(2);
@@ -409,6 +525,14 @@ async function main(): Promise<void> {
     await runServiceCommand(args.slice(1));
     return;
   }
+  if (args[0] === 'logs') {
+    runLogsCommand(args.slice(1));
+    return;
+  }
+  if (args[0] === 'support-bundle') {
+    await runSupportBundleCommand(args.slice(1));
+    return;
+  }
   if (args[0] === 'console') {
     const config = loadOrCreateBridgeConfig({ persistToDisk: true });
     const url = `http://127.0.0.1:${config.port}/console`;
@@ -426,6 +550,7 @@ async function startBridgeRuntime(
   args: string[],
 ): Promise<void> {
   const dataDir = path.dirname(config.configFilePath);
+  const logFilePath = path.join(dataDir, 'logs', 'bridge.jsonl');
   const historyFilePath = path.join(dataDir, 'decision-history.json');
   const petSnapshotFilePath = path.join(dataDir, 'pet-snapshot.json');
   const pendingDecisionsFilePath = path.join(dataDir, 'pending-decisions.json');
@@ -438,7 +563,34 @@ async function startBridgeRuntime(
     approvalRulesFilePath,
     companionStatsFilePath,
     persistConfigToDisk: true,
+    logFilePath,
+    minLogLevel: parseBridgeLogLevel(process.env.POCKET_PET_LOG_LEVEL),
   });
+
+  // 全局未捕获异常兜底同步落盘，便于崩溃后通过 logs / support-bundle 排查
+  process.on('uncaughtException', (err) => {
+    const fields = sanitizeLogFields({ error: err });
+    const entry = {
+      id: Date.now(),
+      timestamp: Date.now(),
+      level: 'error' as const,
+      category: 'crash',
+      message: sanitizeLogText(`未捕获异常：${err instanceof Error ? err.message : String(err)}`),
+      sessionId: store.getSessionId(),
+      source: 'mac-bridge',
+      ...(fields ? { fields } : {}),
+    };
+    store.getLogSink()?.appendSync(entry);
+    console.error(`[mac-bridge][crash] ${entry.message}`);
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    store.appendLog('error', 'crash', '未处理 Promise 拒绝', {
+      reason: reason instanceof Error ? reason : String(reason),
+    });
+  });
+
   const handle = createBridgeServer({ config, store, persistConfigToDisk: true });
   const { port, consoleUrl } = await handle.start();
   const { payload, pairingUri } = buildPairingInfo(config, port);
@@ -460,6 +612,7 @@ async function startBridgeRuntime(
     console.log(`- Tailscale:     ${payload.tailscaleUrl}`);
   }
   console.log(`- 配置文件:      ${config.configFilePath}`);
+  console.log(`- 运行日志:      ${logFilePath}`);
   console.log(`- 决策归档:      ${historyFilePath}`);
   console.log(`- 宠物快照缓存:  ${petSnapshotFilePath}`);
   console.log(`- STT 引擎:      ${config.stt.provider}（静音仅字幕: ${config.voice.silentSubtitleOnly}）`);

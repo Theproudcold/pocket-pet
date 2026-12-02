@@ -129,7 +129,8 @@ object LocalNotificationScheduler {
                 }
                 context.startActivity(fallback)
                 true
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                NativeFileLogger.warn("notify", "打开系统通知设置页失败", throwable = e)
                 false
             }
         }

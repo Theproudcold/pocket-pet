@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'app_logger.dart';
 import 'mac_bridge_transport_stub.dart'
     if (dart.library.io) 'mac_bridge_transport_io.dart';
 
@@ -252,6 +253,11 @@ class AppUpdateService {
       }
 
       if (res.statusCode < 200 || res.statusCode >= 300) {
+        AppLogger.instance.warn(
+          'update',
+          '检查应用更新失败',
+          fields: {'statusCode': res.statusCode},
+        );
         return AppUpdateCheckResult(
           status: AppUpdateStatus.error,
           currentVersion: _currentVersion,
@@ -328,6 +334,7 @@ class AppUpdateService {
         checkedAtMs: checkedAt,
       );
     } catch (err) {
+      AppLogger.instance.warn('update', '检查应用更新请求异常', error: err);
       final raw = err.toString();
       final friendly = raw.contains('TimeoutException')
           ? '连接 GitHub 超时，请检查网络后重试'

@@ -11,6 +11,7 @@ import '../engine/pet_engine.dart';
 import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
 import '../services/ai_model_client.dart';
+import '../services/app_logger.dart';
 import '../services/desktop_pet_controller.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
@@ -57,6 +58,7 @@ class PetRepository {
   static const String randomActionsEnabledKey = 'pet_random_actions_enabled';
   static const String aiModelConfigKey = 'ai_model_config';
   static const String clientDeviceIdKey = 'client_device_id';
+  static const String debugLogEnabledKey = 'debug_log_enabled';
   final bool useMemoryOnly;
   final String? _explicitFileStorePath;
   final PetFileStore _fileStore;
@@ -78,6 +80,7 @@ class PetRepository {
   MacBridgeConfig? _memoryMacBridgeConfig;
   AiModelConfig? _memoryAiModelConfig;
   String? _memoryClientDeviceId;
+  bool? _memoryDebugLogEnabled;
   bool _appPreferencesEnsured = false;
 
   bool get _shouldUseFileStore =>
@@ -126,7 +129,9 @@ class PetRepository {
           rawSnap.map((k, v) => MapEntry(k.toString(), v)),
         );
         _lastSavedSnapshotJson = jsonEncode(_memorySnapshot!.toJson());
-      } catch (_) {}
+      } catch (err) {
+        AppLogger.instance.warn('storage', '桌面存档快照解析失败', error: err);
+      }
     }
 
     final rawBandLite = data[bandSnapshotLiteKey];
@@ -232,6 +237,11 @@ class PetRepository {
     if (rawDeviceId is String && rawDeviceId.trim().isNotEmpty) {
       _memoryClientDeviceId = rawDeviceId.trim();
     }
+
+    final rawDebugLog = data[debugLogEnabledKey];
+    if (rawDebugLog is bool) {
+      _memoryDebugLogEnabled = rawDebugLog;
+    }
   }
 
   /// 串行原子落盘 Windows / Linux 完整状态文件，防止高频写操作产生 `.tmp` 竞争
@@ -275,6 +285,8 @@ class PetRepository {
         aiModelConfigKey: _memoryAiModelConfig!.toJson(),
       if (_memoryClientDeviceId != null && _memoryClientDeviceId!.isNotEmpty)
         clientDeviceIdKey: _memoryClientDeviceId,
+      if (_memoryDebugLogEnabled != null)
+        debugLogEnabledKey: _memoryDebugLogEnabled,
     };
     _fileWriteQueue = _fileWriteQueue.then((_) => _fileStore.writeJsonMap(payload));
     await _fileWriteQueue;
@@ -353,6 +365,30 @@ class PetRepository {
       return null;
     } on StateError {
       // 无头 widget test VM 环境未初始化 sqflite databaseFactory，自动降级为内存存储
+      return null;
+    } catch (err, st) {
+      AppLogger.instance.error(
+        'storage',
+        '打开本地 SQLite 数据库失败，降级为内存状态',
+        error: err,
+        stackTrace: st,
+      );
+      return null;
+    }
+  }
+
+  /// 为缺少原生路径回调的平台推导兜底应用日志目录（`<dbDir>/../logs`）
+  Future<String?> resolveFallbackAppLogDirectory() async {
+    if (!_shouldUseSqflite) return null;
+    try {
+      final dbDir = await getDatabasesPath();
+      if (dbDir.trim().isEmpty) return null;
+      return p.join(p.dirname(dbDir), 'logs');
+    } on MissingPluginException {
+      return null;
+    } on StateError {
+      return null;
+    } catch (_) {
       return null;
     }
   }
@@ -699,6 +735,44 @@ class PetRepository {
       {
         'pref_key': macBridgeConfigKey,
         'pref_value': jsonEncode(config.toJson()),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机持久化的是否启用 Debug 级别日志开关（默认关闭）
+  Future<bool> loadDebugLogEnabled() async {
+    final db = await _openDb();
+    if (db == null) {
+      await _ensureFileStoreLoaded();
+      return _memoryDebugLogEnabled ?? false;
+    }
+    final rows = await db.query(
+      'app_preferences',
+      columns: ['pref_value'],
+      where: 'pref_key = ?',
+      whereArgs: [debugLogEnabledKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    return rows.first['pref_value'] == 'true';
+  }
+
+  /// 持久化是否启用 Debug 级别日志开关
+  Future<void> saveDebugLogEnabled(bool enabled) async {
+    await _ensureFileStoreLoaded();
+    _memoryDebugLogEnabled = enabled;
+    final db = await _openDb();
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': debugLogEnabledKey,
+        'pref_value': enabled ? 'true' : 'false',
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,

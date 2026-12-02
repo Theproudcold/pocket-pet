@@ -1058,6 +1058,7 @@ class PetRepository {
   Future<RearScreenExportResult> exportRearScreenPackage(
     RearScreenCalibration calibration, {
     bool preferShizuku = false,
+    String? slotId,
   }) async {
     final manifestXml = await renderRearScreenManifest(calibration);
     final indexHtml = await rootBundle.loadString(
@@ -1079,6 +1080,7 @@ class PetRepository {
       manifestXml: manifestXml,
       indexHtml: indexHtml,
       rivAssetBytes: rivBytes,
+      slotId: slotId,
     );
   }
 

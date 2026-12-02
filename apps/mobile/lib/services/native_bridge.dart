@@ -110,6 +110,94 @@ class BandSideloadExportResult {
   final String message;
 }
 
+// 小米 17 Pro 妙享背屏单个 AI 壁纸槽位探测信息
+class RearScreenSlotInfo {
+  const RearScreenSlotInfo({
+    required this.slotId,
+    required this.hasPocketPet,
+    required this.healthy,
+    required this.hasBackup,
+    this.sizeBytes = 0,
+    this.lastModifiedMs = 0,
+  });
+
+  final String slotId;
+  final bool hasPocketPet;
+  final bool healthy;
+  final bool hasBackup;
+  final int sizeBytes;
+  final int lastModifiedMs;
+
+  bool get needsRepair => hasPocketPet && !healthy;
+
+  String get shortLabel =>
+      slotId.length > 8 ? slotId.substring(0, 8) : slotId;
+
+  factory RearScreenSlotInfo.fromMap(Map<String, dynamic> map) {
+    return RearScreenSlotInfo(
+      slotId: (map['slotId'] as String?) ?? '',
+      hasPocketPet: (map['hasPocketPet'] as bool?) ?? false,
+      healthy: (map['healthy'] as bool?) ?? false,
+      hasBackup: (map['hasBackup'] as bool?) ?? false,
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      lastModifiedMs: (map['lastModifiedMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+// 背屏部署环境与 Shizuku 状态探测结果
+class RearScreenDeployStatus {
+  const RearScreenDeployStatus({
+    required this.shizukuState,
+    this.shizukuVersion = 0,
+    this.slots = const [],
+    this.defaultSlotId,
+    this.targetDirPath =
+        'Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml',
+    this.message = '',
+  });
+
+  /// 'not_installed' | 'not_running' | 'unauthorized' | 'ready'
+  final String shizukuState;
+  final int shizukuVersion;
+  final List<RearScreenSlotInfo> slots;
+  final String? defaultSlotId;
+  final String targetDirPath;
+  final String message;
+
+  static const fallbackManual = RearScreenDeployStatus(
+    shizukuState: 'not_installed',
+    shizukuVersion: 0,
+    slots: [],
+    targetDirPath:
+        'Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml',
+    message: '免 Root 导出模式（支持 Shizuku 一键写入）',
+  );
+
+  factory RearScreenDeployStatus.fromMap(Map<String, dynamic> map) {
+    final rawSlots = map['slots'] as List<dynamic>? ?? const [];
+    final parsedSlots = <RearScreenSlotInfo>[];
+    for (final item in rawSlots) {
+      if (item is Map) {
+        final normalized = item.map((k, v) => MapEntry(k.toString(), v));
+        final slot = RearScreenSlotInfo.fromMap(normalized);
+        if (slot.slotId.isNotEmpty) {
+          parsedSlots.add(slot);
+        }
+      }
+    }
+    return RearScreenDeployStatus(
+      shizukuState: (map['shizukuState'] as String?) ?? 'not_installed',
+      shizukuVersion: (map['shizukuVersion'] as num?)?.toInt() ?? 0,
+      slots: parsedSlots,
+      defaultSlotId: map['defaultSlotId'] as String?,
+      targetDirPath: (map['targetDirPath'] as String?) ??
+          'Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml',
+      message: (map['message'] as String?) ?? '',
+    );
+  }
+}
+
 // 背屏 MAML 资源包双通道导出结果
 class RearScreenExportResult {
   const RearScreenExportResult({
@@ -117,12 +205,18 @@ class RearScreenExportResult {
     required this.channel,
     required this.outputPath,
     required this.message,
+    this.slotId,
+    this.repaired = false,
+    this.errorCode,
   });
 
   final bool success;
   final String channel;
   final String outputPath;
   final String message;
+  final String? slotId;
+  final bool repaired;
+  final String? errorCode;
 }
 
 // 小米 17 Pro 背屏离线期间写入 SQLite 的待合并动作记录
@@ -592,6 +686,100 @@ class NativeBridge {
     }
   }
 
+  /// 探测小米背屏 Shizuku 通道就绪态与系统 AI 壁纸槽位
+  Future<RearScreenDeployStatus> getRearScreenDeployStatus() async {
+    if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) {
+      return RearScreenDeployStatus.fallbackManual;
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getRearScreenDeployStatus',
+      );
+      if (raw == null) return RearScreenDeployStatus.fallbackManual;
+      return RearScreenDeployStatus.fromMap(raw);
+    } on MissingPluginException {
+      return RearScreenDeployStatus.fallbackManual;
+    } on PlatformException {
+      return RearScreenDeployStatus.fallbackManual;
+    }
+  }
+
+  /// 发起 Shizuku 权限授权并返回刷新后的背屏部署状态
+  Future<RearScreenDeployStatus> requestShizukuPermission() async {
+    if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) {
+      return RearScreenDeployStatus.fallbackManual;
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'requestShizukuPermission',
+      );
+      if (raw == null) return RearScreenDeployStatus.fallbackManual;
+      return RearScreenDeployStatus.fromMap(raw);
+    } on MissingPluginException {
+      return RearScreenDeployStatus.fallbackManual;
+    } on PlatformException {
+      return RearScreenDeployStatus.fallbackManual;
+    }
+  }
+
+  /// 打开 Shizuku 应用引导用户启动无线调试服务
+  Future<bool> openShizukuApp() async {
+    if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) {
+      return false;
+    }
+    try {
+      final opened = await _channel.invokeMethod<bool>('openShizukuApp');
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 还原指定背屏槽位的原始系统壁纸备份
+  Future<({bool ok, String message, String? errorCode})> restoreRearScreenSlot(
+    String slotId,
+  ) async {
+    if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) {
+      return (
+        ok: false,
+        message: '请在 Android 真机还原背屏壁纸。',
+        errorCode: 'unsupported',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'restoreRearScreenSlot',
+        {'slotId': slotId},
+      );
+      if (raw == null) {
+        return (
+          ok: false,
+          message: '原生还原未返回结果。',
+          errorCode: 'empty',
+        );
+      }
+      final ok = (raw['ok'] as bool?) ?? false;
+      final errorCode = raw['errorCode'] as String?;
+      final message = (raw['message'] as String?) ??
+          (ok ? '已还原原系统壁纸，请前往妙享背屏点选应用。' : '还原原壁纸失败。');
+      return (ok: ok, message: message, errorCode: errorCode);
+    } on MissingPluginException {
+      return (
+        ok: false,
+        message: '当前平台未挂载背屏还原通道。',
+        errorCode: 'unsupported',
+      );
+    } on PlatformException catch (e) {
+      return (
+        ok: false,
+        message: e.message ?? '还原原壁纸失败。',
+        errorCode: e.code,
+      );
+    }
+  }
+
   /// 导出小米 17 Pro 妙享背屏 MAML 包（Download 默认通道 / Shizuku 免 Root 直写）
   Future<RearScreenExportResult> exportRearScreenBundle({
     required RearScreenCalibration calibration,
@@ -599,6 +787,7 @@ class NativeBridge {
     required String manifestXml,
     required String indexHtml,
     Uint8List? rivAssetBytes,
+    String? slotId,
   }) async {
     if (!_supportsNative) {
       return RearScreenExportResult(
@@ -620,6 +809,7 @@ class NativeBridge {
           'indexHtml': indexHtml,
           if (rivAssetBytes != null && rivAssetBytes.isNotEmpty)
             'rivAssetBytes': rivAssetBytes,
+          if (slotId != null && slotId.isNotEmpty) 'slotId': slotId,
         },
       );
       if (result == null) {
@@ -635,6 +825,9 @@ class NativeBridge {
         channel: (result['channel'] as String?) ?? 'download',
         outputPath: (result['outputPath'] as String?) ?? '',
         message: (result['message'] as String?) ?? '',
+        slotId: result['slotId'] as String?,
+        repaired: (result['repaired'] as bool?) ?? false,
+        errorCode: result['errorCode'] as String?,
       );
     } on MissingPluginException {
       return const RearScreenExportResult(
@@ -653,11 +846,16 @@ class NativeBridge {
     }
   }
 
-  /// 一键跳转小米 17 Pro 妙享背屏设置页（仅 Android 真机可用）
-  Future<bool> openRearScreenSettings() async {
+  /// 一键跳转小米 17 Pro 妙享背屏设置页或 AI 壁纸列表（仅 Android 真机可用）
+  Future<bool> openRearScreenSettings({
+    bool preferAiWallpaperList = false,
+  }) async {
     if (!_supportsNative) return false;
     try {
-      final opened = await _channel.invokeMethod<bool>('openRearScreenSettings');
+      final opened = await _channel.invokeMethod<bool>(
+        'openRearScreenSettings',
+        {'preferAiWallpaperList': preferAiWallpaperList},
+      );
       return opened ?? false;
     } on MissingPluginException {
       return false;

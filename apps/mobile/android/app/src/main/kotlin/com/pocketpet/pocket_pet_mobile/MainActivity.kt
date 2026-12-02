@@ -15,6 +15,7 @@ import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import com.pocketpet.pocket_pet_mobile.band.BandPackageExporter
 import com.pocketpet.pocket_pet_mobile.band.XiaomiBandBridge
+import com.pocketpet.pocket_pet_mobile.shizuku.RearScreenShizukuBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -185,12 +186,41 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "getRearScreenDeployStatus" -> {
+                    ioExecutor.execute {
+                        val status = RearScreenShizukuBridge.getStatus(this@MainActivity)
+                        runOnUiThread { result.success(status) }
+                    }
+                }
+
+                "requestShizukuPermission" -> {
+                    RearScreenShizukuBridge.requestPermission(this@MainActivity) { status ->
+                        runOnUiThread { result.success(status) }
+                    }
+                }
+
+                "openShizukuApp" -> {
+                    result.success(RearScreenShizukuBridge.openShizukuApp(this))
+                }
+
+                "restoreRearScreenSlot" -> {
+                    val slotId = call.argument<String>("slotId") ?: ""
+                    ioExecutor.execute {
+                        val restoreResult = RearScreenShizukuBridge.restoreSlot(
+                            context = this@MainActivity,
+                            slotId = slotId
+                        )
+                        runOnUiThread { result.success(restoreResult) }
+                    }
+                }
+
                 "exportRearScreenBundle" -> {
                     val preferShizuku = call.argument<Boolean>("preferShizuku") ?: false
                     val manifestXml = call.argument<String>("manifestXml") ?: ""
                     val indexHtml = call.argument<String>("indexHtml") ?: ""
                     val calibrationJson = call.argument<String>("calibrationJson") ?: "{}"
                     val rivAssetBytes = call.argument<ByteArray>("rivAssetBytes")
+                    val slotId = call.argument<String>("slotId")
                     ioExecutor.execute {
                         val exportResult = RearScreenPackageExporter.export(
                             context = this@MainActivity,
@@ -198,14 +228,22 @@ class MainActivity : FlutterActivity() {
                             manifestXml = manifestXml,
                             indexHtml = indexHtml,
                             calibrationJson = calibrationJson,
-                            rivAssetBytes = rivAssetBytes
+                            rivAssetBytes = rivAssetBytes,
+                            slotId = slotId
                         )
                         runOnUiThread { result.success(exportResult) }
                     }
                 }
 
                 "openRearScreenSettings" -> {
-                    result.success(RearScreenPackageExporter.openRearScreenSettings(this))
+                    val preferAiWallpaperList =
+                        call.argument<Boolean>("preferAiWallpaperList") ?: false
+                    result.success(
+                        RearScreenPackageExporter.openRearScreenSettings(
+                            context = this,
+                            preferAiWallpaperList = preferAiWallpaperList
+                        )
+                    )
                 }
 
                 "saveBridgeCredentials" -> {
@@ -478,6 +516,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        RearScreenShizukuBridge.cleanup()
         rearActionReceiver?.let {
             try {
                 unregisterReceiver(it)

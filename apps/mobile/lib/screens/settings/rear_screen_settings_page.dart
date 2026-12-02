@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../protocol/models.dart';
 import '../../services/haptic_director.dart';
@@ -12,7 +14,7 @@ import '../../theme/direction_a_theme.dart';
 import '../../widgets/pet_stage_view.dart';
 import 'settings_widgets.dart';
 
-// 二级设置页：小米妙享背屏（1:1 预览、机型校准、折叠位置微调与双通道部署）
+// 二级设置页：小米妙享背屏（1:1 预览、机型校准、位置微调与一步应用流程）
 class RearScreenSettingsPage extends StatefulWidget {
   const RearScreenSettingsPage({
     super.key,
@@ -25,36 +27,512 @@ class RearScreenSettingsPage extends StatefulWidget {
   State<RearScreenSettingsPage> createState() => _RearScreenSettingsPageState();
 }
 
-class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
+class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
+    with WidgetsBindingObserver {
   bool _offsetExpanded = false;
-  bool _exporting = false;
+  bool _busy = false;
+  bool _loadingStatus = false;
+  bool _justAppliedViaShizuku = false;
+  RearScreenDeployStatus _status = RearScreenDeployStatus.fallbackManual;
+  String? _selectedSlotId;
   RearScreenExportResult? _lastExport;
+  ({bool ok, String message})? _restoreFeedback;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadDeployStatus());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // 从 Shizuku 或小米妙享背屏设置返回后自动静默刷新就绪态与槽位列表
+      unawaited(_loadDeployStatus(silent: true));
+    }
+  }
 
   String _clockNow() {
     final now = DateTime.now();
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  Future<RearScreenDeployStatus> _fetchStatus(SettingsViewData data) {
+    final loader = data.onLoadRearScreenStatus ??
+        NativeBridge.instance.getRearScreenDeployStatus;
+    return loader();
+  }
+
+  Future<void> _loadDeployStatus({bool silent = false}) async {
+    if (_loadingStatus) return;
+    if (!silent && mounted) {
+      setState(() => _loadingStatus = true);
+    } else {
+      _loadingStatus = true;
+    }
+    try {
+      final status = await _fetchStatus(widget.dataListenable.value);
+      if (!mounted) return;
+      setState(() {
+        _loadingStatus = false;
+        _status = status;
+        _selectedSlotId = _resolveSlotId(status, _selectedSlotId);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingStatus = false);
+    }
+  }
+
+  String? _resolveSlotId(RearScreenDeployStatus status, String? currentId) {
+    if (status.slots.isEmpty) return null;
+    if (currentId != null &&
+        status.slots.any((slot) => slot.slotId == currentId)) {
+      return currentId;
+    }
+    if (status.defaultSlotId != null &&
+        status.slots.any((slot) => slot.slotId == status.defaultSlotId)) {
+      return status.defaultSlotId;
+    }
+    return status.slots.first.slotId;
+  }
+
+  RearScreenSlotInfo? get _selectedSlot {
+    final id = _selectedSlotId;
+    if (id != null) {
+      for (final slot in _status.slots) {
+        if (slot.slotId == id) return slot;
+      }
+    }
+    return _status.slots.isEmpty ? null : _status.slots.first;
+  }
+
   Future<void> _triggerExport(
     SettingsViewData data, {
     required bool preferShizuku,
   }) async {
-    if (_exporting) return;
-    setState(() => _exporting = true);
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _restoreFeedback = null;
+    });
     final res = await data.onExportRearScreen(
       data.snapshot.calibration,
       preferShizuku: preferShizuku,
+      slotId: preferShizuku ? _selectedSlot?.slotId : null,
     );
     if (!mounted) return;
     setState(() {
-      _exporting = false;
+      _busy = false;
       _lastExport = res;
+      _justAppliedViaShizuku = preferShizuku && res.success;
     });
     HapticDirector.instance.play(
       res.success ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
     );
     SoundDirector.instance.play(
       res.success ? PetSoundCue.careClean : PetSoundCue.decisionDeny,
+    );
+    if (preferShizuku && res.success) {
+      unawaited(_loadDeployStatus(silent: true));
+    }
+  }
+
+  Future<void> _requestShizukuPermission(SettingsViewData data) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _restoreFeedback = null;
+    });
+    try {
+      final requester = data.onRequestShizukuPermission ??
+          NativeBridge.instance.requestShizukuPermission;
+      final nextStatus = await requester();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = nextStatus;
+        _selectedSlotId = _resolveSlotId(nextStatus, _selectedSlotId);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openShizukuApp(SettingsViewData data) async {
+    final opener =
+        data.onOpenShizukuApp ?? NativeBridge.instance.openShizukuApp;
+    final ok = await opener();
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('未检测到 Shizuku 应用，请先安装或使用手动导出安装包'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openRearScreenSettings(
+    SettingsViewData data, {
+    bool preferAiWallpaperList = false,
+  }) async {
+    final opener = data.onOpenRearScreenSettings ??
+        ({bool preferAiWallpaperList = false}) =>
+            NativeBridge.instance.openRearScreenSettings(
+              preferAiWallpaperList: preferAiWallpaperList,
+            );
+    final ok = await opener(preferAiWallpaperList: preferAiWallpaperList);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('请在小米 17 Pro 真机使用直达妙享背屏设置'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _restoreBackup(SettingsViewData data) async {
+    final slot = _selectedSlot;
+    if (_busy || slot == null || !slot.hasBackup) return;
+    setState(() {
+      _busy = true;
+      _lastExport = null;
+      _restoreFeedback = null;
+    });
+    final restorer =
+        data.onRestoreRearScreenSlot ?? NativeBridge.instance.restoreRearScreenSlot;
+    final res = await restorer(slot.slotId);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _justAppliedViaShizuku = false;
+      _restoreFeedback = (ok: res.ok, message: res.message);
+    });
+    HapticDirector.instance.play(
+      res.ok ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
+    );
+    if (res.ok) {
+      unawaited(_loadDeployStatus(silent: true));
+    }
+  }
+
+  Future<void> _copyTargetPath() async {
+    await Clipboard.setData(ClipboardData(text: _status.targetDirPath));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('已复制目标目录路径'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  ({String text, Color dotColor}) _statusLine() {
+    switch (_status.shizukuState) {
+      case 'ready':
+        if (_status.slots.isEmpty) {
+          return (
+            text: 'Shizuku 已就绪 · 需先生成 1 张系统 AI 壁纸',
+            dotColor: DirectionATokens.warmAmber,
+          );
+        }
+        return (
+          text: 'Shizuku 已就绪 · 检测到 ${_status.slots.length} 个 AI 壁纸槽位',
+          dotColor: DirectionATokens.warmAmber,
+        );
+      case 'unauthorized':
+        return (
+          text: 'Shizuku 运行中 · 待授权',
+          dotColor: DirectionATokens.warmAmber,
+        );
+      case 'not_running':
+        return (
+          text: 'Shizuku 已安装 · 未启动',
+          dotColor: DirectionATokens.mutedStone,
+        );
+      default:
+        return (
+          text: '免 Root 导出模式（支持 Shizuku 一键写入）',
+          dotColor: DirectionATokens.mutedStone,
+        );
+    }
+  }
+
+  Widget _buildPrimaryActionButton(SettingsViewData data) {
+    final slot = _selectedSlot;
+    late final String label;
+    late final VoidCallback? onPressed;
+    final bool useWarmAmber = _justAppliedViaShizuku;
+    bool bindManualExportKey = false;
+
+    if (_justAppliedViaShizuku) {
+      label = '前往妙享背屏点应用';
+      onPressed = _busy
+          ? null
+          : () => _openRearScreenSettings(data, preferAiWallpaperList: false);
+    } else {
+      switch (_status.shizukuState) {
+        case 'ready':
+          if (slot != null) {
+            label = _busy
+                ? '写入中…'
+                : (slot.needsRepair ? '修复并写入背屏' : '一键写入背屏');
+            onPressed = _busy
+                ? null
+                : () => _triggerExport(data, preferShizuku: true);
+          } else {
+            label = '前往生成 AI 壁纸';
+            onPressed = _busy
+                ? null
+                : () => _openRearScreenSettings(
+                      data,
+                      preferAiWallpaperList: true,
+                    );
+          }
+          break;
+        case 'unauthorized':
+          label = _busy ? '授权中…' : '授权 Shizuku';
+          onPressed = _busy ? null : () => _requestShizukuPermission(data);
+          break;
+        case 'not_running':
+          label = '打开 Shizuku 启动';
+          onPressed = _busy ? null : () => _openShizukuApp(data);
+          break;
+        default:
+          label = _busy ? '打包中…' : '导出背屏安装包';
+          onPressed =
+              _busy ? null : () => _triggerExport(data, preferShizuku: false);
+          bindManualExportKey = true;
+          break;
+      }
+    }
+
+    final button = FilledButton(
+      key: const ValueKey('rear_primary_action_button'),
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: useWarmAmber
+            ? DirectionATokens.warmAmber
+            : DirectionATokens.graphiteInk,
+        foregroundColor: Colors.white,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        minimumSize: const Size(double.infinity, 44),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+
+    if (bindManualExportKey) {
+      return KeyedSubtree(
+        key: const ValueKey('rear_export_bundle_button'),
+        child: button,
+      );
+    }
+    return button;
+  }
+
+  Widget _buildSecondaryActionRow(SettingsViewData data) {
+    final slot = _selectedSlot;
+    final isShizukuMode = _status.shizukuState != 'not_installed';
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 2,
+      children: [
+        if (isShizukuMode)
+          TextButton(
+            key: const ValueKey('rear_export_bundle_button'),
+            onPressed:
+                _busy ? null : () => _triggerExport(data, preferShizuku: false),
+            style: TextButton.styleFrom(
+              foregroundColor: DirectionATokens.charcoalSub,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('手动导出', style: TextStyle(fontSize: 12)),
+          ),
+        TextButton(
+          key: const ValueKey('rear_open_settings_button'),
+          onPressed: _busy ? null : () => _openRearScreenSettings(data),
+          style: TextButton.styleFrom(
+            foregroundColor: DirectionATokens.charcoalSub,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('系统背屏设置', style: TextStyle(fontSize: 12)),
+        ),
+        if (isShizukuMode && slot != null && slot.hasBackup)
+          TextButton(
+            key: const ValueKey('rear_restore_backup_button'),
+            onPressed: _busy ? null : () => _restoreBackup(data),
+            style: TextButton.styleFrom(
+              foregroundColor: DirectionATokens.mutedStone,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('还原原壁纸', style: TextStyle(fontSize: 12)),
+          ),
+        if (!isShizukuMode)
+          TextButton(
+            key: const ValueKey('rear_recheck_shizuku_button'),
+            onPressed: _busy ? null : () => _loadDeployStatus(),
+            style: TextButton.styleFrom(
+              foregroundColor: DirectionATokens.mutedStone,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('重新检测 Shizuku', style: TextStyle(fontSize: 12)),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFeedbackBanner(SettingsViewData data) {
+    if (_restoreFeedback != null) {
+      final feedback = _restoreFeedback!;
+      return Container(
+        key: const ValueKey('rear_feedback_box'),
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: feedback.ok
+              ? DirectionATokens.warmAmberSoft
+              : DirectionATokens.dangerSoft,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          feedback.message,
+          style: TextStyle(
+            fontSize: 12,
+            color: feedback.ok
+                ? DirectionATokens.graphiteInk
+                : DirectionATokens.dangerCrimson,
+            height: 1.45,
+          ),
+        ),
+      );
+    }
+
+    final export = _lastExport;
+    if (export == null) return const SizedBox.shrink();
+
+    final isShizukuSuccess =
+        export.success && export.channel.startsWith('shizuku');
+    final isManualSuccess = export.success && !isShizukuSuccess;
+
+    return Container(
+      key: const ValueKey('rear_feedback_box'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: export.success
+            ? DirectionATokens.warmAmberSoft
+            : DirectionATokens.dangerSoft,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            export.message,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: export.success
+                  ? DirectionATokens.graphiteInk
+                  : DirectionATokens.dangerCrimson,
+              height: 1.45,
+            ),
+          ),
+          if (isShizukuSuccess) ...[
+            const SizedBox(height: 4),
+            const Text(
+              '在系统页点选对应 AI 壁纸并点应用；若当前已启用该壁纸提示应用失败，先切其他壁纸再切回即可。',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: DirectionATokens.charcoalSub,
+                height: 1.45,
+              ),
+            ),
+          ],
+          if (isManualSuccess) ...[
+            const SizedBox(height: 6),
+            const Text(
+              '1. 在系统「妙享背屏 -> AI 动态壁纸」生成 1 张壁纸\n'
+              '2. 将 Download/PocketPet/rearscreen/rearscreen.zip 重命名为 rearscreen 覆盖至槽位目录\n'
+              '3. 返回妙享背屏选中应用（若原壁纸使用中提示失败，先切其他壁纸再切回）',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: DirectionATokens.charcoalSub,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('rear_copy_target_path_button'),
+                  onPressed: _copyTargetPath,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: DirectionATokens.graphiteInk,
+                    side: const BorderSide(color: DirectionATokens.subtleLine),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('复制目标路径', style: TextStyle(fontSize: 11.5)),
+                ),
+                OutlinedButton(
+                  onPressed: () => _openRearScreenSettings(data),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: DirectionATokens.charcoalSub,
+                    side: const BorderSide(color: DirectionATokens.subtleLine),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('前往妙享背屏', style: TextStyle(fontSize: 11.5)),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -67,6 +545,8 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
         final offsetSummary = (cal.offsetX == 0 && cal.offsetY == 0)
             ? '默认居中'
             : '${cal.offsetX >= 0 ? '+' : ''}${cal.offsetX}, ${cal.offsetY >= 0 ? '+' : ''}${cal.offsetY} px';
+        final statusLine = _statusLine();
+        final activeSlot = _selectedSlot;
 
         return SettingsSubpageScaffold(
           title: '小米妙享背屏',
@@ -105,11 +585,16 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
                           child: SettingsPresetChip(
                             label: '17 Pro',
                             selected: cal.preset == 'mi17pro',
-                            onTap: () => data.onUpdateCalibration(
-                              RearScreenCalibration.mi17Pro.copyWith(
-                                aodEnabled: cal.aodEnabled,
-                              ),
-                            ),
+                            onTap: () {
+                              if (_justAppliedViaShizuku) {
+                                setState(() => _justAppliedViaShizuku = false);
+                              }
+                              data.onUpdateCalibration(
+                                RearScreenCalibration.mi17Pro.copyWith(
+                                  aodEnabled: cal.aodEnabled,
+                                ),
+                              );
+                            },
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -117,11 +602,16 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
                           child: SettingsPresetChip(
                             label: '17 Pro Max',
                             selected: cal.preset == 'mi17promax',
-                            onTap: () => data.onUpdateCalibration(
-                              RearScreenCalibration.mi17ProMax.copyWith(
-                                aodEnabled: cal.aodEnabled,
-                              ),
-                            ),
+                            onTap: () {
+                              if (_justAppliedViaShizuku) {
+                                setState(() => _justAppliedViaShizuku = false);
+                              }
+                              data.onUpdateCalibration(
+                                RearScreenCalibration.mi17ProMax.copyWith(
+                                  aodEnabled: cal.aodEnabled,
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -131,9 +621,14 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
                       title: '息屏显示（AOD）',
                       subtitle: '纯黑极简线稿，亮灭屏自动防烧屏位移',
                       value: cal.aodEnabled,
-                      onChanged: (enabled) => data.onUpdateCalibration(
-                        cal.copyWith(aodEnabled: enabled),
-                      ),
+                      onChanged: (enabled) {
+                        if (_justAppliedViaShizuku) {
+                          setState(() => _justAppliedViaShizuku = false);
+                        }
+                        data.onUpdateCalibration(
+                          cal.copyWith(aodEnabled: enabled),
+                        );
+                      },
                     ),
                     const SettingsDivider(),
                     InkWell(
@@ -179,14 +674,22 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
                       _OffsetSlider(
                         label: '左右微调',
                         value: cal.offsetX,
-                        onChanged: (v) =>
-                            data.onUpdateCalibration(cal.copyWith(offsetX: v)),
+                        onChanged: (v) {
+                          if (_justAppliedViaShizuku) {
+                            setState(() => _justAppliedViaShizuku = false);
+                          }
+                          data.onUpdateCalibration(cal.copyWith(offsetX: v));
+                        },
                       ),
                       _OffsetSlider(
                         label: '上下微调',
                         value: cal.offsetY,
-                        onChanged: (v) =>
-                            data.onUpdateCalibration(cal.copyWith(offsetY: v)),
+                        onChanged: (v) {
+                          if (_justAppliedViaShizuku) {
+                            setState(() => _justAppliedViaShizuku = false);
+                          }
+                          data.onUpdateCalibration(cal.copyWith(offsetY: v));
+                        },
                       ),
                     ],
                   ],
@@ -194,166 +697,88 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
               ),
 
               const SizedBox(height: 18),
-              const SettingsGroupHeader('部署到背屏'),
+              const SettingsGroupHeader('应用到背屏'),
               const SizedBox(height: 8),
               SettingsCard(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      data.capabilities.hasShizukuInstalled
-                          ? '已检测到 Shizuku，支持免 Root 一键写入背屏主题；也可导出安装文件手动应用。'
-                          : '支持免 Root 导出安装文件，或通过 Shizuku 一键写入。校准调整会自动实时同步。',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: DirectionATokens.mutedStone,
-                        height: 1.45,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
                     Row(
                       children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: statusLine.dotColor,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
-                          child: OutlinedButton(
-                            key: const ValueKey('rear_export_bundle_button'),
-                            onPressed: _exporting
-                                ? null
-                                : () => _triggerExport(
-                                      data,
-                                      preferShizuku: false,
-                                    ),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: DirectionATokens.graphiteInk,
-                              side: const BorderSide(
-                                color: DirectionATokens.subtleLine,
-                              ),
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(0, 42),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _exporting ? '打包中…' : '导出安装文件',
-                                maxLines: 1,
-                                softWrap: false,
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
+                          child: Text(
+                            statusLine.text,
+                            key: const ValueKey('rear_status_line_text'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: DirectionATokens.graphiteInk,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton(
-                            key: const ValueKey('rear_shizuku_write_button'),
-                            onPressed: _exporting
-                                ? null
-                                : () => _triggerExport(
-                                      data,
-                                      preferShizuku: true,
-                                    ),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: DirectionATokens.graphiteInk,
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(0, 42),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                data.capabilities.hasShizukuInstalled
-                                    ? 'Shizuku 一键写入'
-                                    : '检测 Shizuku 写入',
-                                maxLines: 1,
-                                softWrap: false,
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
-                            ),
+                        IconButton(
+                          key: const ValueKey('rear_status_refresh_button'),
+                          onPressed:
+                              _loadingStatus ? null : () => _loadDeployStatus(),
+                          tooltip: '刷新状态',
+                          icon: Icon(
+                            Icons.refresh_rounded,
+                            size: 17,
+                            color: _loadingStatus
+                                ? DirectionATokens.subtleLine
+                                : DirectionATokens.mutedStone,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 28,
+                            height: 28,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final ok =
-                            await NativeBridge.instance.openRearScreenSettings();
-                        if (!context.mounted) return;
-                        if (!ok) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('请在小米 17 Pro 真机使用直达妙享背屏设置'),
-                              duration: Duration(seconds: 2),
+                    if (_status.slots.length > 1) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        key: const ValueKey('rear_slot_selector'),
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (var i = 0; i < _status.slots.length; i++)
+                            _SlotChip(
+                              index: i + 1,
+                              slot: _status.slots[i],
+                              selected: activeSlot?.slotId ==
+                                  _status.slots[i].slotId,
+                              onTap: () {
+                                setState(() {
+                                  _selectedSlotId = _status.slots[i].slotId;
+                                  _justAppliedViaShizuku = false;
+                                  _restoreFeedback = null;
+                                });
+                              },
                             ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                      label: const Text(
-                        '前往系统妙享背屏设置',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5),
+                        ],
                       ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: DirectionATokens.charcoalSub,
-                        side: const BorderSide(
-                          color: DirectionATokens.subtleLine,
-                        ),
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        minimumSize: const Size(0, 42),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                    ),
-                    if (_lastExport != null) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: _lastExport!.success
-                              ? DirectionATokens.warmAmberSoft
-                              : DirectionATokens.dangerSoft,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _lastExport!.message,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: DirectionATokens.graphiteInk,
-                                height: 1.45,
-                              ),
-                            ),
-                            if (_lastExport!.outputPath.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                '输出目录：${_lastExport!.outputPath}',
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 11,
-                                  color: DirectionATokens.mutedStone,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    _buildPrimaryActionButton(data),
+                    const SizedBox(height: 4),
+                    _buildSecondaryActionRow(data),
+                    if (_lastExport != null || _restoreFeedback != null) ...[
+                      const SizedBox(height: 10),
+                      _buildFeedbackBanner(data),
                     ],
                   ],
                 ),
@@ -362,6 +787,51 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SlotChip extends StatelessWidget {
+  const _SlotChip({
+    required this.index,
+    required this.slot,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final int index;
+  final RearScreenSlotInfo slot;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final suffix = slot.needsRepair
+        ? ' · 需修复'
+        : (slot.hasPocketPet ? ' · 当前' : '');
+    final label = '槽位$index (${slot.shortLabel})$suffix';
+    return ChoiceChip(
+      key: ValueKey('rear_slot_chip_${slot.slotId}'),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          color: selected
+              ? Colors.white
+              : (slot.needsRepair
+                  ? DirectionATokens.dangerCrimson
+                  : DirectionATokens.charcoalSub),
+        ),
+      ),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      selectedColor: DirectionATokens.graphiteInk,
+      backgroundColor: DirectionATokens.warmMist.withValues(alpha: 0.6),
+      side: BorderSide.none,
+      shape: const StadiumBorder(),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
   }
 }

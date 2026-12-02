@@ -7,7 +7,7 @@
 | 模块 | 当前已落地实现 | 规划/可选扩展 |
 | :--- | :--- | :--- |
 | **主屏 App（`apps/mobile`）** | **Flutter 3.38+（Dart）** + `sqflite`（WAL 模式 SQLite）+ `dart:io` HTTP/WS + 原生 `MethodChannel`（零多余重型三方依赖） | 后续按需评估引入 Riverpod / Drift / GoRouter |
-| **Android 极薄原生层** | Kotlin：`PocketPetContentProvider` + `HardwareActionDispatcher` + `LinearHapticPlayer` + `LocalNotificationScheduler` + `RearScreenPackageExporter`（MediaStore 导出标准 ZIP + Shizuku 检测） | 接入 Shizuku Binder 自动覆写通道 |
+| **Android 极薄原生层** | Kotlin：`PocketPetContentProvider` + `HardwareActionDispatcher` + `LinearHapticPlayer` + `LocalNotificationScheduler` + `RearScreenPackageExporter`（Shizuku AIDL 原位无损写入/自愈/备份还原 + MediaStore 兼容包导出） | 持续适配 HyperOS 后续系统更新 |
 | **iOS 极薄原生层** | Swift：App Group 快照同步 + Keychain 安全存 Token + Deep Link（`pocketpet://`）+ `SFSpeechRecognizer` / `AVSpeechSynthesizer` + Taptic Engine | 新增 WidgetKit / Live Activities Extension Target |
 | **宠物渲染与动画管线** | 主屏：7 态 3D 棚拍透明陶瓷主体 PNG + 动态五官 `CustomPainter` + 3D 配饰贴合；背屏：834 行轻量 SVG 矢量渲染器（`CeramicSvgPetRenderer`） | 已预留 `PetStateMachine` Inputs 契约与 `pnpm import:riv` 校验脚本，终稿 `pet.riv` 就绪后引入 `rive` / `@rive-app/canvas` |
 | **小米背屏模块（`apps/rearscreen`）** | **TypeScript + Vite + `vite-plugin-singlefile`** + 原生 DOM/SVG；构建期自动切换 `entry-prod.ts`（零模拟器代码进入真机单文件包），开发期使用 `entry-sim.ts` 1:1 模拟器 | 真机 MAML WebView WASM 帧率与内存实测 |

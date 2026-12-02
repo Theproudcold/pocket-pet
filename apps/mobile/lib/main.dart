@@ -2046,10 +2046,11 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         onToggleIosLiveActivity: _handleToggleIosLiveActivity,
         onToggleHaptics: _handleToggleHaptics,
         onToggleMacBridge: _handleToggleMacBridge,
-        onExportRearScreen: (cal, {required preferShizuku}) =>
+        onExportRearScreen: (cal, {required preferShizuku, slotId}) =>
             _repository.exportRearScreenPackage(
               cal,
               preferShizuku: preferShizuku,
+              slotId: slotId,
             ),
         isDesktopMode: _isDesktopHost,
         macBridgeConfig: _bridgeConfig,
@@ -4581,10 +4582,11 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
               });
             }
           },
-          onExportRearScreen: (cal, {required preferShizuku}) =>
+          onExportRearScreen: (cal, {required preferShizuku, slotId}) =>
               _repository.exportRearScreenPackage(
                 cal,
                 preferShizuku: preferShizuku,
+                slotId: slotId,
               ),
         ),
       ],

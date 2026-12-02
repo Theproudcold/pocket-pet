@@ -33,6 +33,11 @@ class SettingsViewData {
     this.onToggleRandomActions,
     required this.onToggleMacBridge,
     required this.onExportRearScreen,
+    this.onLoadRearScreenStatus,
+    this.onRequestShizukuPermission,
+    this.onOpenShizukuApp,
+    this.onOpenRearScreenSettings,
+    this.onRestoreRearScreenSlot,
     this.macBridgeConfig,
     this.macBridgeConnectionState = MacBridgeConnectionState.disconnected,
     this.macBridgeError,
@@ -102,7 +107,16 @@ class SettingsViewData {
   final Future<RearScreenExportResult> Function(
     RearScreenCalibration calibration, {
     required bool preferShizuku,
+    String? slotId,
   }) onExportRearScreen;
+  final Future<RearScreenDeployStatus> Function()? onLoadRearScreenStatus;
+  final Future<RearScreenDeployStatus> Function()? onRequestShizukuPermission;
+  final Future<bool> Function()? onOpenShizukuApp;
+  final Future<bool> Function({bool preferAiWallpaperList})?
+      onOpenRearScreenSettings;
+  final Future<({bool ok, String message, String? errorCode})> Function(
+    String slotId,
+  )? onRestoreRearScreenSlot;
   final MacBridgeConfig? macBridgeConfig;
   final MacBridgeConnectionState macBridgeConnectionState;
   final String? macBridgeError;

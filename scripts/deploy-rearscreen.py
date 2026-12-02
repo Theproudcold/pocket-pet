@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BACKUP_DIR = ROOT / ".cache" / "rearscreen-backup"
 MAML_BASE = "/sdcard/Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml"
+SLOT_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def run(cmd: list[str], capture: bool = False) -> str:
@@ -47,18 +49,46 @@ def detect_device(explicit_serial: str | None) -> str:
     return devices[0]
 
 
-def detect_ai_slot(serial: str) -> str:
+def detect_ai_slot(serial: str, explicit_slot: str | None = None) -> str:
+    if explicit_slot:
+        slot = explicit_slot.strip()
+        if not SLOT_ID_RE.fullmatch(slot) or slot in (".", ".."):
+            sys.exit(f"非法槽位 ID：{explicit_slot}")
+        return f"{MAML_BASE}/{slot}/rearscreen"
     out = run(
-        ["adb", "-s", serial, "shell", f"ls -1 {MAML_BASE} 2>/dev/null || true"],
+        ["adb", "-s", serial, "shell", f"ls -1t {MAML_BASE} 2>/dev/null || true"],
         capture=True,
     )
-    slots = [line.strip() for line in out.splitlines() if line.strip()]
+    slots = [
+        line.strip()
+        for line in out.splitlines()
+        if line.strip() and SLOT_ID_RE.fullmatch(line.strip()) and line.strip() not in (".", "..")
+    ]
     if not slots:
         sys.exit(
             f"未找到 AI 壁纸槽位（{MAML_BASE} 为空）。\n"
             "请先在手机「设置 → 妙享背屏 → AI 动态壁纸」生成任意一张 AI 壁纸。"
         )
     return f"{MAML_BASE}/{slots[0]}/rearscreen"
+
+
+def validate_original_zip(orig_zip: Path) -> None:
+    try:
+        with zipfile.ZipFile(orig_zip, "r") as zin:
+            names = set(zin.namelist())
+            if "var_config.xml" not in names:
+                sys.exit(
+                    f"原始备份包缺少 var_config.xml：{orig_zip}\n"
+                    "该槽位可能已被旧版损坏，请用手机端 App「一键写入背屏」自动修复，或删掉异常备份并在手机重新生成 AI 壁纸。"
+                )
+            var_config = zin.read("var_config.xml").decode("utf-8", errors="replace")
+            if "<WidgetConfig" not in var_config:
+                sys.exit(
+                    f"原始备份包 var_config.xml 缺少 <WidgetConfig>（旧版坏包结构）：{orig_zip}\n"
+                    "请先删除该缓存备份或在手机 App 内直接一键修复写入。"
+                )
+    except zipfile.BadZipFile:
+        sys.exit(f"原始备份包不是合法 ZIP：{orig_zip}")
 
 
 def pack_rearscreen_zip(
@@ -119,13 +149,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Pocket Pet 小米 17 Pro 背屏一键部署工具")
     parser.add_argument("--mode", choices=["offline", "dev-hot"], default="offline")
     parser.add_argument("--serial", default=None)
+    parser.add_argument("--slot", default=None, help="显式指定 .ai_wallpaper/maml/<slotId>")
     parser.add_argument("--width", type=int, default=904)
     parser.add_argument("--height", type=int, default=572)
     parser.add_argument("--no-open", action="store_true", help="推送后不自动拉起手机背屏设置页")
     args = parser.parse_args()
 
     serial = detect_device(args.serial)
-    remote_target = detect_ai_slot(serial)
+    remote_target = detect_ai_slot(serial, args.slot)
     slot_id = remote_target.split("/")[-2]
 
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -134,6 +165,7 @@ def main() -> None:
         # 优先复用已有真机原始备份，否则从手机拉取当前包备份
         print(f"[PocketPet] 备份原始槽位包 -> {backup_zip}")
         run(["adb", "-s", serial, "pull", remote_target, str(backup_zip)])
+    validate_original_zip(backup_zip)
 
     if args.mode == "dev-hot":
         manifest_path = ROOT / "apps/rearscreen/maml/manifest.dev.xml"

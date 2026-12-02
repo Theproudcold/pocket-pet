@@ -857,7 +857,7 @@ void main() {
           onToggleIosLiveActivity: (_) {},
           onToggleHaptics: (_) {},
           onToggleMacBridge: () {},
-          onExportRearScreen: (_, {required preferShizuku}) async =>
+          onExportRearScreen: (_, {required preferShizuku, slotId}) async =>
               const RearScreenExportResult(
             success: false,
             channel: 'unsupported',
@@ -2211,7 +2211,7 @@ void main() {
             onToggleIosLiveActivity: (_) {},
             onToggleHaptics: (_) {},
             onToggleMacBridge: () {},
-            onExportRearScreen: (_, {required preferShizuku}) async =>
+            onExportRearScreen: (_, {required preferShizuku, slotId}) async =>
                 const RearScreenExportResult(
               success: false,
               channel: 'unsupported',

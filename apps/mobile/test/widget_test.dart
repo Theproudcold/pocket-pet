@@ -399,20 +399,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);
 
-    // 校验导出与 Shizuku 双按钮单行等高，不被挤成两行
+    // 校验背屏页收敛为单一主按钮与次要系统设置入口，无冗余换行溢出
     await tester.ensureVisible(
-      find.byKey(const ValueKey('rear_export_bundle_button')),
+      find.byKey(const ValueKey('rear_primary_action_button')),
     );
     await tester.pump();
-    final exportBtn = tester.getSize(
-      find.byKey(const ValueKey('rear_export_bundle_button')),
+    final primaryBtn = tester.getSize(
+      find.byKey(const ValueKey('rear_primary_action_button')),
     );
-    final shizukuBtn = tester.getSize(
-      find.byKey(const ValueKey('rear_shizuku_write_button')),
+    final openSettingsBtn = tester.getSize(
+      find.byKey(const ValueKey('rear_open_settings_button')),
     );
+    expect(primaryBtn.height, inInclusiveRange(40.0, 52.0));
+    expect(openSettingsBtn.height, lessThanOrEqualTo(44.0));
     expect(
-      (exportBtn.height - shizukuBtn.height).abs(),
-      lessThanOrEqualTo(2.0),
+      find.byKey(const ValueKey('rear_export_bundle_button')),
+      findsOneWidget,
     );
     await tester.tap(find.byKey(const ValueKey('settings_subpage_back')));
     await tester.pump();

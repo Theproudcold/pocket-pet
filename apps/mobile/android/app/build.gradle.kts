@@ -55,6 +55,10 @@ android {
         versionName = flutter.versionName
     }
 
+    buildFeatures {
+        aidl = true
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -68,6 +72,10 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -79,6 +87,11 @@ android {
 }
 
 dependencies {
+    // Shizuku 免 Root 通道：用于按需直接读写小米主题管理器背屏槽位
+    val shizukuVersion = "13.1.5"
+    implementation("dev.rikka.shizuku:api:$shizukuVersion")
+    implementation("dev.rikka.shizuku:provider:$shizukuVersion")
+
     // 可选接入小米穿戴互联 SDK（xms-wearable-lib*.aar）：
     // 存在 AAR 时自动编入 APK 启用 XmsInterconnectTransport；缺失时零报错自动降级为 StubBandTransport。
     val xmsWearableAars = fileTree("libs") {

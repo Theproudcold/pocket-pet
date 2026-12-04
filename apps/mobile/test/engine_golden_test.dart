@@ -206,5 +206,31 @@ void main() {
       );
       expect(canonicalPetSyncKey(base), canonicalPetSyncKey(adjusted));
     });
+
+    test('RearScreenCalibration styleMode 支持全量往返并兼容缺失/未知旧存档', () {
+      final legacyJson = RearScreenCalibration.mi17Pro.toJson()
+        ..remove('styleMode');
+      expect(
+        RearScreenCalibration.fromJson(legacyJson).styleMode,
+        RearScreenStyleMode.editorial,
+      );
+
+      final unknownJson = {
+        ...RearScreenCalibration.mi17ProMax.toJson(),
+        'styleMode': 'future_unknown_mode',
+      };
+      expect(
+        RearScreenCalibration.fromJson(unknownJson).styleMode,
+        RearScreenStyleMode.editorial,
+      );
+
+      for (final mode in RearScreenStyleMode.values) {
+        final encoded =
+            RearScreenCalibration.mi17Pro.copyWith(styleMode: mode).toJson();
+        expect(encoded['styleMode'], mode.wireValue);
+        final decoded = RearScreenCalibration.fromJson(encoded);
+        expect(decoded.styleMode, mode);
+      }
+    });
   });
 }

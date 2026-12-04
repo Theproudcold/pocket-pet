@@ -1,6 +1,8 @@
 import {
   ASCENSION_TIER_LABELS,
   EVOLUTION_PATH_LABELS,
+  REAR_SCREEN_STYLE_LABELS,
+  REAR_SCREEN_STYLE_MODES,
   type EvolutionPath,
   type PetStage,
   type PocketPetSnapshot,
@@ -21,6 +23,7 @@ import {
   setRearSoundEnabled,
   triggerRearSound,
 } from '../sound.js';
+import { resolveRearStyleMode } from '../stage/styleModes.js';
 
 const STAGE_LABELS: Record<PetStage, string> = {
   egg: '暖釉瓷蛋',
@@ -151,8 +154,12 @@ export function createSimulatorSidebarController(
     return `
       <aside class="sim-sidebar">
         <div class="sim-section">
-          <h3>画布与机型预设</h3>
+          <h3>画布、样式与机型预设</h3>
           <div class="btn-grid">
+            ${REAR_SCREEN_STYLE_MODES.map(
+              (mode) =>
+                `<button class="sim-btn ${resolveRearStyleMode(snapshot.calibration.styleMode) === mode ? 'active' : ''}" data-sim="style-${mode}">${REAR_SCREEN_STYLE_LABELS[mode]}</button>`,
+            ).join('')}
             <button class="sim-btn ${snapshot.calibration.preset === 'mi17pro' ? 'active' : ''}" data-sim="preset-17pro">17 Pro (904×572)</button>
             <button class="sim-btn ${snapshot.calibration.preset === 'mi17promax' ? 'active' : ''}" data-sim="preset-17promax">17 Pro Max (976×596)</button>
             <button class="sim-btn ${hooks.getShowCutout() ? 'active' : ''}" data-sim="toggle-cutout">双摄遮罩</button>
@@ -294,6 +301,12 @@ export function createSimulatorSidebarController(
         break;
       case 'preset-17promax':
         simBridge.setDevicePreset('mi17promax');
+        break;
+      case 'style-editorial':
+      case 'style-zen':
+      case 'style-companion':
+      case 'style-flip':
+        simBridge.setStyleMode(resolveRearStyleMode(sim.replace('style-', '')));
         break;
       case 'toggle-cutout':
         hooks.setShowCutout(!hooks.getShowCutout());

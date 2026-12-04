@@ -606,6 +606,25 @@ export interface AgentBridgeStatus {
   updatedAt: number;
 }
 
+/** 小米妙享背屏视觉样式模式 */
+export type RearScreenStyleMode = 'editorial' | 'zen' | 'companion' | 'flip';
+
+export const DEFAULT_REAR_SCREEN_STYLE_MODE: RearScreenStyleMode = 'editorial';
+
+export const REAR_SCREEN_STYLE_MODES: readonly RearScreenStyleMode[] = [
+  'editorial',
+  'zen',
+  'companion',
+  'flip',
+] as const;
+
+export const REAR_SCREEN_STYLE_LABELS: Record<RearScreenStyleMode, string> = {
+  editorial: '杂志留白',
+  zen: '极简伴宠',
+  companion: '伴工看板',
+  flip: '翻页时钟',
+};
+
 /** 小米背屏机型与孔位安全区校准参数 */
 export interface RearScreenCalibration {
   preset: 'mi17pro' | 'mi17promax' | 'custom';
@@ -616,6 +635,8 @@ export interface RearScreenCalibration {
   offsetX: number;
   offsetY: number;
   aodEnabled: boolean;
+  /** 背屏视觉样式模式（缺省按 editorial 杂志留白处理，保持旧快照兼容） */
+  styleMode?: RearScreenStyleMode;
 }
 
 /** 内置小米背屏校准预设 */
@@ -629,6 +650,7 @@ export const REAR_SCREEN_PRESETS: Record<'mi17pro' | 'mi17promax', RearScreenCal
     offsetX: 0,
     offsetY: 0,
     aodEnabled: true,
+    styleMode: 'editorial',
   },
   mi17promax: {
     preset: 'mi17promax',
@@ -639,6 +661,7 @@ export const REAR_SCREEN_PRESETS: Record<'mi17pro' | 'mi17promax', RearScreenCal
     offsetX: 0,
     offsetY: 0,
     aodEnabled: true,
+    styleMode: 'editorial',
   },
 };
 

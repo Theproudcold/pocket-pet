@@ -566,22 +566,59 @@ body.maml-mode .rear-bezel {
   to { transform: scaleX(0); }
 }
 
+.pet-slot #petArtMount {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
 .pet-slot svg.pet-figure {
   position: relative;
   z-index: 2;
-  transform-origin: center 72%;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  transform-origin: center 76%;
   will-change: transform;
+}
+
+/* 3D 棚拍陶瓷主体的生病去饱和雾灰态与瓷蛋呼吸微光 */
+.pet-3d-body {
+  image-rendering: auto;
+}
+
+.pet-3d-body.is-sick {
+  filter: saturate(0.28) brightness(0.86) contrast(0.92);
+}
+
+.pet-egg-glow {
+  animation: eggCrackGlow 3.6s ease-in-out infinite;
+}
+
+@keyframes eggCrackGlow {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+
+.rear-canvas.aod-mode .pet-egg-glow,
+.rear-canvas.aod-mode .pet-studio-backlight {
+  display: none;
 }
 
 /* 自然生命感：呼吸、眨眼、双耳微颤、工作呼吸点（纯 CSS 合成层，零 JS 定时器） */
 .pet-breathe {
   animation: petBreathe 3.8s ease-in-out infinite;
-  transform-origin: center 40px;
+  transform-origin: center 44px;
 }
 
 .pet-sick-shiver {
   animation: petSickShiver 1.7s ease-in-out infinite;
-  transform-origin: center 40px;
+  transform-origin: center 44px;
 }
 
 .pet-eyes-blink {
@@ -907,38 +944,57 @@ body.maml-mode .rear-bezel {
   z-index: 6;
 }
 
+.clock-header-row {
+  display: flex;
+  flex-direction: column;
+  align-items: inherit;
+}
+
 .clock-time {
-  font-size: 88px;
+  font-size: 86px;
   font-weight: 300;
-  letter-spacing: -3.5px;
+  letter-spacing: -3px;
   line-height: 0.96;
   color: #f5f3ef;
   font-variant-numeric: tabular-nums;
 }
 
 .rear-canvas.aod-mode .clock-time {
-  color: #706b65;
+  color: #a8a097;
+  font-weight: 200;
 }
 
 .clock-date {
-  margin-top: 14px;
-  font-size: 21px;
+  margin-top: 10px;
+  font-size: 19px;
   color: #8b857e;
   font-weight: 400;
 }
 
 .clock-status {
   margin-top: 6px;
-  font-size: 22px;
+  font-size: 20px;
   color: #dcd6ce;
   font-weight: 400;
   line-height: 1.3;
   word-break: break-word;
 }
 
-.rear-canvas.aod-mode .clock-date,
+.clock-status.muted-quiet {
+  opacity: 0.62;
+  font-size: 14px;
+}
+
+.rear-canvas.aod-mode .clock-date {
+  color: #635d57;
+  letter-spacing: 0.04em;
+}
+
 .rear-canvas.aod-mode .clock-status {
-  color: #55514c;
+  color: #8c847b;
+  font-size: 16px;
+  margin-top: 10px;
+  opacity: 1;
 }
 
 /* 背屏极简图标化四维状态条（常态低存在感，低水位点亮唯一暖琥珀，AOD 自动隐去） */
@@ -1103,35 +1159,61 @@ body.maml-mode .rear-bezel {
 
 /* 常态唯一克制待决策胶囊（收在右栏下方，严格守住 >= 120×76 触控热区红线） */
 .decision-teaser {
-  margin-top: 20px;
+  margin-top: 18px;
   min-width: 196px;
   min-height: 76px;
-  padding: 0 22px;
+  padding: 0 20px;
   border-radius: 38px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
+  border: 1px solid rgba(217, 119, 54, 0.34);
+  background: rgba(28, 25, 22, 0.88);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--text-main);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 500;
   cursor: pointer;
   backdrop-filter: blur(18px);
   z-index: 10;
 }
 
+.decision-teaser.is-danger {
+  border-color: rgba(214, 69, 69, 0.48);
+  background: rgba(34, 20, 20, 0.9);
+}
+
+.decision-teaser-label {
+  max-width: 210px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.decision-teaser-chevron {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: rgba(245, 243, 239, 0.52);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
 .amber-dot {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--accent-amber);
+  box-shadow: 0 0 8px rgba(217, 119, 54, 0.65);
   flex-shrink: 0;
 }
 
 .amber-dot.danger {
   background: var(--danger-crimson);
+  box-shadow: 0 0 8px rgba(214, 69, 69, 0.65);
 }
 
 /* 按需浮出的单层毛玻璃照料胶囊（每个热区 >= 120x76） */
@@ -1142,8 +1224,9 @@ body.maml-mode .rear-bezel {
   bottom: 12px;
   padding: 12px;
   border-radius: 44px;
-  background: rgba(24, 23, 22, 0.84);
-  border: 1px solid var(--glass-border);
+  background: rgba(22, 21, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(22px);
   display: grid;
   grid-template-columns: repeat(4, minmax(120px, 1fr));
@@ -1155,22 +1238,39 @@ body.maml-mode .rear-bezel {
   min-width: 120px;
   min-height: 76px;
   border-radius: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.075);
   color: #f5f3ef;
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 500;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
+}
+
+.care-btn-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.care-btn-icon {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: #f3ae78;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
 }
 
 .care-btn small {
   font-size: 12px;
-  color: #a9a299;
+  color: #9e978e;
 }
 
 .care-btn:active {
@@ -1180,12 +1280,13 @@ body.maml-mode .rear-bezel {
 /* 轻决策审批/多选毛玻璃浮层 */
 .decision-overlay {
   position: absolute;
-  inset: 12px;
-  border-radius: 44px;
-  background: rgba(16, 15, 14, 0.9);
+  inset: 10px;
+  border-radius: 40px;
+  background: rgba(16, 15, 14, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(24px);
-  padding: 28px 30px;
+  padding: 24px 28px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1215,8 +1316,8 @@ body.maml-mode .rear-bezel {
 }
 
 .decision-title {
-  margin: 12px 0 6px;
-  font-size: 28px;
+  margin: 10px 0 6px;
+  font-size: 26px;
   font-weight: 600;
   color: #f5f3ef;
   line-height: 1.25;
@@ -1224,7 +1325,7 @@ body.maml-mode .rear-bezel {
 
 .decision-summary {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   color: #b4ada4;
   line-height: 1.45;
 }
@@ -1232,7 +1333,7 @@ body.maml-mode .rear-bezel {
 .decision-actions {
   display: flex;
   gap: 14px;
-  margin-top: 20px;
+  margin-top: 16px;
 }
 
 .decision-btn {
@@ -1288,8 +1389,8 @@ body.maml-mode .rear-bezel {
 .choice-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .choice-btn {
@@ -1320,8 +1421,9 @@ body.maml-mode .rear-bezel {
   min-height: 76px;
   padding: 16px 24px;
   border-radius: 38px;
-  background: rgba(24, 23, 22, 0.88);
+  background: rgba(24, 23, 22, 0.9);
   border: 1px solid rgba(217, 119, 54, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   backdrop-filter: blur(20px);
   display: flex;
   align-items: center;
@@ -1330,15 +1432,409 @@ body.maml-mode .rear-bezel {
   z-index: 15;
 }
 
+.voice-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d97736;
+  box-shadow: 0 0 8px rgba(217, 119, 54, 0.72);
+  flex-shrink: 0;
+  animation: workDotPulse 2.2s ease-in-out infinite;
+}
+
 .voice-text {
   font-size: 18px;
   color: #f5f3ef;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .voice-route-tag {
   font-size: 13px;
   color: #f3ae78;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ============================================================
+ * 四种方向 A 背屏视觉样式模式（纯黑 OLED 安全区 + 防烧屏 AOD 自动收敛）
+ * ============================================================ */
+
+/* 1. 杂志留白 editorial（默认） */
+.rear-canvas[data-style-mode="editorial"] .hero-row {
+  justify-content: space-between;
+  gap: 18px;
+  padding: 0 10px 0 6px;
+}
+
+.rear-canvas[data-style-mode="editorial"] .pet-slot {
+  flex: 0 0 288px;
+  width: 288px;
+  height: 288px;
+}
+
+/* 2. 极简伴宠 zen：放大居中主角，轻巧右上时钟角标 */
+.rear-canvas[data-style-mode="zen"] .hero-row {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+
+.rear-canvas[data-style-mode="zen"] .pet-slot {
+  flex: 0 0 338px;
+  width: 338px;
+  height: 338px;
+  transform: translateX(-22px);
+}
+
+.rear-canvas[data-style-mode="zen"] .pet-slot.pressing {
+  transform: translateX(-22px) scale(1.045, 0.945) translateY(3px);
+}
+
+.rear-canvas[data-style-mode="zen"] .ambient-glow {
+  width: 390px;
+  height: 390px;
+}
+
+.rear-canvas[data-style-mode="zen"] .clock-block {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  flex: none;
+  width: auto;
+  max-width: 248px;
+  padding: 8px 10px;
+  align-items: flex-end;
+  justify-content: flex-start;
+  text-align: right;
+}
+
+.rear-canvas[data-style-mode="zen"] .clock-time {
+  font-size: 46px;
+  font-weight: 300;
+  letter-spacing: -1.6px;
+}
+
+.rear-canvas[data-style-mode="zen"] .clock-date {
+  margin-top: 4px;
+  font-size: 14px;
+  color: #7e7871;
+}
+
+.rear-canvas[data-style-mode="zen"] .clock-status {
+  margin-top: 6px;
+  font-size: 15px;
+  color: #cfc9c0;
+}
+
+.rear-canvas[data-style-mode="zen"] .decision-teaser {
+  margin-top: 14px;
+  min-width: 176px;
+}
+
+.rear-canvas[data-style-mode="zen"] .rear-stats-strip {
+  margin-top: 10px;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 14px;
+}
+
+.rear-canvas[data-style-mode="zen"] .rear-stat-pill {
+  min-width: 38px;
+}
+
+.rear-canvas[data-style-mode="zen"] .rear-stat-track {
+  width: 30px;
+}
+
+/* 3. 伴工看板 companion：左宠右看板，状态常驻 + 4 列紧凑数值条 */
+.rear-canvas[data-style-mode="companion"] .hero-row {
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 8px 0 4px;
+}
+
+.rear-canvas[data-style-mode="companion"] .pet-slot {
+  flex: 0 0 248px;
+  width: 248px;
+  height: 248px;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-block {
+  align-items: stretch;
+  justify-content: center;
+  text-align: left;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-header-row {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-time {
+  font-size: 64px;
+  font-weight: 300;
+  letter-spacing: -2.4px;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-date {
+  margin-top: 0;
+  font-size: 16px;
+  color: #8b857e;
+  white-space: nowrap;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-status {
+  position: relative;
+  display: block;
+  margin-top: 12px;
+  padding: 9px 14px 9px 30px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-status::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(220, 214, 206, 0.35);
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-status[data-tone="accent"]::before {
+  background: #d97736;
+  box-shadow: 0 0 8px rgba(217, 119, 54, 0.7);
+}
+
+.rear-canvas[data-style-mode="companion"] .clock-status[data-tone="danger"]::before {
+  background: #d64545;
+  box-shadow: 0 0 8px rgba(214, 69, 69, 0.7);
+}
+
+.rear-canvas[data-style-mode="companion"] .rear-stats-strip {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 18px;
+}
+
+.rear-canvas[data-style-mode="companion"] .rear-stat-pill {
+  min-width: 0;
+}
+
+.rear-canvas[data-style-mode="companion"] .decision-teaser {
+  margin-top: 12px;
+  width: 100%;
+}
+
+/* 4. 翻页时钟 flip：博朗/HyperOS 风格机械翻页双卡 + 轻量灵动伴宠 */
+.rear-canvas[data-style-mode="flip"] .hero-row {
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 8px 0 6px;
+}
+
+.rear-canvas[data-style-mode="flip"] .pet-slot {
+  flex: 0 0 228px;
+  width: 228px;
+  height: 228px;
+}
+
+.rear-canvas[data-style-mode="flip"] .clock-block {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.flip-clock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.flip-card {
+  position: relative;
+  width: 132px;
+  height: 146px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #1b1a19 0%, #141312 49.4%, #0c0c0b 50.6%, #131211 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.flip-card::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: #000000;
+  pointer-events: none;
+}
+
+.flip-digits {
+  font-size: 86px;
+  font-weight: 500;
+  letter-spacing: -2px;
+  line-height: 1;
+  color: #f5f3ef;
+  font-variant-numeric: tabular-nums;
+}
+
+.flip-colon {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.flip-colon span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(245, 243, 239, 0.48);
+}
+
+.rear-canvas[data-style-mode="flip"] .clock-date {
+  margin-top: 14px;
+  font-size: 17px;
+}
+
+.rear-canvas[data-style-mode="flip"] .clock-status {
+  margin-top: 4px;
+  font-size: 17px;
+}
+
+.rear-canvas[data-style-mode="flip"] .decision-teaser {
+  margin-top: 14px;
+}
+
+/* AOD 息屏模式跨样式防烧屏兜底与四模式艺术息屏排版：零动画节能，严守 < 8% 低亮像素 */
+.rear-canvas.aod-mode .pet-breathe,
+.rear-canvas.aod-mode .pet-sick-shiver,
+.rear-canvas.aod-mode .pet-egg-glow,
+.rear-canvas.aod-mode .pet-work-dot,
+.rear-canvas.aod-mode .pet-tier-dust,
+.rear-canvas.aod-mode .pet-star-halo,
+.rear-canvas.aod-mode .pet-signal-orb {
+  animation: none !important;
+}
+
+.rear-canvas.aod-mode .clock-status[hidden],
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[hidden] {
+  display: none;
+}
+
+.rear-canvas.aod-mode[data-style-mode="editorial"] .clock-time {
+  font-size: 88px;
+  letter-spacing: -2.8px;
+}
+
+.rear-canvas.aod-mode[data-style-mode="zen"] .clock-time {
+  font-size: 48px;
+  letter-spacing: -1.4px;
+}
+
+.rear-canvas.aod-mode[data-style-mode="zen"] .clock-date {
+  color: #5b5650;
+}
+
+.rear-canvas.aod-mode .flip-card {
+  background: transparent;
+  border-color: rgba(223, 214, 202, 0.16);
+  box-shadow: none;
+}
+
+.rear-canvas.aod-mode .flip-card::after {
+  height: 1px;
+  background: rgba(223, 214, 202, 0.09);
+}
+
+.rear-canvas.aod-mode .flip-digits {
+  color: #a8a097;
+  font-weight: 200;
+}
+
+.rear-canvas.aod-mode .flip-colon span {
+  width: 5px;
+  height: 5px;
+  background: rgba(217, 119, 54, 0.55);
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status {
+  margin-top: 12px;
+  padding: 10px 0 0 14px;
+  border-radius: 0;
+  background: transparent;
+  border-top: 1px solid rgba(223, 214, 202, 0.1);
+  border-right: none;
+  border-bottom: none;
+  border-left: none;
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status::before {
+  left: 0;
+  top: calc(50% + 5px);
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="idle"] {
+  padding-left: 0;
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="idle"]::before {
+  display: none;
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="accent"]::before {
+  width: 6px;
+  height: 6px;
+  background: #c9783e;
+  box-shadow: none;
+}
+
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="danger"]::before {
+  width: 6px;
+  height: 6px;
+  background: #c45656;
+  box-shadow: none;
+}
+
+.rear-canvas.aod-mode .clock-status[data-tone="accent"],
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="accent"] {
+  color: #c9783e;
+}
+
+.rear-canvas.aod-mode .clock-status[data-tone="danger"],
+.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="danger"] {
+  color: #c45656;
 }
 
 /* 真机受限 MAML WebView 纯黑底免离屏 backdrop-filter 模糊，稳住 30/60fps 流畅度与功耗 */

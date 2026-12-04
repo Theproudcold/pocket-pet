@@ -1081,6 +1081,30 @@ class AgentBridgeStatus {
       };
 }
 
+/// 小米妙享背屏视觉样式模式（与 packages/protocol/types.ts 严格对齐）
+enum RearScreenStyleMode {
+  editorial('editorial', '杂志留白', '大字时钟 · 纯净留白'),
+  zen('zen', '极简伴宠', '居中大宠 · 轻角标'),
+  companion('companion', '伴工看板', '状态常驻 · 四维速览'),
+  flip('flip', '翻页时钟', '机械双卡 · 桌面立屏');
+
+  const RearScreenStyleMode(this.wireValue, this.label, this.subtitle);
+
+  final String wireValue;
+  final String label;
+  final String subtitle;
+
+  /// 解析共享协议中的样式标识，缺省或未知值统一回退默认杂志留白
+  static RearScreenStyleMode fromWire(Object? raw) {
+    if (raw is String) {
+      for (final value in RearScreenStyleMode.values) {
+        if (value.wireValue == raw) return value;
+      }
+    }
+    return RearScreenStyleMode.editorial;
+  }
+}
+
 class RearScreenCalibration {
   const RearScreenCalibration({
     required this.preset,
@@ -1091,6 +1115,7 @@ class RearScreenCalibration {
     required this.offsetX,
     required this.offsetY,
     required this.aodEnabled,
+    this.styleMode = RearScreenStyleMode.editorial,
   });
 
   final String preset;
@@ -1101,6 +1126,7 @@ class RearScreenCalibration {
   final int offsetX;
   final int offsetY;
   final bool aodEnabled;
+  final RearScreenStyleMode styleMode;
 
   static const mi17Pro = RearScreenCalibration(
     preset: 'mi17pro',
@@ -1111,6 +1137,7 @@ class RearScreenCalibration {
     offsetX: 0,
     offsetY: 0,
     aodEnabled: true,
+    styleMode: RearScreenStyleMode.editorial,
   );
 
   static const mi17ProMax = RearScreenCalibration(
@@ -1122,6 +1149,7 @@ class RearScreenCalibration {
     offsetX: 0,
     offsetY: 0,
     aodEnabled: true,
+    styleMode: RearScreenStyleMode.editorial,
   );
 
   RearScreenCalibration copyWith({
@@ -1133,6 +1161,7 @@ class RearScreenCalibration {
     int? offsetX,
     int? offsetY,
     bool? aodEnabled,
+    RearScreenStyleMode? styleMode,
   }) =>
       RearScreenCalibration(
         preset: preset ?? this.preset,
@@ -1143,6 +1172,7 @@ class RearScreenCalibration {
         offsetX: offsetX ?? this.offsetX,
         offsetY: offsetY ?? this.offsetY,
         aodEnabled: aodEnabled ?? this.aodEnabled,
+        styleMode: styleMode ?? this.styleMode,
       );
 
   factory RearScreenCalibration.fromJson(Map<String, dynamic> json) =>
@@ -1155,6 +1185,7 @@ class RearScreenCalibration {
         offsetX: (json['offsetX'] as num).toInt(),
         offsetY: (json['offsetY'] as num).toInt(),
         aodEnabled: json['aodEnabled'] as bool,
+        styleMode: RearScreenStyleMode.fromWire(json['styleMode']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1166,6 +1197,7 @@ class RearScreenCalibration {
         'offsetX': offsetX,
         'offsetY': offsetY,
         'aodEnabled': aodEnabled,
+        'styleMode': styleMode.wireValue,
       };
 }
 

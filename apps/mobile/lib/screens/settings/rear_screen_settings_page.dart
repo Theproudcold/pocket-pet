@@ -64,6 +64,11 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  String _compactDateNow() {
+    final now = DateTime.now();
+    return '${now.month}月${now.day}日';
+  }
+
   Future<RearScreenDeployStatus> _fetchStatus(SettingsViewData data) {
     final loader = data.onLoadRearScreenStatus ??
         NativeBridge.instance.getRearScreenDeployStatus;
@@ -566,6 +571,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                 calibration: cal,
                 snapshot: data.snapshot,
                 clockText: _clockNow(),
+                dateText: _compactDateNow(),
                 petFxTrigger: data.petFxTrigger,
                 isActive: data.isActive,
                 onPetTap: data.onPetTap,
@@ -581,6 +587,41 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                   children: [
                     Row(
                       children: [
+                        const Expanded(
+                          child: Text(
+                            '背屏样式',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: DirectionATokens.graphiteInk,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          '切换后实时同步',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _RearStyleModeGrid(
+                      selected: cal.styleMode,
+                      onSelect: (mode) {
+                        HapticDirector.instance.play(PetHapticPattern.petTap);
+                        data.onUpdateCalibration(cal.copyWith(styleMode: mode));
+                      },
+                    ),
+                    const SettingsDivider(height: 20),
+                    Row(
+                      children: [
                         Expanded(
                           child: SettingsPresetChip(
                             label: '17 Pro',
@@ -592,6 +633,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17Pro.copyWith(
                                   aodEnabled: cal.aodEnabled,
+                                  styleMode: cal.styleMode,
                                 ),
                               );
                             },
@@ -609,6 +651,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17ProMax.copyWith(
                                   aodEnabled: cal.aodEnabled,
+                                  styleMode: cal.styleMode,
                                 ),
                               );
                             },
@@ -836,11 +879,160 @@ class _SlotChip extends StatelessWidget {
   }
 }
 
+class _RearStyleModeGrid extends StatelessWidget {
+  const _RearStyleModeGrid({
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final RearScreenStyleMode selected;
+  final ValueChanged<RearScreenStyleMode> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    const modes = RearScreenStyleMode.values;
+    return Column(
+      children: [
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _StyleModeTile(
+                  mode: modes[0],
+                  selected: selected == modes[0],
+                  onTap: () => onSelect(modes[0]),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _StyleModeTile(
+                  mode: modes[1],
+                  selected: selected == modes[1],
+                  onTap: () => onSelect(modes[1]),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _StyleModeTile(
+                  mode: modes[2],
+                  selected: selected == modes[2],
+                  onTap: () => onSelect(modes[2]),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _StyleModeTile(
+                  mode: modes[3],
+                  selected: selected == modes[3],
+                  onTap: () => onSelect(modes[3]),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StyleModeTile extends StatelessWidget {
+  const _StyleModeTile({
+    required this.mode,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final RearScreenStyleMode mode;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected
+          ? DirectionATokens.graphiteInk
+          : DirectionATokens.warmMist.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        key: ValueKey('rear_style_mode_${mode.wireValue}'),
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected
+                  ? DirectionATokens.graphiteInk
+                  : DirectionATokens.subtleLine,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      mode.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selected
+                            ? Colors.white
+                            : DirectionATokens.graphiteInk,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(left: 6),
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: DirectionATokens.warmAmber,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                mode.subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.72)
+                      : DirectionATokens.mutedStone,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _RearScreenMiniPreview extends StatelessWidget {
   const _RearScreenMiniPreview({
     required this.calibration,
     required this.snapshot,
     required this.clockText,
+    required this.dateText,
     required this.isActive,
     this.petFxTrigger,
     this.onPetTap,
@@ -849,9 +1041,364 @@ class _RearScreenMiniPreview extends StatelessWidget {
   final RearScreenCalibration calibration;
   final PocketPetSnapshot snapshot;
   final String clockText;
+  final String dateText;
   final bool isActive;
   final PetFxTrigger? petFxTrigger;
   final VoidCallback? onPetTap;
+
+  ({String text, Color dotColor}) _companionStatus() {
+    if (snapshot.pendingDecisions.isNotEmpty) {
+      final high = snapshot.pendingDecisions.any(
+        (d) =>
+            d.riskLevel == DecisionRiskLevel.high ||
+            d.riskLevel == DecisionRiskLevel.critical,
+      );
+      return (
+        text: '有 ${snapshot.pendingDecisions.length} 项待确认',
+        dotColor:
+            high ? DirectionATokens.dangerCrimson : DirectionATokens.warmAmber,
+      );
+    }
+    if (snapshot.stats.isSick) {
+      return (
+        text: '有点虚弱 · 需照料',
+        dotColor: DirectionATokens.dangerCrimson,
+      );
+    }
+    if (snapshot.agentBridge.connected && snapshot.agentBridge.activeCount > 0) {
+      return (
+        text: snapshot.agentBridge.currentTaskSummary ?? '安静伴工中',
+        dotColor: DirectionATokens.warmAmber,
+      );
+    }
+    if (snapshot.activity.type != PetActivityType.idle) {
+      return (
+        text: snapshot.activity.label ?? '日程进行中',
+        dotColor: DirectionATokens.warmAmber,
+      );
+    }
+    return (
+      text: '静静陪着你',
+      dotColor: const Color(0xFF6B6660),
+    );
+  }
+
+  Widget _buildPet(double size) {
+    return PetStageView(
+      expression: snapshot.expression,
+      stage: snapshot.pet.stage,
+      evolutionPath: snapshot.pet.evolutionPath,
+      ascensionTier: snapshot.pet.ascensionTier,
+      accessories: snapshot.pet.accessories,
+      fxTrigger: petFxTrigger,
+      isDarkCanvas: true,
+      isActive: isActive,
+      size: size,
+      onTap: () => onPetTap?.call(),
+    );
+  }
+
+  Widget _buildSafeZoneContent(double h, double availableRightW) {
+    switch (calibration.styleMode) {
+      case RearScreenStyleMode.zen:
+        final petSize = math.min(h * 0.78, availableRightW * 0.58);
+        return Stack(
+          children: [
+            Center(
+              child: Transform.translate(
+                offset: Offset(-availableRightW * 0.04, 0),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: petSize * 1.15,
+                      height: petSize * 1.15,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            DirectionATokens.warmAmber.withValues(alpha: 0.16),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                    _buildPet(petSize),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              top: 6,
+              right: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    clockText,
+                    style: TextStyle(
+                      color: const Color(0xFFF5F3EF),
+                      fontSize: (h * 0.13).clamp(15.0, 26.0),
+                      fontWeight: FontWeight.w300,
+                      letterSpacing: -0.8,
+                      height: 1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 4,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: DirectionATokens.warmAmber,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        dateText,
+                        style: const TextStyle(
+                          color: Color(0xFF7E7871),
+                          fontSize: 9.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+      case RearScreenStyleMode.companion:
+        final petSize = math.min(h * 0.64, availableRightW * 0.43);
+        final status = _companionStatus();
+        final stats = snapshot.stats;
+        final statValues = [
+          (value: stats.hunger, warn: stats.hunger <= 45),
+          (value: stats.hygiene, warn: stats.hygiene <= 45),
+          (value: stats.mood, warn: stats.mood <= 35),
+          (value: stats.health, warn: stats.isSick || stats.health <= 45),
+        ];
+        return Row(
+          children: [
+            _buildPet(petSize),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            clockText,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              color: const Color(0xFFF5F3EF),
+                              fontSize: (h * 0.17).clamp(18.0, 38.0),
+                              fontWeight: FontWeight.w300,
+                              letterSpacing: -1.1,
+                              height: 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        dateText,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: const TextStyle(
+                          color: Color(0xFF8B857E),
+                          fontSize: 9.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x12FFFFFF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0x18FFFFFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: status.dotColor,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            status.text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFDCD6CE),
+                              fontSize: 9.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x0DFFFFFF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0x14FFFFFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < statValues.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 4),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: (statValues[i].value / 100).clamp(0.0, 1.0),
+                                minHeight: 3,
+                                backgroundColor: const Color(0x1FFFFFFF),
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  statValues[i].warn
+                                      ? DirectionATokens.warmAmber
+                                      : const Color(0x99DCD6CE),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+      case RearScreenStyleMode.flip:
+        final petSize = math.min(h * 0.62, availableRightW * 0.41);
+        final parts = clockText.split(':');
+        final hh = parts.isNotEmpty ? parts.first.padLeft(2, '0') : '00';
+        final mm = parts.length > 1 ? parts[1].padLeft(2, '0') : '00';
+        return Row(
+          children: [
+            _buildPet(petSize),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _MiniFlipCard(digits: hh),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _FlipColonDot(),
+                              SizedBox(height: 5),
+                              _FlipColonDot(),
+                            ],
+                          ),
+                        ),
+                        _MiniFlipCard(digits: mm),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '$dateText · ${snapshot.pet.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF8B857E),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+      case RearScreenStyleMode.editorial:
+        final petSize = math.min(h * 0.72, availableRightW * 0.54);
+        return Row(
+          children: [
+            _buildPet(petSize),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      clockText,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: const Color(0xFFF5F3EF),
+                        fontSize: (h * 0.22).clamp(22.0, 56.0),
+                        fontWeight: FontWeight.w300,
+                        letterSpacing: -1.5,
+                        height: 0.96,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '$dateText · ${snapshot.pet.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF8B857E),
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -881,7 +1428,6 @@ class _RearScreenMiniPreview extends StatelessWidget {
                 final safeLeft = (cutoutW + calibration.offsetX * 0.6)
                     .clamp(cutoutW * 0.85, w * 0.52);
                 final availableRightW = math.max(80.0, w - safeLeft - 12);
-                final petSize = math.min(h * 0.72, availableRightW * 0.56);
                 return Stack(
                   children: [
                     // 左侧双摄哑光隐形示意
@@ -895,62 +1441,17 @@ class _RearScreenMiniPreview extends StatelessWidget {
                       bottom: h * 0.12,
                       child: _MiniLens(size: h * 0.32),
                     ),
-                    // 右侧安全区实时宠物与时钟
+                    // 右侧安全区实时宠物与时钟（按 styleMode 实时切换构图）
                     Positioned(
                       left: safeLeft,
                       top: calibration.offsetY * 0.6,
                       right: 12,
                       bottom: 8,
-                      child: Row(
-                        children: [
-                          PetStageView(
-                            expression: snapshot.expression,
-                            stage: snapshot.pet.stage,
-                            evolutionPath: snapshot.pet.evolutionPath,
-                            ascensionTier: snapshot.pet.ascensionTier,
-                            accessories: snapshot.pet.accessories,
-                            fxTrigger: petFxTrigger,
-                            isDarkCanvas: true,
-                            isActive: isActive,
-                            size: petSize,
-                            onTap: () => onPetTap?.call(),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerRight,
-                                  child: Text(
-                                    clockText,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: TextStyle(
-                                      color: const Color(0xFFF5F3EF),
-                                      fontSize: (h * 0.22).clamp(22.0, 56.0),
-                                      fontWeight: FontWeight.w300,
-                                      letterSpacing: -1.5,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  snapshot.pet.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xFF8B857E),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      child: KeyedSubtree(
+                        key: ValueKey(
+                          'rear_preview_mode_${calibration.styleMode.wireValue}',
+                        ),
+                        child: _buildSafeZoneContent(h, availableRightW),
                       ),
                     ),
                   ],
@@ -959,6 +1460,65 @@ class _RearScreenMiniPreview extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _MiniFlipCard extends StatelessWidget {
+  const _MiniFlipCard({required this.digits});
+
+  final String digits;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 50,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1E1D1C), Color(0xFF131211)],
+        ),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Text(
+            digits,
+            style: const TextStyle(
+              color: Color(0xFFF5F3EF),
+              fontSize: 27,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.8,
+              height: 1,
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            child: Container(height: 1.2, color: Colors.black),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FlipColonDot extends StatelessWidget {
+  const _FlipColonDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 3,
+      height: 3,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        color: Color(0x7AF5F3EF),
       ),
     );
   }

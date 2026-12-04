@@ -16,7 +16,7 @@ export function renderDecisionOverlayMarkup(params: {
     low: '常规确认',
     medium: '中风险',
     high: isHighRiskArmed ? `二次确认 · ${armedSecondsLeft}s` : '高危 · 需二次确认',
-    critical: '极高危 · 强制主屏',
+    critical: '极高危 · 仅限主屏',
   };
 
   let controlsHtml = '';
@@ -24,7 +24,7 @@ export function renderDecisionOverlayMarkup(params: {
   if (decision.riskLevel === 'critical') {
     controlsHtml = `
       <div class="decision-actions">
-        <button class="decision-btn" data-act="defer-decision"><span class="btn-label">稍后在主屏审阅完整 Diff</span></button>
+        <button class="decision-btn" data-act="defer-decision"><span class="btn-label">回主屏查看</span></button>
       </div>
     `;
   } else if (decision.kind === 'choice' && decision.options && decision.options.length > 0) {
@@ -40,7 +40,7 @@ export function renderDecisionOverlayMarkup(params: {
   } else if (decision.riskLevel === 'high') {
     if (isHighRiskArmed) {
       // 错位交换确认热区：原右侧热区变为「取消」，左侧变为朱红「确认执行」，杜绝原地连点误批准且完全不触发系统长按
-      armedTipHtml = `<div class="decision-armed-tip">按钮已错位防误触：请点击左侧朱红按钮最终批准（${armedSecondsLeft}s 后自动取消）</div>`;
+      armedTipHtml = `<div class="decision-armed-tip">再点左侧确认执行（${armedSecondsLeft}s 后取消）</div>`;
       controlsHtml = `
         <div class="decision-actions">
           <button class="decision-btn danger-armed" data-act="confirm-high-risk"><span class="btn-label">确认执行 (${armedSecondsLeft}s)</span></button>

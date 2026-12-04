@@ -1,10 +1,12 @@
 import {
+  DEFAULT_REAR_SCREEN_STYLE_MODE,
   REAR_SCREEN_PRESETS,
   type EvolutionPath,
   type PendingDecision,
   type PetAction,
   type PetStage,
   type PocketPetSnapshot,
+  type RearScreenStyleMode,
   type VoiceState,
 } from '@pocket-pet/protocol';
 import { applyAction, createInitialSnapshot, deriveExpression, settleState } from '@pocket-pet/engine';
@@ -178,11 +180,27 @@ export class SimulatorBridge implements RearScreenBridge {
     this.emit();
   }
 
-  /** 切换小米 17 Pro / 17 Pro Max 机型画布参数 */
+  /** 切换小米 17 Pro / 17 Pro Max 机型画布参数（保留当前样式模式与 AOD 开关） */
   setDevicePreset(preset: 'mi17pro' | 'mi17promax'): void {
     this.snapshot = {
       ...this.snapshot,
-      calibration: { ...REAR_SCREEN_PRESETS[preset] },
+      calibration: {
+        ...REAR_SCREEN_PRESETS[preset],
+        aodEnabled: this.snapshot.calibration.aodEnabled,
+        styleMode: this.snapshot.calibration.styleMode ?? DEFAULT_REAR_SCREEN_STYLE_MODE,
+      },
+    };
+    this.emit();
+  }
+
+  /** 切换背屏视觉样式模式 */
+  setStyleMode(styleMode: RearScreenStyleMode): void {
+    this.snapshot = {
+      ...this.snapshot,
+      calibration: {
+        ...this.snapshot.calibration,
+        styleMode,
+      },
     };
     this.emit();
   }

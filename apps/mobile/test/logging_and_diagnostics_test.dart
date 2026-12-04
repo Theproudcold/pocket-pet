@@ -57,6 +57,26 @@ SettingsViewData _buildSettingsData({
 
 void main() {
   group('AppLogSanitizer 与跨端脱敏一致性', () {
+    final goldenFile = File('../../packages/protocol/log-sanitizer-cases.json');
+    final goldenRaw =
+        jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
+    final goldenCases = goldenRaw['cases'] as List<dynamic>;
+
+    for (final entry in goldenCases) {
+      final testCase = entry as Map<String, dynamic>;
+      final name = testCase['name'] as String;
+      final input = testCase['input'] as String;
+      final expected = testCase['expected'] as String;
+      final maxLength = (testCase['maxLength'] as num?)?.toInt();
+
+      test('Golden 样本一致: $name', () {
+        final actual = maxLength != null
+            ? AppLogSanitizer.sanitizeText(input, maxLength: maxLength)
+            : AppLogSanitizer.sanitizeText(input);
+        expect(actual, expected, reason: name);
+      });
+    }
+
     test('脱敏 Bearer/pp_/sk-/AIza/ghp_/Query/JSON/系统用户路径/环引用与黑名单字段', () {
       final bearer = 'Bearer ${['tok', 'en_secret_123456'].join()}';
       final pp = 'pp_${['unit_test_', 'abcdef123'].join()}';

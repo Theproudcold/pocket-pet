@@ -27,6 +27,7 @@
     "dev:desktop": "cd apps/mobile && flutter run -d macos",
     "build:desktop:macos": "cd apps/mobile && flutter build macos --debug",
     "mcp:bridge": "pnpm --filter @pocket-pet/mac-bridge mcp",
+    "rearscreen:build-sprites": "python3 scripts/build-rearscreen-sprites.py",
     "sync:rearscreen-assets": "pnpm --filter @pocket-pet/rearscreen build && mkdir -p apps/mobile/assets/rearscreen && cp apps/rearscreen/dist/index.html apps/mobile/assets/rearscreen/index.html && cp apps/rearscreen/maml/manifest.template.xml apps/mobile/assets/rearscreen/manifest.template.xml",
     "import:riv": "node scripts/import-riv-asset.mjs",
     "build:sounds": "python3 scripts/build-sound-assets.py",

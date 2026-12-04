@@ -633,7 +633,7 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
 
   String _rearScreenSummary(RearScreenCalibration cal) {
     final model = cal.preset == 'mi17promax' ? '17 Pro Max' : '17 Pro';
-    return cal.aodEnabled ? '$model · AOD' : model;
+    return '$model · ${cal.styleMode.label}';
   }
 
   String _bandSummary(NativeDeviceCapabilities caps) {

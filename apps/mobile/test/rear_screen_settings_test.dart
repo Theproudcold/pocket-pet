@@ -12,6 +12,8 @@ import 'package:pocket_pet_mobile/theme/direction_a_theme.dart';
 void main() {
   SettingsViewData buildViewData({
     required RearScreenDeployStatus deployStatus,
+    RearScreenCalibration? calibration,
+    ValueChanged<RearScreenCalibration>? onUpdateCalibration,
     Future<RearScreenDeployStatus> Function()? onRequestShizukuPermission,
     Future<bool> Function()? onOpenShizukuApp,
     Future<bool> Function({bool preferAiWallpaperList})?
@@ -25,7 +27,10 @@ void main() {
       String? slotId,
     })? onExportRearScreen,
   }) {
-    final snap = createInitialSnapshot(1700000000000);
+    final baseSnap = createInitialSnapshot(1700000000000);
+    final snap = calibration != null
+        ? baseSnap.copyWith(calibration: calibration)
+        : baseSnap;
     return SettingsViewData(
       snapshot: snap,
       iosLiveActivityEnabled: false,
@@ -41,7 +46,7 @@ void main() {
       notificationPermission: NotificationPermissionStatus.granted,
       scheduledNotifications: const [],
       onUpdateNotificationPreferences: (_) {},
-      onUpdateCalibration: (_) {},
+      onUpdateCalibration: onUpdateCalibration ?? (_) {},
       onToggleIosLiveActivity: (_) {},
       onToggleHaptics: (_) {},
       onToggleMacBridge: () {},
@@ -507,6 +512,92 @@ void main() {
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('4 种背屏样式可切换并同步更新 1:1 实时预览，机型预设切换保留 styleMode',
+        (tester) async {
+      late ValueNotifier<SettingsViewData> notifier;
+      RearScreenCalibration? latestCal;
+
+      SettingsViewData makeData(RearScreenCalibration cal) => buildViewData(
+            deployStatus: RearScreenDeployStatus.fallbackManual,
+            calibration: cal,
+            onUpdateCalibration: (next) {
+              latestCal = next;
+              notifier.value = SettingsViewData(
+                snapshot: notifier.value.snapshot.copyWith(calibration: next),
+                iosLiveActivityEnabled: notifier.value.iosLiveActivityEnabled,
+                hapticsEnabled: notifier.value.hapticsEnabled,
+                capabilities: notifier.value.capabilities,
+                notificationPreferences: notifier.value.notificationPreferences,
+                notificationPermission: notifier.value.notificationPermission,
+                scheduledNotifications: notifier.value.scheduledNotifications,
+                onUpdateNotificationPreferences:
+                    notifier.value.onUpdateNotificationPreferences,
+                onUpdateCalibration: notifier.value.onUpdateCalibration,
+                onToggleIosLiveActivity: notifier.value.onToggleIosLiveActivity,
+                onToggleHaptics: notifier.value.onToggleHaptics,
+                onToggleMacBridge: notifier.value.onToggleMacBridge,
+                isActive: notifier.value.isActive,
+                onExportRearScreen: notifier.value.onExportRearScreen,
+                onLoadRearScreenStatus: notifier.value.onLoadRearScreenStatus,
+              );
+            },
+          );
+
+      notifier = await pumpRearScreenPage(
+        tester,
+        makeData(RearScreenCalibration.mi17Pro),
+      );
+
+      expect(
+        find.byKey(const ValueKey('rear_preview_mode_editorial')),
+        findsOneWidget,
+      );
+
+      for (final mode in RearScreenStyleMode.values) {
+        final tile = find.byKey(ValueKey('rear_style_mode_${mode.wireValue}'));
+        expect(tile, findsOneWidget);
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pump();
+        expect(latestCal?.styleMode, mode);
+        expect(
+          find.byKey(ValueKey('rear_preview_mode_${mode.wireValue}')),
+          findsOneWidget,
+        );
+      }
+
+      // 切换至 17 Pro Max 机型时，保留当前选中的翻页时钟样式与 AOD 开关
+      final proMaxBtn = find.text('17 Pro Max');
+      await tester.ensureVisible(proMaxBtn);
+      await tester.tap(proMaxBtn);
+      await tester.pump();
+      expect(latestCal?.preset, 'mi17promax');
+      expect(latestCal?.styleMode, RearScreenStyleMode.flip);
+      expect(latestCal?.aodEnabled, isTrue);
+    });
+
+    testWidgets('360dp 窄屏与 1.25x 大字号下遍历 4 种背屏样式零布局溢出', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0; // 360 x 780 dp
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+
+      for (final mode in RearScreenStyleMode.values) {
+        await pumpRearScreenPage(
+          tester,
+          buildViewData(
+            deployStatus: RearScreenDeployStatus.fallbackManual,
+            calibration: RearScreenCalibration.mi17Pro.copyWith(styleMode: mode),
+          ),
+        );
+        expect(tester.takeException(), isNull, reason: 'mode=${mode.wireValue}');
+      }
     });
   });
 }

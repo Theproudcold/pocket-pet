@@ -1,6 +1,7 @@
 import {
   ASCENSION_TIER_LABELS,
   EVOLUTION_PATH_LABELS,
+  REAR_SCREEN_STYLE_LABELS,
   RIVE_STAGE_INDEX,
   type PendingDecision,
   type PetStage,
@@ -41,6 +42,14 @@ import type {
 } from './simulator/panel.js';
 import { renderDecisionOverlayMarkup } from './stage/decisionOverlay.js';
 import { emitRearFxToLayer, type RearFxOptions } from './stage/fxLayer.js';
+import {
+  describeRearAodStatus,
+  describeRearStatus,
+  formatRearDate,
+  renderRearClockMarkup,
+  resolveRearStyleMode,
+  shouldShowRearStatsStrip,
+} from './stage/styleModes.js';
 
 declare global {
   interface Window {
@@ -125,32 +134,11 @@ interface RearPetTapParams {
   sparkCount: number;
 }
 
-function formatClock(nowMs: number): { time: string; date: string } {
+function formatClockTime(nowMs: number): string {
   const dateObj = new Date(nowMs);
   const hh = String(dateObj.getHours()).padStart(2, '0');
   const mm = String(dateObj.getMinutes()).padStart(2, '0');
-  const month = dateObj.getMonth() + 1;
-  const day = dateObj.getDate();
-  return { time: `${hh}:${mm}`, date: `${month} 月 ${day} 日` };
-}
-
-function describeStatusLine(snapshot: PocketPetSnapshot): string {
-  if (snapshot.pendingDecisions.length > 0) {
-    return `${snapshot.pet.name} 等你拍板 · ${snapshot.pendingDecisions.length} 项待办`;
-  }
-  if (snapshot.stats.isSick) {
-    return `${snapshot.pet.name} 有点虚弱 · 需要照料`;
-  }
-  if (snapshot.agentBridge.connected && snapshot.agentBridge.activeCount > 0) {
-    return snapshot.agentBridge.currentTaskSummary ?? '正在安静伴工中';
-  }
-  if (snapshot.activity.type !== 'idle') {
-    return snapshot.activity.label ?? '外出日程进行中';
-  }
-  if (snapshot.stats.hunger <= 35) {
-    return `${snapshot.pet.name} 肚子饿了`;
-  }
-  return `${snapshot.pet.name} 状态正好`;
+  return `${hh}:${mm}`;
 }
 
 function formatStatsPeekLine(snapshot: PocketPetSnapshot): string {
@@ -613,8 +601,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
             </div>
 
             <div class="clock-block" id="clockBlock">
-              <div class="clock-time" id="clockTime"></div>
-              <div class="clock-date" id="clockDate"></div>
+              <div class="clock-header-row">
+                <div class="clock-time" id="clockTime"></div>
+                <div class="clock-date" id="clockDate"></div>
+              </div>
               <div class="clock-status" id="clockStatus"></div>
               <div id="statsStripSlot"></div>
               <div id="promotionSlot"></div>
@@ -687,7 +677,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     if (!root) return;
 
     const shell = ensureAppShell(root);
-    const { time, date } = formatClock(nowMs);
+    const time = formatClockTime(nowMs);
     const activeDecision = snapshot.pendingDecisions[0];
     if (!activeDecision) {
       ui.decisionOpen = false;
@@ -711,6 +701,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     });
 
     const cal = snapshot.calibration;
+    const styleMode = resolveRearStyleMode(cal.styleMode);
     if (!cal.aodEnabled && ui.aodMode) {
       ui.aodMode = false;
       bridge.setAodActive?.(false);
@@ -749,7 +740,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
 
     // 1. 增量更新外框、画布尺寸与安全区 CSS 变量（统一由 --cutout-width 派生，零双处硬编码）
     if (shell.stageMeta) {
-      const metaText = `${cal.canvasWidth} × ${cal.canvasHeight} · R=${cal.cornerRadius} · 避让区 ${cal.cutoutWidth}px`;
+      const metaText = `${cal.canvasWidth} × ${cal.canvasHeight} · R=${cal.cornerRadius} · ${REAR_SCREEN_STYLE_LABELS[styleMode]}`;
       if (shell.stageMeta.textContent !== metaText) {
         shell.stageMeta.textContent = metaText;
       }
@@ -758,6 +749,9 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       shell.rearBezel.style.borderRadius = `${cal.cornerRadius + 12}px`;
     }
     shell.rearCanvas.classList.toggle('aod-mode', ui.aodMode);
+    if (shell.rearCanvas.dataset.styleMode !== styleMode) {
+      shell.rearCanvas.dataset.styleMode = styleMode;
+    }
     shell.rearCanvas.style.setProperty('--cutout-width', `${cal.cutoutWidth}px`);
     shell.rearCanvas.style.width = `${cal.canvasWidth}px`;
     shell.rearCanvas.style.height = `${cal.canvasHeight}px`;
@@ -802,19 +796,38 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       shell.microDropSlot,
       microDrops.length > 0 ? `<div class="micro-drop-bar">${microDrops.join('')}</div>` : '',
     );
-    if (shell.clockTime.textContent !== time) shell.clockTime.textContent = time;
-    if (shell.clockDate.textContent !== date) shell.clockDate.textContent = date;
+    patchSlotHtml(shell.clockTime, renderRearClockMarkup(time, styleMode));
+    const dateText = formatRearDate(nowMs, styleMode);
+    if (shell.clockDate.textContent !== dateText) shell.clockDate.textContent = dateText;
     const peekActive = ui.statsPeek && overlayAllowed;
+    const statusSummary = ui.aodMode
+      ? describeRearAodStatus(snapshot)
+      : describeRearStatus(snapshot);
     shell.clockStatus.classList.toggle('stats-peek', peekActive);
+    shell.clockStatus.classList.toggle(
+      'muted-quiet',
+      styleMode === 'zen' && !ui.aodMode && !peekActive && statusSummary.tone === 'idle',
+    );
+    const statusTone = peekActive ? 'accent' : statusSummary.tone;
+    if (shell.clockStatus.dataset.tone !== statusTone) {
+      shell.clockStatus.dataset.tone = statusTone;
+    }
     const statusText = peekActive
       ? formatStatsPeekLine(snapshot)
-      : describeStatusLine(snapshot);
+      : statusSummary.text;
+    shell.clockStatus.hidden = ui.aodMode && statusText === '';
     if (shell.clockStatus.textContent !== statusText) {
       shell.clockStatus.textContent = statusText;
     }
+    const showStatsStrip = shouldShowRearStatsStrip({
+      mode: styleMode,
+      snapshot,
+      overlayAllowed,
+      peekActive,
+    });
     patchSlotHtml(
       shell.statsStripSlot,
-      overlayAllowed ? renderRearStatsStrip(snapshot, peekActive) : '',
+      showStatsStrip ? renderRearStatsStrip(snapshot, peekActive) : '',
     );
     patchSlotHtml(
       shell.promotionSlot,
@@ -822,29 +835,54 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         ? `<div class="promotion-toast">${ui.promotionText}</div>`
         : '',
     );
+    const isDangerDecision =
+      activeDecision?.riskLevel === 'high' || activeDecision?.riskLevel === 'critical';
     patchSlotHtml(
       shell.teaserSlot,
       teaserVisible && activeDecision
         ? `
-            <button class="decision-teaser" data-act="open-decision">
-              <span class="amber-dot ${activeDecision.riskLevel === 'high' || activeDecision.riskLevel === 'critical' ? 'danger' : ''}"></span>
-              <span>${activeDecision.source} · 待拍板</span>
+            <button class="decision-teaser${isDangerDecision ? ' is-danger' : ''}" data-act="open-decision">
+              <span class="amber-dot${isDangerDecision ? ' danger' : ''}"></span>
+              <span class="decision-teaser-label">${activeDecision.source} · 待拍板</span>
+              <svg class="decision-teaser-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
             </button>
           `
         : '',
     );
+    const isSick = snapshot.stats.isSick;
     patchSlotHtml(
       shell.dockSlot,
       dockVisible
         ? `
             <div class="care-dock" data-stop-prop="true">
-              <button class="care-btn" data-act="feed">喂食<small>剩余 ${snapshot.inventory.food}</small></button>
-              <button class="care-btn" data-act="clean">清洁<small>清洁 ${snapshot.stats.hygiene}</small></button>
-              <button class="care-btn" data-act="${snapshot.stats.isSick ? 'medicine' : 'work'}">
-                ${snapshot.stats.isSick ? '用药' : '打工'}
-                <small>${snapshot.stats.isSick ? `剩余 ${snapshot.inventory.medicine}` : snapshot.activity.type === 'working' ? '进行中' : '2h 挂机'}</small>
+              <button class="care-btn" data-act="feed">
+                <span class="care-btn-head">
+                  <svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h12c0 3.3-2.5 5.6-6 5.6S3 12.3 3 9Z"/><path d="M6.2 6.2c0-1 .7-1.6.7-2.4M9 5.8c0-1 .7-1.6.7-2.4M11.8 6.2c0-1 .7-1.6.7-2.4"/></svg>
+                  <span>喂食</span>
+                </span>
+                <small>${snapshot.inventory.food} 份</small>
               </button>
-              <button class="care-btn" data-act="trigger-voice">语音<small>单击收音</small></button>
+              <button class="care-btn" data-act="clean">
+                <span class="care-btn-head">
+                  <svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.6C6.4 6 4.6 8.3 4.6 10.7a4.4 4.4 0 1 0 8.8 0C13.4 8.3 11.6 6 9 2.6Z"/></svg>
+                  <span>清洁</span>
+                </span>
+                <small>清洁 ${snapshot.stats.hygiene}</small>
+              </button>
+              <button class="care-btn" data-act="${isSick ? 'medicine' : 'work'}">
+                <span class="care-btn-head">
+                  ${isSick ? '<svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 14.8s-5.3-3.4-5.3-7.2a3.1 3.1 0 0 1 5.3-2.1 3.1 3.1 0 0 1 5.3 2.1c0 3.8-5.3 7.2-5.3 7.2Z"/></svg>' : '<svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><rect x="3" y="5.5" width="12" height="9" rx="2"/><path d="M6.5 5.5V4.2A1.2 1.2 0 0 1 7.7 3h2.6a1.2 1.2 0 0 1 1.2 1.2v1.3"/></svg>'}
+                  <span>${isSick ? '用药' : '打工'}</span>
+                </span>
+                <small>${isSick ? `${snapshot.inventory.medicine} 份` : snapshot.activity.type === 'working' ? '进行中' : '2 小时'}</small>
+              </button>
+              <button class="care-btn" data-act="trigger-voice">
+                <span class="care-btn-head">
+                  <svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.6" y="2.8" width="4.8" height="7.6" rx="2.4"/><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.1"/></svg>
+                  <span>语音</span>
+                </span>
+                <small>单击收音</small>
+              </button>
             </div>
           `
         : '',
@@ -854,8 +892,8 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       voiceVisible
         ? `
             <div class="voice-banner" data-stop-prop="true" data-act="dismiss-voice">
-              <span class="voice-text">${snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…'}</span>
-              <span class="voice-route-tag">${snapshot.voice.route === 'mac_mic' ? 'Mac 麦 · 静音字幕' : '本机麦'}</span>
+              <span class="voice-lead"><span class="voice-dot" aria-hidden="true"></span><span class="voice-text">${snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…'}</span></span>
+              <span class="voice-route-tag">${snapshot.voice.silentSubtitleOnly ? '静音字幕' : snapshot.voice.route === 'mac_mic' ? '电脑麦' : '本机麦'}</span>
             </div>
           `
         : '',

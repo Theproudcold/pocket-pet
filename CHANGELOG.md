@@ -2,6 +2,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.4.0] - 2026-12-04
+
+小米 17 Pro 背屏四模式样式与 3D 陶瓷渲染重构、Shizuku AIDL 原位写入及全链路脱敏排查系统版本（注：`v0.3.0` 标签此前因 CI 构建阶段遭遇 Maven Central 瞬时 `429` 限流未产出公开 Release，本版本完整包含 `0.3.0` 及以下全新能力）。
+
+### 新增与优化
+- **小米 17 Pro 妙享背屏体验重构（四模式样式、3D 陶瓷渲染与同构暗刻 AOD）**：
+  - 跨端协议（[`types.ts`](./packages/protocol/types.ts) / [`models.dart`](./apps/mobile/lib/protocol/models.dart)）与背屏设置页（[`rear_screen_settings_page.dart`](./apps/mobile/lib/screens/settings/rear_screen_settings_page.dart)）新增 4 种背屏样式（`杂志留白 editorial` / `极简伴宠 zen` / `伴工看板 companion` / `翻页时钟 flip`）与主屏 1:1 实时预览；
+  - [`petCanvas.ts`](./apps/rearscreen/src/petCanvas.ts) 升级为 7 组 3D 棚拍透明 WebP 主体 + 12 件 3D 微配饰 + 眼窝 AO 活体五官合成渲染；
+  - [`aodArt.ts`](./apps/rearscreen/src/stage/aodArt.ts) 新增与亮屏同构视口的黑瓷金线暗刻 AOD 细线稿，严守零位图与 `< 8%` 低亮像素防烧屏红线。
+- **背屏 Shizuku AIDL 原位写入与槽位自愈**：
+  - 新增 [`IRearScreenFileService.aidl`](./apps/mobile/android/app/src/main/aidl/com/pocketpet/pocket_pet_mobile/shizuku/IRearScreenFileService.aidl)、[`RearScreenShizukuService.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/shizuku/RearScreenShizukuService.kt) 与纯 JVM 包构建器 [`RearScreenZipBuilder.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearScreenZipBuilder.kt)，支持 AI 壁纸槽位探测、无损原位合并写入、损坏槽位自愈修复、原始壁纸备份还原与兼容手动导出兜底。
+- **全链路脱敏运行日志与问题排查导出系统**：
+  - Flutter（[`app_logger.dart`](./apps/mobile/lib/services/app_logger.dart) / [`diagnostic_bundle_service.dart`](./apps/mobile/lib/services/diagnostic_bundle_service.dart)）、Android（[`NativeFileLogger.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/NativeFileLogger.kt) / [`DiagnosticLogExporter.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/DiagnosticLogExporter.kt)）、macOS / iOS（`AppDelegate.swift`）、Windows（`pocket_pet_bridge.cpp`）及桌面连接器（[`logger.ts`](./apps/mac-bridge/src/logger.ts)、`/v1/logs`、Web 控制台）统一落地滚动脱敏日志与一键导出排查包，严格屏蔽 Bearer Token 与 API Key 明文。
+- **核心架构减熵拆分与跨端确定性防线（M12-1）**：
+  - 按职责域拆分 Flutter 主入口（`living_room/*`）、`PetStageView`、`MacBridgeClient`、`NativeBridge` 及 macOS 宿主（`AppDelegate.swift` 拆分为 6 个独立 Swift 模块并完成 Xcode 工程注册）；
+  - 新增四端统一日志脱敏 Golden 契约 [`packages/protocol/log-sanitizer-cases.json`](./packages/protocol/log-sanitizer-cases.json)，并在 [`scripts/check-sync-consistency.mjs`](./scripts/check-sync-consistency.mjs) 落地多端版本号单一真相源、Xcode Swift 源码完备性与 `MacNativeLogger.swift` 编译期 Golden 门禁。
+- **发版流水线加固**：
+  - [`.github/workflows/release.yml`](./.github/workflows/release.yml) 为 Android Release APK 构建增加 Maven Central 瞬时 `429` 限流自动重试保护。
+
 ## [0.3.0] - 2026-12-01
 
 Windows 二期宿主拉齐与 AI 协同深度提效版本。

@@ -1,6 +1,6 @@
 {
   "name": "pocket-pet-vela-band",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Pocket Pet 小米手环 9 / 9 Pro / 10 Xiaomi Vela 快应用工程（使用 aiot-toolkit 编译 .rpk）",

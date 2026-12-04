@@ -53,7 +53,7 @@ export function stageBridgeBundle(options) {
   const pkgRaw = JSON.parse(
     fs.readFileSync(path.join(bridgeSrcRoot, 'package.json'), 'utf8'),
   );
-  const resolvedVersion = (options.version || pkgRaw.version || '0.3.0').replace(/^[vV]/, '');
+  const resolvedVersion = (options.version || pkgRaw.version || '0.4.0').replace(/^[vV]/, '');
   const requestedNodeBin = options.nodeBin ? path.resolve(options.nodeBin) : '';
   if (requestedNodeBin && !fs.existsSync(requestedNodeBin)) {
     throw new Error(`指定的 Node 可执行文件不存在：${requestedNodeBin}`);

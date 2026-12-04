@@ -1,8 +1,8 @@
 ; Pocket Pet (釉丸) Windows 安装包构建脚本（Inno Setup 6.3+）
-; 示例：ISCC.exe /DAppVersion=0.3.0 /DTagName=v0.3.0 /DSourceDir=... /DOutputDir=... apps\mobile\windows\installer\pocket_pet.iss
+; 示例：ISCC.exe /DAppVersion=0.4.0 /DTagName=v0.4.0 /DSourceDir=... /DOutputDir=... apps\mobile\windows\installer\pocket_pet.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 #ifndef TagName
   #define TagName "v" + AppVersion

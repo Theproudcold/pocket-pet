@@ -143,7 +143,16 @@ jobs:
         run: |
           VERSION="${TAG_NAME#v}"
           flutter pub get
-          flutter build apk --release --dart-define=POCKET_PET_VERSION="${VERSION}"
+          for attempt in 1 2; do
+            if flutter build apk --release --dart-define=POCKET_PET_VERSION="${VERSION}"; then
+              break
+            fi
+            if [ "${attempt}" -eq 2 ]; then
+              exit 1
+            fi
+            echo "Android release build failed on attempt ${attempt} (possible transient Maven 429); retrying in 20s..."
+            sleep 20
+          done
           mkdir -p ../../release-artifacts
           cp build/app/outputs/flutter-apk/app-release.apk "../../release-artifacts/pocket-pet-android-${TAG_NAME}.apk"
 

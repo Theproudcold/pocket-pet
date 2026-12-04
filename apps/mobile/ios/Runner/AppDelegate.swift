@@ -180,6 +180,19 @@ import WidgetKit
       saveTokenToKeychain(token)
       result(nil)
 
+    case "readSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      result(readSecretFromKeychain(key: key))
+
+    case "writeSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      let value = (args["value"] as? String) ?? ""
+      result(writeSecretToKeychain(key: key, value: value))
+
+    case "deleteSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      result(deleteSecretFromKeychain(key: key))
+
     case "speakText":
       let text = (args["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       if text.isEmpty {
@@ -462,19 +475,75 @@ import WidgetKit
     #endif
   }
 
-  /// 将 Bearer Token 写入系统 Keychain（空串时清除旧凭据）
-  private func saveTokenToKeychain(_ token: String) {
+  /// 校验原生凭据存储键名仅含 ASCII 小写字母、数字、下划线、点与连字符，防止非法键名注入
+  private func isSafeSecretKey(_ key: String) -> Bool {
+    guard !key.isEmpty, key.count <= 64, !key.contains("..") else { return false }
+    for scalar in key.unicodeScalars {
+      let v = scalar.value
+      let ok = (v >= 97 && v <= 122) || // a-z
+        (v >= 48 && v <= 57) || // 0-9
+        v == 95 || // _
+        v == 46 || // .
+        v == 45    // -
+      if !ok { return false }
+    }
+    return true
+  }
+
+  /// 从 iOS Keychain 读取指定键的敏感凭据（未找到、键非法或解码失败返回 nil）
+  private func readSecretFromKeychain(key: String) -> String? {
+    guard isSafeSecretKey(key) else { return nil }
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keychainService,
-      kSecAttrAccount as String: keychainTokenAccount,
+      kSecAttrAccount as String: key,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess,
+          let data = item as? Data,
+          let text = String(data: data, encoding: .utf8) else {
+      return nil
+    }
+    return text
+  }
+
+  /// 将敏感凭据写入 iOS Keychain（空串等价删除；失败返回 false 供上层降级）
+  private func writeSecretToKeychain(key: String, value: String) -> Bool {
+    guard isSafeSecretKey(key) else { return false }
+    if value.isEmpty {
+      return deleteSecretFromKeychain(key: key)
+    }
+    guard let data = value.data(using: .utf8) else { return false }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
     ]
     SecItemDelete(query as CFDictionary)
-    guard !token.isEmpty, let data = token.data(using: .utf8) else { return }
     var item = query
     item[kSecValueData as String] = data
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    SecItemAdd(item as CFDictionary, nil)
+    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+  }
+
+  /// 从 iOS Keychain 删除指定键凭据（项不存在亦视为删除成功）
+  private func deleteSecretFromKeychain(key: String) -> Bool {
+    guard isSafeSecretKey(key) else { return false }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    return status == errSecSuccess || status == errSecItemNotFound
+  }
+
+  /// 将 Bearer Token 写入系统 Keychain（空串时清除旧凭据）
+  private func saveTokenToKeychain(_ token: String) {
+    _ = writeSecretToKeychain(key: keychainTokenAccount, value: token)
   }
 
   /// 为 WidgetKit / Live Activity 预提取精简状态摘要，避免扩展进程重复反序列化整棵快照

@@ -250,14 +250,60 @@ class MainActivity : FlutterActivity() {
                 "saveBridgeCredentials" -> {
                     val baseUrl = call.argument<String>("baseUrl") ?: ""
                     val token = call.argument<String>("bearerToken") ?: ""
-                    getSharedPreferences(
-                        PocketPetContentProvider.PREFS_BRIDGE,
-                        Context.MODE_PRIVATE
-                    ).edit()
-                        .putString(PocketPetContentProvider.KEY_BASE_URL, baseUrl)
-                        .putString(PocketPetContentProvider.KEY_BEARER_TOKEN, token)
-                        .apply()
-                    result.success(null)
+                    ioExecutor.execute {
+                        getSharedPreferences(
+                            PocketPetContentProvider.PREFS_BRIDGE,
+                            Context.MODE_PRIVATE
+                        ).edit()
+                            .putString(PocketPetContentProvider.KEY_BASE_URL, baseUrl)
+                            .remove(PocketPetContentProvider.KEY_BEARER_TOKEN)
+                            .commit()
+                        val vaultOk = if (token.isEmpty()) {
+                            SecureVaultStore.delete(
+                                applicationContext,
+                                PocketPetContentProvider.KEY_BEARER_TOKEN
+                            )
+                        } else {
+                            SecureVaultStore.write(
+                                applicationContext,
+                                PocketPetContentProvider.KEY_BEARER_TOKEN,
+                                token
+                            )
+                        }
+                        if (!vaultOk) {
+                            NativeFileLogger.warn(
+                                "security",
+                                "Android Keystore 写入桥接令牌失败，已拒绝回落明文存储",
+                                mapOf("key" to PocketPetContentProvider.KEY_BEARER_TOKEN)
+                            )
+                        }
+                        runOnUiThread { result.success(null) }
+                    }
+                }
+
+                "readSecureSecret" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    ioExecutor.execute {
+                        val value = SecureVaultStore.read(applicationContext, key)
+                        runOnUiThread { result.success(value) }
+                    }
+                }
+
+                "writeSecureSecret" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    val value = call.argument<String>("value") ?: ""
+                    ioExecutor.execute {
+                        val ok = SecureVaultStore.write(applicationContext, key, value)
+                        runOnUiThread { result.success(ok) }
+                    }
+                }
+
+                "deleteSecureSecret" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    ioExecutor.execute {
+                        val ok = SecureVaultStore.delete(applicationContext, key)
+                        runOnUiThread { result.success(ok) }
+                    }
                 }
 
                 "syncIosLiveActivity" -> {

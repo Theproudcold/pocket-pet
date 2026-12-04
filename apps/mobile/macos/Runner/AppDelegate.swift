@@ -529,6 +529,19 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
       bridgeProcessManager.saveTokenToKeychain(token)
       result(nil)
 
+    case "readSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      result(bridgeProcessManager.readSecretFromKeychain(key: key))
+
+    case "writeSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      let value = (args["value"] as? String) ?? ""
+      result(bridgeProcessManager.writeSecretToKeychain(key: key, value: value))
+
+    case "deleteSecureSecret":
+      let key = (args["key"] as? String) ?? ""
+      result(bridgeProcessManager.deleteSecretFromKeychain(key: key))
+
     case "playLinearHaptic":
       audioNotifier.playLinearHaptic()
       result(true)

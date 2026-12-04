@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
+import '../services/mac_bridge/approval_rule_guard.dart';
 import '../services/mac_bridge_client.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/frosted_surface.dart';
 import '../widgets/glaze_coin_icon.dart';
+import 'settings/approval_rules_section.dart';
 
 export '../protocol/decision_history.dart';
 
@@ -18,6 +20,7 @@ class DecisionInboxSheet extends StatefulWidget {
     required this.onResolve,
     required this.onInjectDemo,
     this.onDismiss,
+    this.onApproveAndWhitelist,
     this.activeAgents = const [],
     this.embedded = false,
     this.resolvedFromSource = 'mobile_app',
@@ -29,6 +32,11 @@ class DecisionInboxSheet extends StatefulWidget {
   final void Function(PendingDecision decision, DecisionResolution resolution)
       onResolve;
   final ValueChanged<PendingDecision>? onDismiss;
+  final Future<BridgeApprovalRuleMutationResult> Function(
+    PendingDecision decision,
+    DecisionResolution resolution,
+    ApprovalRuleDraft draft,
+  )? onApproveAndWhitelist;
   final void Function(String kind) onInjectDemo;
   final bool embedded;
   final String resolvedFromSource;
@@ -72,6 +80,36 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
     if (!widget.embedded) {
       Navigator.of(context).pop();
     }
+  }
+
+  Future<void> _openApproveAndWhitelist(PendingDecision decision) async {
+    final handler = widget.onApproveAndWhitelist;
+    if (handler == null || !isDecisionEligibleForWhitelist(decision)) return;
+    final command = decision.commandPreview ?? '';
+    final initialDraft = ApprovalRuleDraft(
+      commandPrefix: suggestCommandPrefix(command),
+      maxRiskLevel:
+          decision.riskLevel == DecisionRiskLevel.low ? 'low' : 'medium',
+      source: decision.source,
+    );
+    final res = await showApprovalRuleEditorDialog(
+      context,
+      initialDraft: initialDraft,
+      title: '批准并加为免打扰规则',
+      submitLabel: '批准并保存',
+      onSubmit: (draft) {
+        final resolution = DecisionResolution(
+          decisionId: decision.decisionId,
+          outcome: 'approved',
+          voiceNote: _trimmedNoteFor(decision.decisionId),
+          resolvedFrom: widget.resolvedFromSource,
+          resolvedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+        return handler(decision, resolution, draft);
+      },
+    );
+    if (!mounted || res == null || !res.ok) return;
+    _maybeClose();
   }
 
   String _expiryLabel(int expiresAtMs) {
@@ -572,25 +610,48 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
               _DiffBlock(diffText: decision.diffPreview!),
             ],
             const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                key: ValueKey('decision_note_toggle_${decision.decisionId}'),
-                onTap: () => setState(() {
-                  _noteExpanded[decision.decisionId] =
-                      !(_noteExpanded[decision.decisionId] ?? false);
-                }),
-                child: Text(
-                  (_noteExpanded[decision.decisionId] ?? false)
-                      ? '收起附注'
-                      : '+ 附注一句给 Agent（可选）',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: DirectionATokens.mutedStone,
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    key: ValueKey(
+                      'decision_note_toggle_${decision.decisionId}',
+                    ),
+                    onTap: () => setState(() {
+                      _noteExpanded[decision.decisionId] =
+                          !(_noteExpanded[decision.decisionId] ?? false);
+                    }),
+                    child: Text(
+                      (_noteExpanded[decision.decisionId] ?? false)
+                          ? '收起附注'
+                          : '+ 附注一句给 Agent（可选）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: DirectionATokens.mutedStone,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                if (widget.onApproveAndWhitelist != null &&
+                    isDecisionEligibleForWhitelist(decision)) ...[
+                  const SizedBox(width: 10),
+                  GestureDetector(
+                    key: ValueKey('decision_whitelist_${decision.decisionId}'),
+                    onTap: () => _openApproveAndWhitelist(decision),
+                    child: const Text(
+                      '批准并加白',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: DirectionATokens.warmAmber,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
             if (_noteExpanded[decision.decisionId] ?? false) ...[
               const SizedBox(height: 8),

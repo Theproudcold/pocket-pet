@@ -46,6 +46,11 @@ extension _SettingsDiagnosticsCoordinator on _LivingRoomScreenState {
         onFetchPairingDetails: _bridgeClient.fetchPairingDetails,
         onRunBridgeQuickstart:
             _isDesktopHost ? _handleRunBridgeQuickstart : null,
+        onFetchApprovalRules: _bridgeClient.fetchApprovalRules,
+        onCreateApprovalRule: _bridgeClient.createApprovalRule,
+        onToggleApprovalRule: (ruleId, enabled) =>
+            _bridgeClient.updateApprovalRule(ruleId, enabled: enabled),
+        onDeleteApprovalRule: _bridgeClient.deleteApprovalRule,
         latestUpdateResult: _latestUpdateResult,
         onCheckAppUpdate: _handleCheckAppUpdate,
         onOpenExternalUrl: _handleOpenExternalUrl,

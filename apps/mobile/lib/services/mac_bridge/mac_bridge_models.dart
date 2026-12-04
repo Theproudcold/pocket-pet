@@ -853,3 +853,125 @@ class MacBridgeProbeResult {
   final String? bridgeId;
   final String? sttProvider;
 }
+
+/// 低/中危审批白名单规则（对应 mac-bridge ApprovalWhitelistRule）
+class BridgeApprovalRule {
+  const BridgeApprovalRule({
+    required this.id,
+    required this.label,
+    required this.enabled,
+    required this.maxRiskLevel,
+    required this.commandPrefix,
+    this.source,
+    this.cwdPrefix,
+    this.hitCount = 0,
+    this.createdAt = 0,
+    this.updatedAt = 0,
+    this.lastHitAt,
+  });
+
+  final String id;
+  final String label;
+  final bool enabled;
+  final String maxRiskLevel;
+  final String commandPrefix;
+  final String? source;
+  final String? cwdPrefix;
+  final int hitCount;
+  final int createdAt;
+  final int updatedAt;
+  final int? lastHitAt;
+
+  String get riskLabel => maxRiskLevel == 'low' ? '仅低危' : '中危及以下';
+
+  BridgeApprovalRule copyWith({
+    String? label,
+    bool? enabled,
+    String? maxRiskLevel,
+    String? commandPrefix,
+    String? source,
+    String? cwdPrefix,
+    int? hitCount,
+    int? updatedAt,
+  }) =>
+      BridgeApprovalRule(
+        id: id,
+        label: label ?? this.label,
+        enabled: enabled ?? this.enabled,
+        maxRiskLevel: maxRiskLevel ?? this.maxRiskLevel,
+        commandPrefix: commandPrefix ?? this.commandPrefix,
+        source: source ?? this.source,
+        cwdPrefix: cwdPrefix ?? this.cwdPrefix,
+        hitCount: hitCount ?? this.hitCount,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        lastHitAt: lastHitAt,
+      );
+
+  factory BridgeApprovalRule.fromJson(Map<String, dynamic> json) =>
+      BridgeApprovalRule(
+        id: (json['id'] as String?) ?? '',
+        label: (json['label'] as String?) ?? '',
+        enabled: (json['enabled'] as bool?) ?? true,
+        maxRiskLevel: (json['maxRiskLevel'] as String?) == 'low'
+            ? 'low'
+            : 'medium',
+        commandPrefix: (json['commandPrefix'] as String?) ?? '',
+        source: (json['source'] as String?)?.trim().isEmpty == true
+            ? null
+            : json['source'] as String?,
+        cwdPrefix: (json['cwdPrefix'] as String?)?.trim().isEmpty == true
+            ? null
+            : json['cwdPrefix'] as String?,
+        hitCount: (json['hitCount'] as num?)?.toInt() ?? 0,
+        createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+        lastHitAt: ((json['lastHitAt'] ?? json['lastMatchedAt']) as num?)
+            ?.toInt(),
+      );
+}
+
+/// 新建低/中危审批白名单草稿
+class ApprovalRuleDraft {
+  const ApprovalRuleDraft({
+    required this.commandPrefix,
+    this.label,
+    this.maxRiskLevel = 'medium',
+    this.source,
+    this.cwdPrefix,
+    this.enabled = true,
+  });
+
+  final String commandPrefix;
+  final String? label;
+  final String maxRiskLevel;
+  final String? source;
+  final String? cwdPrefix;
+  final bool enabled;
+
+  Map<String, dynamic> toJson() => {
+        'commandPrefix': commandPrefix.trim(),
+        'maxRiskLevel': maxRiskLevel,
+        'enabled': enabled,
+        if (label != null && label!.trim().isNotEmpty) 'label': label!.trim(),
+        if (source != null && source!.trim().isNotEmpty)
+          'source': source!.trim(),
+        if (cwdPrefix != null && cwdPrefix!.trim().isNotEmpty)
+          'cwdPrefix': cwdPrefix!.trim(),
+      };
+}
+
+/// 审批白名单变更结果（增删改返回完整同步清单）
+class BridgeApprovalRuleMutationResult {
+  const BridgeApprovalRuleMutationResult({
+    required this.ok,
+    required this.message,
+    this.rule,
+    this.rules = const [],
+  });
+
+  final bool ok;
+  final String message;
+  final BridgeApprovalRule? rule;
+  final List<BridgeApprovalRule> rules;
+}

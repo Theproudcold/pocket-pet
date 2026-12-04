@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../services/mac_bridge_client.dart';
 import '../../theme/direction_a_theme.dart';
 import '../../widgets/pairing_qr_card.dart';
+import 'approval_rules_section.dart';
 import 'settings_widgets.dart';
 
 // 二级设置页：桌面连接器 / Mac 协同（配对、本机一键直连、Web 控制中心、AI 工具接入、开机常驻守护、语音引擎与连接自检）
@@ -1189,6 +1190,16 @@ class _MacBridgeSettingsPageState extends State<MacBridgeSettingsPage> {
             },
           ),
         ],
+
+        if (data.onFetchApprovalRules != null)
+          ApprovalRulesSection(
+            bridgeConnected: data.macBridgeConnectionState ==
+                MacBridgeConnectionState.connected,
+            onFetchRules: data.onFetchApprovalRules!,
+            onCreateRule: data.onCreateApprovalRule,
+            onToggleRule: data.onToggleApprovalRule,
+            onDeleteRule: data.onDeleteApprovalRule,
+          ),
 
         if (data.onInstallDesktopService != null &&
             data.onUninstallDesktopService != null) ...[

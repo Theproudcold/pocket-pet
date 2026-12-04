@@ -369,4 +369,199 @@ mixin _MacBridgeSetupApiMixin on _MacBridgeClientBase {
       return (ok: false, message: fallbackError, status: null);
     }
   }
+
+  /// 拉取低/中危审批白名单规则列表（GET /v1/approval-rules）
+  Future<List<BridgeApprovalRule>?> fetchApprovalRules() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/approval-rules'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      final raw = (map['rules'] as List<dynamic>?) ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(BridgeApprovalRule.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 新建低/中危审批白名单规则（POST /v1/approval-rules）
+  Future<BridgeApprovalRuleMutationResult> createApprovalRule(
+    ApprovalRuleDraft draft,
+  ) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '尚未连接桌面连接器',
+      );
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/approval-rules'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(draft.toJson()),
+      );
+      final map = _tryDecodeJsonMap(res.body);
+      if (res.statusCode != 200 && res.statusCode != 201) {
+        return BridgeApprovalRuleMutationResult(
+          ok: false,
+          message:
+              (map?['message'] as String?) ?? '规则创建失败 (${res.statusCode})',
+        );
+      }
+      final rawRule = map?['rule'];
+      final rule = rawRule is Map<String, dynamic>
+          ? BridgeApprovalRule.fromJson(rawRule)
+          : null;
+      final rules = _parseRuleList(map?['rules']);
+      return BridgeApprovalRuleMutationResult(
+        ok: true,
+        message: '已添加白名单规则',
+        rule: rule,
+        rules: rules,
+      );
+    } catch (_) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '新增白名单规则失败，请确认连接器在线',
+      );
+    }
+  }
+
+  /// 更新或启停低/中危审批白名单规则（PATCH /v1/approval-rules/:id）
+  Future<BridgeApprovalRuleMutationResult> updateApprovalRule(
+    String ruleId, {
+    bool? enabled,
+    String? label,
+    String? maxRiskLevel,
+    String? source,
+    String? cwdPrefix,
+    String? commandPrefix,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '尚未连接桌面连接器',
+      );
+    }
+    try {
+      final payload = <String, dynamic>{
+        'enabled': ?enabled,
+        if (label != null) 'label': label.trim(),
+        'maxRiskLevel': ?maxRiskLevel,
+        if (source != null) 'source': source.trim(),
+        if (cwdPrefix != null) 'cwdPrefix': cwdPrefix.trim(),
+        if (commandPrefix != null) 'commandPrefix': commandPrefix.trim(),
+      };
+      final res = await _transport.request(
+        method: 'PATCH',
+        uri: Uri.parse(
+          '$base/v1/approval-rules/${Uri.encodeComponent(ruleId)}',
+        ),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(payload),
+      );
+      final map = _tryDecodeJsonMap(res.body);
+      if (res.statusCode != 200) {
+        return BridgeApprovalRuleMutationResult(
+          ok: false,
+          message:
+              (map?['message'] as String?) ?? '更新规则失败 (${res.statusCode})',
+        );
+      }
+      final rawRule = map?['rule'];
+      return BridgeApprovalRuleMutationResult(
+        ok: true,
+        message: '已更新白名单规则',
+        rule: rawRule is Map<String, dynamic>
+            ? BridgeApprovalRule.fromJson(rawRule)
+            : null,
+        rules: _parseRuleList(map?['rules']),
+      );
+    } catch (_) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '更新白名单规则失败，请确认连接器在线',
+      );
+    }
+  }
+
+  /// 删除低/中危审批白名单规则（DELETE /v1/approval-rules/:id）
+  Future<BridgeApprovalRuleMutationResult> deleteApprovalRule(
+    String ruleId,
+  ) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '尚未连接桌面连接器',
+      );
+    }
+    try {
+      final res = await _transport.request(
+        method: 'DELETE',
+        uri: Uri.parse(
+          '$base/v1/approval-rules/${Uri.encodeComponent(ruleId)}',
+        ),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      final map = _tryDecodeJsonMap(res.body);
+      if (res.statusCode != 200) {
+        return BridgeApprovalRuleMutationResult(
+          ok: false,
+          message:
+              (map?['message'] as String?) ?? '删除规则失败 (${res.statusCode})',
+        );
+      }
+      return BridgeApprovalRuleMutationResult(
+        ok: true,
+        message: '已删除白名单规则',
+        rules: _parseRuleList(map?['rules']),
+      );
+    } catch (_) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '删除白名单规则失败，请确认连接器在线',
+      );
+    }
+  }
+
+  Map<String, dynamic>? _tryDecodeJsonMap(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<BridgeApprovalRule> _parseRuleList(dynamic raw) {
+    if (raw is! List<dynamic>) return const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(BridgeApprovalRule.fromJson)
+        .toList(growable: false);
+  }
 }

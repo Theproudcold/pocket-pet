@@ -187,8 +187,9 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
 
   void _handleResolveDecision(
     PendingDecision decision,
-    DecisionResolution resolution,
-  ) {
+    DecisionResolution resolution, {
+    bool announceWhisper = true,
+  }) {
     final entry = DecisionHistoryEntry.fromResolution(
       decision: decision,
       resolution: resolution,
@@ -221,6 +222,7 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
     unawaited(_bridgeClient.sendDecisionResolution(resolution));
     _persistSnapshot();
 
+    if (!announceWhisper) return;
     final hint = switch (resolution.outcome) {
       'approved' => '已批准执行 · ${_snapshot.pet.name}获得 +20 金币',
       'denied' => '已拒绝操作 · 已同步回传电脑端',
@@ -236,6 +238,33 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
           ? const [LinkageTarget.levelStrip, LinkageTarget.dockInbox]
           : const [LinkageTarget.dockInbox],
     );
+  }
+
+  /// 低/中危命令「批准并加白」：先向连接器写入白名单规则，成功后再正式拍板批准，绝不误批
+  Future<BridgeApprovalRuleMutationResult> _handleApproveAndWhitelist(
+    PendingDecision decision,
+    DecisionResolution resolution,
+    ApprovalRuleDraft draft,
+  ) async {
+    if (!isDecisionEligibleForWhitelist(decision)) {
+      return const BridgeApprovalRuleMutationResult(
+        ok: false,
+        message: '高危、极高危或含串联符的命令禁止加入免打扰白名单。',
+      );
+    }
+    final created = await _bridgeClient.createApprovalRule(draft);
+    if (!created.ok) {
+      return created;
+    }
+    _handleResolveDecision(decision, resolution, announceWhisper: false);
+    if (mounted) {
+      _showWhisper(
+        '已批准并添加免打扰规则 · ${draft.commandPrefix}',
+        tone: WhisperTone.celebrate,
+        targets: const [LinkageTarget.levelStrip, LinkageTarget.dockInbox],
+      );
+    }
+    return created;
   }
 
   /// 静默撤销一条尚未拍板的待办（不触发批准/拒绝，不发放金币，并同步通知 Mac 桥接消除背屏/手环待办）

@@ -19,6 +19,7 @@ import '../../services/desktop_pet_overlay_bridge.dart';
 import '../../services/diagnostic_bundle_service.dart';
 import '../../services/feedback_choreographer.dart';
 import '../../services/haptic_director.dart';
+import '../../services/mac_bridge/approval_rule_guard.dart';
 import '../../services/mac_bridge_client.dart';
 import '../../services/native_bridge.dart';
 import '../../services/notification_coordinator.dart';
@@ -614,6 +615,10 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
             activeAgents: _activeAgents,
             onResolve: _handleResolveDecision,
             onDismiss: _handleDismissDecision,
+            onApproveAndWhitelist:
+                _bridgeConnectionState == MacBridgeConnectionState.connected
+                    ? _handleApproveAndWhitelist
+                    : null,
             onInjectDemo: _handleInjectDemoDecision,
           ),
           useDesktopWideLayout,

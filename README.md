@@ -28,7 +28,7 @@
 <p align="center">
   <a href="https://github.com/Theproudcold/pocket-pet/releases/download/v0.1.0/pocket-pet-demo-v0.1.0.mp4"><strong>观看 / 下载 1080p 完整演示视频（40s · 含窑瓷音效 · 7.2 MB）</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Theproudcold/pocket-pet/releases">下载 v0.4.0 多端发行包（Android APK / macOS DMG / Windows 安装包 .exe / 背屏离线包）</a>
+  <a href="https://github.com/Theproudcold/pocket-pet/releases">下载 v0.5.0 多端发行包（Android APK / macOS DMG / Windows 安装包 .exe / 背屏离线包）</a>
 </p>
 
 | 小米 17 Pro 妙享背屏 · 高危两段错位二次确认 | 息屏直回 Mac · 审批完成与静音字幕 |

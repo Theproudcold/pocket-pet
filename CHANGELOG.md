@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.5.0] - 2026-12-05
+
+跨端审批白名单闭环、全端零插件原生安全凭据仓与桌面连接器模块化治理版本（M14）。
+
+### 新增与优化
+- **审批白名单跨端闭环（M14-1）**：
+  - 移动端 [`mac_bridge_setup_api.dart`](./apps/mobile/lib/services/mac_bridge/mac_bridge_setup_api.dart) 接通 `/v1/approval-rules` CRUD；
+  - 新增前端前置安全守卫 [`approval_rule_guard.dart`](./apps/mobile/lib/services/mac_bridge/approval_rule_guard.dart) 与服务端严格对齐，阻断 `high`/`critical`、`choice` 类型、壳链式注入与敏感路径进入白名单；
+  - 设置页新增「低/中危白名单减噪」管理卡与规则弹窗（[`approval_rules_section.dart`](./apps/mobile/lib/screens/settings/approval_rules_section.dart)），决策信箱（[`decision_inbox_sheet.dart`](./apps/mobile/lib/screens/decision_inbox_sheet.dart)）支持对安全低/中危命令一键「批准并加白」。
+- **全端零插件原生安全凭据存储（M14-2）**：
+  - 在统一 `MethodChannel`（`com.pocketpet/native_bridge`）实现 `readSecureSecret` / `writeSecureSecret` / `deleteSecureSecret`：iOS Keychain、macOS Keychain、Android Keystore AES-256-GCM（[`SecureVaultStore.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/SecureVaultStore.kt)）与 Windows Win32 DPAPI（[`pocket_pet_bridge.cpp`](./apps/mobile/windows/runner/pocket_pet_bridge.cpp)）；
+  - Android 息屏直回（[`MainActivity.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/MainActivity.kt) / [`HardwareActionDispatcher.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/HardwareActionDispatcher.kt)）彻底移除 `SharedPreferences` 明文 `bearerToken`；
+  - [`PetRepository`](./apps/mobile/lib/storage/pet_repository.dart) 接入 [`SecureSecretStore`](./apps/mobile/lib/services/secure_secret_store.dart)，对 `bearerToken` 与 `aiModelApiKey` 进行磁盘脱敏与历史明文自动迁移，并防止后续保存快照重泄明文。
+- **桌面连接器控制中心类型化与模块治理（M14-3）**：
+  - 将 `consoleHtml.ts` 拆离为独立静态前端 [`apps/mac-bridge/src/console/client/`](./apps/mac-bridge/src/console/client/)（独立 HTML/CSS/TS + [`tsconfig.console.json`](./apps/mac-bridge/tsconfig.console.json) + 确定性生成器 [`build-console.mjs`](./apps/mac-bridge/scripts/build-console.mjs)），并纳入 `check-sync-consistency.mjs` 产物一致性门禁；
+  - 将 `server.ts` 与 `store.ts` 按职责拆解为 `routes/*` 与 `storage/*`，同时修复 `QueuedJsonFileWriter.flush()` 循环等待与多写器并发测试清理竞争。
+
 ## [0.4.0] - 2026-12-04
 
 小米 17 Pro 背屏四模式样式与 3D 陶瓷渲染重构、Shizuku AIDL 原位写入及全链路脱敏排查系统版本（注：`v0.3.0` 标签此前因 CI 构建阶段遭遇 Maven Central 瞬时 `429` 限流未产出公开 Release，本版本完整包含 `0.3.0` 及以下全新能力）。

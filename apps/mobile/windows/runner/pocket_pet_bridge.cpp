@@ -5,11 +5,13 @@
 #include <flutter_windows.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <wincrypt.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -97,6 +99,158 @@ bool IsSafeCueKey(const std::string& key) {
   return std::all_of(key.begin(), key.end(), [](unsigned char ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
   });
+}
+
+// 校验原生安全凭据键名（仅允许 ASCII 小写字母、数字、_ . -，禁止 .. 回溯）
+bool IsSafeSecretKey(const std::string& key) {
+  if (key.empty() || key.size() > 64) return false;
+  if (key.find("..") != std::string::npos) return false;
+  return std::all_of(key.begin(), key.end(), [](unsigned char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+           ch == '_' || ch == '.' || ch == '-';
+  });
+}
+
+std::wstring GetWideEnvVar(const wchar_t* name) {
+  const DWORD len = ::GetEnvironmentVariableW(name, nullptr, 0);
+  if (len == 0) {
+    return std::wstring();
+  }
+  std::wstring value(static_cast<size_t>(len), L'\0');
+  const DWORD written = ::GetEnvironmentVariableW(name, value.data(), len);
+  if (written == 0 || written >= len) {
+    return std::wstring();
+  }
+  value.resize(static_cast<size_t>(written));
+  return value;
+}
+
+bool EnsureDirectoryExists(const std::wstring& dir_path) {
+  if (dir_path.empty()) return false;
+  if (::CreateDirectoryW(dir_path.c_str(), nullptr) != FALSE) {
+    return true;
+  }
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    const DWORD attrs = ::GetFileAttributesW(dir_path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES &&
+           (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  }
+  return false;
+}
+
+std::wstring GetSecureVaultFilePath(const std::string& key, bool ensure_dirs) {
+  if (!IsSafeSecretKey(key)) {
+    return std::wstring();
+  }
+  std::wstring base_dir = GetWideEnvVar(L"LOCALAPPDATA");
+  if (base_dir.empty()) {
+    base_dir = GetWideEnvVar(L"APPDATA");
+  }
+  if (base_dir.empty()) {
+    base_dir = GetWideEnvVar(L"USERPROFILE");
+  }
+  if (base_dir.empty()) {
+    return std::wstring();
+  }
+  while (!base_dir.empty() &&
+         (base_dir.back() == L'\\' || base_dir.back() == L'/')) {
+    base_dir.pop_back();
+  }
+  if (base_dir.empty()) {
+    return std::wstring();
+  }
+  const std::wstring app_dir = base_dir + L"\\PocketPet";
+  const std::wstring vault_dir = app_dir + L"\\vault";
+  if (ensure_dirs) {
+    if (!EnsureDirectoryExists(app_dir) || !EnsureDirectoryExists(vault_dir)) {
+      return std::wstring();
+    }
+  }
+  const std::wstring wide_key = Utf16FromUtf8(key);
+  if (wide_key.empty()) {
+    return std::wstring();
+  }
+  return vault_dir + L"\\" + wide_key + L".dpapi";
+}
+
+bool WriteBytesAtomically(const std::wstring& target_path,
+                          const BYTE* data,
+                          DWORD size) {
+  if (!data || size == 0) return false;
+  const std::wstring tmp_path = target_path + L".tmp";
+  HANDLE file_handle = ::CreateFileW(tmp_path.c_str(), GENERIC_WRITE, 0,
+                                     nullptr, CREATE_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file_handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  DWORD total_written = 0;
+  bool write_ok = true;
+  while (total_written < size) {
+    DWORD chunk = 0;
+    if (!::WriteFile(file_handle, data + total_written, size - total_written,
+                     &chunk, nullptr) ||
+        chunk == 0) {
+      write_ok = false;
+      break;
+    }
+    total_written += chunk;
+  }
+  if (write_ok) {
+    ::FlushFileBuffers(file_handle);
+  }
+  ::CloseHandle(file_handle);
+  if (!write_ok) {
+    ::DeleteFileW(tmp_path.c_str());
+    return false;
+  }
+  if (::MoveFileExW(tmp_path.c_str(), target_path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ==
+      FALSE) {
+    ::DeleteFileW(tmp_path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool ReadBytesFromFile(const std::wstring& file_path,
+                       std::vector<BYTE>* out_bytes) {
+  if (!out_bytes) return false;
+  out_bytes->clear();
+  HANDLE file_handle = ::CreateFileW(file_path.c_str(), GENERIC_READ,
+                                     FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file_handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  LARGE_INTEGER file_size{};
+  if (::GetFileSizeEx(file_handle, &file_size) == FALSE ||
+      file_size.QuadPart <= 0 || file_size.QuadPart > 131072LL) {
+    ::CloseHandle(file_handle);
+    return false;
+  }
+  const DWORD expected = static_cast<DWORD>(file_size.QuadPart);
+  out_bytes->resize(static_cast<size_t>(expected));
+  DWORD total_read = 0;
+  bool read_ok = true;
+  while (total_read < expected) {
+    DWORD chunk = 0;
+    if (!::ReadFile(file_handle, out_bytes->data() + total_read,
+                    expected - total_read, &chunk, nullptr)) {
+      read_ok = false;
+      break;
+    }
+    if (chunk == 0) {
+      break;
+    }
+    total_read += chunk;
+  }
+  ::CloseHandle(file_handle);
+  if (!read_ok || total_read != expected) {
+    out_bytes->clear();
+    return false;
+  }
+  return true;
 }
 
 std::string GetStringArg(const flutter::EncodableMap* args,
@@ -1025,6 +1179,30 @@ void PocketPetWindowsBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "readSecureSecret") {
+    const std::string key = GetStringArg(args, "key");
+    const auto secret = ReadSecureSecret(key);
+    if (secret.has_value()) {
+      result->Success(flutter::EncodableValue(*secret));
+    } else {
+      result->Success();
+    }
+    return;
+  }
+
+  if (method == "writeSecureSecret") {
+    const std::string key = GetStringArg(args, "key");
+    const std::string value = GetStringArg(args, "value");
+    result->Success(flutter::EncodableValue(WriteSecureSecret(key, value)));
+    return;
+  }
+
+  if (method == "deleteSecureSecret") {
+    const std::string key = GetStringArg(args, "key");
+    result->Success(flutter::EncodableValue(DeleteSecureSecret(key)));
+    return;
+  }
+
   if (method == "playLinearHaptic" || method == "speakText" ||
       method == "setDesktopPetVisible") {
     result->Success(flutter::EncodableValue(false));
@@ -1870,4 +2048,93 @@ bool PocketPetWindowsBridge::PlayCeramicSoundCue(
   }
   return ::PlaySoundW(wav_path.c_str(), nullptr,
                       SND_FILENAME | SND_ASYNC | SND_NODEFAULT) != FALSE;
+}
+
+std::optional<std::string> PocketPetWindowsBridge::ReadSecureSecret(
+    const std::string& key) const {
+  if (!IsSafeSecretKey(key)) {
+    return std::nullopt;
+  }
+  const std::wstring file_path = GetSecureVaultFilePath(key, false);
+  if (file_path.empty()) {
+    return std::nullopt;
+  }
+  std::vector<BYTE> cipher_buf;
+  if (!ReadBytesFromFile(file_path, &cipher_buf) || cipher_buf.empty()) {
+    return std::nullopt;
+  }
+  DATA_BLOB in_blob{};
+  in_blob.cbData = static_cast<DWORD>(cipher_buf.size());
+  in_blob.pbData = cipher_buf.data();
+  DATA_BLOB out_blob{};
+  const BOOL ok =
+      ::CryptUnprotectData(&in_blob, nullptr, nullptr, nullptr, nullptr,
+                           CRYPTPROTECT_UI_FORBIDDEN, &out_blob);
+  if (ok == FALSE || !out_blob.pbData) {
+    if (out_blob.pbData) {
+      ::LocalFree(out_blob.pbData);
+    }
+    return std::nullopt;
+  }
+  std::string result_str(reinterpret_cast<const char*>(out_blob.pbData),
+                         static_cast<size_t>(out_blob.cbData));
+  ::SecureZeroMemory(out_blob.pbData, out_blob.cbData);
+  ::LocalFree(out_blob.pbData);
+  return result_str;
+}
+
+bool PocketPetWindowsBridge::WriteSecureSecret(
+    const std::string& key,
+    const std::string& value) const {
+  if (!IsSafeSecretKey(key)) {
+    return false;
+  }
+  if (value.empty()) {
+    return DeleteSecureSecret(key);
+  }
+  if (value.size() > 65536) {
+    return false;
+  }
+  const std::wstring file_path = GetSecureVaultFilePath(key, true);
+  if (file_path.empty()) {
+    return false;
+  }
+  std::vector<BYTE> plain_buf(value.size());
+  std::memcpy(plain_buf.data(), value.data(), value.size());
+  DATA_BLOB in_blob{};
+  in_blob.cbData = static_cast<DWORD>(plain_buf.size());
+  in_blob.pbData = plain_buf.data();
+  DATA_BLOB out_blob{};
+  const BOOL ok = ::CryptProtectData(&in_blob, L"PocketPetSecret", nullptr,
+                                     nullptr, nullptr,
+                                     CRYPTPROTECT_UI_FORBIDDEN, &out_blob);
+  if (!plain_buf.empty()) {
+    ::SecureZeroMemory(plain_buf.data(), plain_buf.size());
+  }
+  if (ok == FALSE || !out_blob.pbData || out_blob.cbData == 0) {
+    if (out_blob.pbData) {
+      ::LocalFree(out_blob.pbData);
+    }
+    return false;
+  }
+  const bool written =
+      WriteBytesAtomically(file_path, out_blob.pbData, out_blob.cbData);
+  ::SecureZeroMemory(out_blob.pbData, out_blob.cbData);
+  ::LocalFree(out_blob.pbData);
+  return written;
+}
+
+bool PocketPetWindowsBridge::DeleteSecureSecret(const std::string& key) const {
+  if (!IsSafeSecretKey(key)) {
+    return false;
+  }
+  const std::wstring file_path = GetSecureVaultFilePath(key, false);
+  if (file_path.empty()) {
+    return false;
+  }
+  if (::DeleteFileW(file_path.c_str()) != FALSE) {
+    return true;
+  }
+  const DWORD err = ::GetLastError();
+  return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
 }

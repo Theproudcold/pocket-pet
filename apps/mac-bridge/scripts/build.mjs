@@ -2,10 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
+import { buildConsoleAssets } from './build-console.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bridgeRoot = path.resolve(__dirname, '..');
 const distDir = path.join(bridgeRoot, 'dist');
+
+// 打包主进程前先同步编译内置 Web 控制中心内联静态资源
+await buildConsoleAssets();
 
 // 清空旧编译产物，确保单目录打包纯净可复现
 fs.rmSync(distDir, { recursive: true, force: true });

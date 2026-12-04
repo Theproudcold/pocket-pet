@@ -546,4 +546,69 @@ mixin _NativeBridgeDesktopDiagnosticsMixin on _NativeBridgeBase {
       return false;
     }
   }
+
+  /// 从原生安全凭据仓（iOS/macOS Keychain、Android Keystore、Windows DPAPI）读取敏感凭据
+  Future<String?> readSecureSecret(String key) async {
+    final normalized = key.trim();
+    if (!_supportsNative || normalized.isEmpty) return null;
+    try {
+      final value = await _channel.invokeMethod<String>('readSecureSecret', {
+        'key': normalized,
+      });
+      if (value == null || value.isEmpty) return null;
+      return value;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'security',
+        '读取原生安全凭据失败',
+        fields: {'key': normalized, 'code': e.code, 'message': e.message},
+      );
+      return null;
+    }
+  }
+
+  /// 将敏感凭据写入原生安全凭据仓（空串等价删除；失败返回 false 供上层优雅降级）
+  Future<bool> writeSecureSecret(String key, String value) async {
+    final normalized = key.trim();
+    if (!_supportsNative || normalized.isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('writeSecureSecret', {
+        'key': normalized,
+        'value': value,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'security',
+        '写入原生安全凭据失败',
+        fields: {'key': normalized, 'code': e.code, 'message': e.message},
+      );
+      return false;
+    }
+  }
+
+  /// 从原生安全凭据仓删除指定键凭据
+  Future<bool> deleteSecureSecret(String key) async {
+    final normalized = key.trim();
+    if (!_supportsNative || normalized.isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('deleteSecureSecret', {
+        'key': normalized,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn(
+        'security',
+        '删除原生安全凭据失败',
+        fields: {'key': normalized, 'code': e.code, 'message': e.message},
+      );
+      return false;
+    }
+  }
 }

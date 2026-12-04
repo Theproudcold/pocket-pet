@@ -53,23 +53,25 @@ object HardwareActionDispatcher {
         endpointPath: String,
         payloadJson: String
     ) {
-        val prefs = context.getSharedPreferences(
-            PocketPetContentProvider.PREFS_BRIDGE,
-            Context.MODE_PRIVATE
-        )
-        val baseUrl = prefs.getString(PocketPetContentProvider.KEY_BASE_URL, null)
-            ?.trimEnd('/') ?: run {
-            NativeFileLogger.warn(
-                "rearscreen",
-                "息屏直回跳过：未配置桥接地址",
-                mapOf("endpoint" to endpointPath)
-            )
-            return
-        }
-        val token = prefs.getString(PocketPetContentProvider.KEY_BEARER_TOKEN, null) ?: return
-        if (baseUrl.isEmpty() || token.isEmpty()) return
-
+        val appContext = context.applicationContext
         ioExecutor.execute {
+            val prefs = appContext.getSharedPreferences(
+                PocketPetContentProvider.PREFS_BRIDGE,
+                Context.MODE_PRIVATE
+            )
+            val baseUrl = prefs.getString(PocketPetContentProvider.KEY_BASE_URL, null)
+                ?.trimEnd('/') ?: run {
+                NativeFileLogger.warn(
+                    "rearscreen",
+                    "息屏直回跳过：未配置桥接地址",
+                    mapOf("endpoint" to endpointPath)
+                )
+                return@execute
+            }
+            val token = SecureVaultStore.readOrMigrateLegacyBridgeToken(appContext)
+                ?: return@execute
+            if (baseUrl.isEmpty() || token.isEmpty()) return@execute
+
             var conn: HttpURLConnection? = null
             try {
                 val url = URL("$baseUrl$endpointPath")

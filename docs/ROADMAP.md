@@ -90,3 +90,8 @@
 - [x] **M13-2 低/中危审批规则引擎（白名单减噪）**：新增 `approvalRules.ts` 与 `/v1/approval-rules` CRUD 及控制台配置卡，支持按来源 / 目录前缀 / 命令前缀自动放行 `low` / `medium` 级常规操作并记录免打扰次数；硬件级硬编码禁止 `high` / `critical`、壳链式注入与路径越界进入白名单
 - [x] **M13-3 伴工复盘与任务卡片增强**：新增 `companionStats.ts` 与 `/v1/companion/summary`，按本地自然日持久化聚合各 Agent 专注时长（含实时在途叠加）、会话轮次、拍板/免打扰次数与时间线；同步上线 Web 控制中心与 Flutter 成长档案「伴工复盘」轻卡片
 - [x] **M13-4 更多 Agent 运行态自动感知**：新增通用 `agentNotifyHook.ts`、`bin/agent-notify-hook.mjs` 与 `POST /v1/hooks/agent-notify`；`setup.ts` 升级 Codex CLI `config.toml`（根表 `notify =` + 保护用户自定义项）与 Cursor `hooks.json` 安全合并（零明文密钥），并纳入自包含构建打包与单测验证
+
+## M14 · 跨端协同闭环、全端原生凭据加密与连接器模块治理
+- [x] **M14-1 审批白名单跨端闭环（`apps/mobile`）**：补齐 `MacBridgeClient` `/v1/approval-rules` CRUD、客户端安全守卫（`approval_rule_guard.dart` 阻断 `high`/`critical`/`choice`、壳链式注入与敏感目录前缀）、设置页规则配置卡与管理弹窗，以及决策信箱符合条件的 `low`/`medium` 待办一键「批准并加白」
+- [x] **M14-2 全端零插件原生安全凭据存储与脱敏持久化**：在 iOS Keychain、macOS Keychain、Android Keystore AES-256-GCM（`SecureVaultStore`）与 Windows Win32 DPAPI 统一接入 `readSecureSecret`/`writeSecureSecret`/`deleteSecureSecret`；`PetRepository` 对接 `SecureSecretStore` 对 `bearerToken` 与 `apiKey` 进行磁盘脱敏与历史明文自动迁移，Android 息屏直回（`MainActivity`/`HardwareActionDispatcher`）同步切入加密仓（Windows MSVC 编译与真机 Keychain/Keystore/DPAPI 联调待对应宿主实测）
+- [x] **M14-3 连接器控制中心类型化与模块化拆解（`apps/mac-bridge`）**：将 `consoleHtml.ts` 抽离为 `src/console/client/*`（独立 CSS/HTML/TS + `tsconfig.console.json` + 确定性 `build-console.mjs` 与 `check-sync-consistency.mjs` 产物门禁），并按路由域与存储职责拆解 `server.ts`（`src/routes/*`）与 `store.ts`（`src/storage/*`）

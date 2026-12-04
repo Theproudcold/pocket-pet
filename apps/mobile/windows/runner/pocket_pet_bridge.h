@@ -94,6 +94,10 @@ class PocketPetWindowsBridge {
   bool RevealFileInExplorer(const std::string& raw_path) const;
   bool OpenWindowsNotificationSettings() const;
   bool PlayCeramicSoundCue(const std::string& cue_key) const;
+  std::optional<std::string> ReadSecureSecret(const std::string& key) const;
+  bool WriteSecureSecret(const std::string& key,
+                         const std::string& value) const;
+  bool DeleteSecureSecret(const std::string& key) const;
 
   HWND hwnd_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;

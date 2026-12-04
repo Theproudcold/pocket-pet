@@ -82,6 +82,10 @@ class SettingsViewData {
     this.onUninstallDesktopService,
     this.onFetchPairingDetails,
     this.onRunBridgeQuickstart,
+    this.onFetchApprovalRules,
+    this.onCreateApprovalRule,
+    this.onToggleApprovalRule,
+    this.onDeleteApprovalRule,
     // AI 大模型
     this.aiModelConfig = const AiModelConfig(),
     this.onSaveAiModelConfig,
@@ -187,6 +191,16 @@ class SettingsViewData {
   final Future<BridgePairingDetails?> Function()? onFetchPairingDetails;
   final Future<BridgeQuickstartResult> Function({bool installService})?
       onRunBridgeQuickstart;
+  final Future<List<BridgeApprovalRule>?> Function()? onFetchApprovalRules;
+  final Future<BridgeApprovalRuleMutationResult> Function(
+    ApprovalRuleDraft draft,
+  )? onCreateApprovalRule;
+  final Future<BridgeApprovalRuleMutationResult> Function(
+    String ruleId,
+    bool enabled,
+  )? onToggleApprovalRule;
+  final Future<BridgeApprovalRuleMutationResult> Function(String ruleId)?
+      onDeleteApprovalRule;
 
   // AI 大模型
   final AiModelConfig aiModelConfig;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildConsoleAssets } from '../apps/mac-bridge/scripts/build-console.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -398,7 +399,12 @@ const unifiedVersion = assertVersionSingleSourceOfTruth();
 const swiftSourceCount = assertMacosPbxprojSwiftCompleteness();
 const swiftSanitizerStatus = assertMacosSwiftLogSanitizerGolden();
 
-// 4. 校验桌面连接器自包含构建产物存在且包含可执行 shebang
+// 4. 校验 Web 控制中心生成物与客户端源码一致，且桌面连接器自包含构建产物存在
+try {
+  await buildConsoleAssets({ checkOnly: true });
+} catch (err) {
+  fail(err instanceof Error ? err.message : String(err));
+}
 const cliPath = path.join(repoRoot, 'apps/mac-bridge/dist/cli.js');
 const mcpPath = path.join(repoRoot, 'apps/mac-bridge/dist/mcp/stdioMain.js');
 if (!fs.existsSync(cliPath) || fs.statSync(cliPath).size === 0) {

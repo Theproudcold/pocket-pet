@@ -203,21 +203,98 @@ final class MacBridgeProcessManager {
     }
   }
 
-  /// 将连接器 Bearer Token 安全存入 macOS Keychain（空值即清理）
-  func saveTokenToKeychain(_ token: String) {
+  /// 校验原生凭据存储键名仅含 ASCII 小写字母、数字、下划线、点与连字符，防止非法键名注入
+  private func isSafeSecretKey(_ key: String) -> Bool {
+    guard !key.isEmpty, key.count <= 64, !key.contains("..") else { return false }
+    for scalar in key.unicodeScalars {
+      let v = scalar.value
+      let ok = (v >= 97 && v <= 122) || // a-z
+        (v >= 48 && v <= 57) || // 0-9
+        v == 95 || // _
+        v == 46 || // .
+        v == 45    // -
+      if !ok { return false }
+    }
+    return true
+  }
+
+  /// 从 macOS 传统钥匙串读取指定键的敏感凭据（兼容未签名本地构建，未找到或失败返回 nil）
+  func readSecretFromKeychain(key: String) -> String? {
+    guard isSafeSecretKey(key) else { return nil }
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keychainService,
-      kSecAttrAccount as String: keychainTokenAccount,
+      kSecAttrAccount as String: key,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status != errSecSuccess && status != errSecItemNotFound {
+      logger.append(
+        level: "warn",
+        category: "security",
+        message: "macOS Keychain 读取凭据失败 (key=\(key), OSStatus=\(status))"
+      )
+    }
+    guard status == errSecSuccess,
+          let data = item as? Data,
+          let text = String(data: data, encoding: .utf8) else {
+      return nil
+    }
+    return text
+  }
+
+  /// 将敏感凭据写入 macOS 传统钥匙串（空字符串等价清理；失败返回 false 供上层降级）
+  func writeSecretToKeychain(key: String, value: String) -> Bool {
+    guard isSafeSecretKey(key) else { return false }
+    if value.isEmpty {
+      return deleteSecretFromKeychain(key: key)
+    }
+    guard let data = value.data(using: .utf8) else { return false }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
     ]
     SecItemDelete(query as CFDictionary)
-    guard !token.isEmpty, let data = token.data(using: .utf8) else { return }
     var item = query
     item[kSecValueData as String] = data
     let status = SecItemAdd(item as CFDictionary, nil)
     if status != errSecSuccess {
-      logger.append(level: "warn", category: "security", message: "macOS Keychain 保存 Token 失败: OSStatus=\(status)")
+      logger.append(
+        level: "warn",
+        category: "security",
+        message: "macOS Keychain 保存凭据失败 (key=\(key), OSStatus=\(status))"
+      )
+      return false
     }
+    return true
+  }
+
+  /// 从 macOS 钥匙串删除指定键凭据（项不存在亦视为删除成功）
+  func deleteSecretFromKeychain(key: String) -> Bool {
+    guard isSafeSecretKey(key) else { return false }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    if status != errSecSuccess && status != errSecItemNotFound {
+      logger.append(
+        level: "warn",
+        category: "security",
+        message: "macOS Keychain 删除凭据失败 (key=\(key), OSStatus=\(status))"
+      )
+      return false
+    }
+    return true
+  }
+
+  /// 将连接器 Bearer Token 安全存入 macOS Keychain（空值即清理）
+  func saveTokenToKeychain(_ token: String) {
+    _ = writeSecretToKeychain(key: keychainTokenAccount, value: token)
   }
 
   /// 仅允许通过系统浏览器打开校验通过的 http/https 链接

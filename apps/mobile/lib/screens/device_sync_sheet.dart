@@ -1,21 +1,15 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
-import '../services/ai_model_client.dart';
-import '../services/app_logger.dart';
 import '../services/app_update_service.dart';
 import '../services/desktop_pet_controller.dart';
 import '../services/haptic_director.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
-import '../services/sound_models.dart';
 import '../theme/direction_a_theme.dart';
-import '../widgets/pet_rive_contract.dart';
-import '../widgets/pet_stage_view.dart';
 import '../widgets/quick_setup_sheet.dart';
 import 'settings/about_update_page.dart';
 import 'settings/ai_model_settings_page.dart';
@@ -23,6 +17,7 @@ import 'settings/diagnostics_lab_page.dart';
 import 'settings/mac_bridge_settings_page.dart';
 import 'settings/notification_settings_page.dart';
 import 'settings/rear_screen_settings_page.dart';
+import 'settings/settings_dialogs.dart';
 import 'settings/settings_widgets.dart';
 import 'settings/sound_settings_page.dart';
 import 'settings/xiaomi_band_settings_page.dart';
@@ -33,187 +28,14 @@ import 'settings/xiaomi_band_settings_page.dart';
 class DeviceSyncSheet extends StatefulWidget {
   const DeviceSyncSheet({
     super.key,
-    required this.snapshot,
-    required this.iosLiveActivityEnabled,
-    required this.hapticsEnabled,
-    required this.capabilities,
-    required this.notificationPreferences,
-    required this.notificationPermission,
-    required this.scheduledNotifications,
-    required this.onUpdateNotificationPreferences,
-    required this.onUpdateCalibration,
-    required this.onToggleIosLiveActivity,
-    required this.onToggleHaptics,
-    this.soundPreferences = const SoundPreferences(),
-    this.onUpdateSoundPreferences,
-    this.randomActionsEnabled = true,
-    this.onToggleRandomActions,
-    required this.onToggleMacBridge,
-    required this.onExportRearScreen,
-    this.onLoadRearScreenStatus,
-    this.onRequestShizukuPermission,
-    this.onOpenShizukuApp,
-    this.onOpenRearScreenSettings,
-    this.onRestoreRearScreenSlot,
-    this.macBridgeConfig,
-    this.macBridgeConnectionState = MacBridgeConnectionState.disconnected,
-    this.macBridgeError,
-    this.onSaveMacBridgeConfig,
-    this.onProbeMacBridge,
-    this.onFetchMacBridgeDiagnostics,
-    this.onRotateMacBridgeToken,
-    this.onDisconnectMacBridge,
-    this.onSwitchSttProvider,
-    this.onRequestNotificationPermission,
-    this.onSendTestNotification,
-    this.onSendBandTestNotification,
-    this.onToggleSilentSubtitle,
-    this.onRenamePet,
-    this.rivAssetManifest = PetRivAssetManifest.empty,
-    this.onExportBackupJson,
-    this.onRestoreBackupJson,
-    this.onPetTap,
-    this.petFxTrigger,
-    this.onFastForwardHours,
-    this.onInjectDemoDecision,
-    this.onSubpageActiveChanged,
+    required this.viewData,
     this.embedded = false,
-    this.isActive = true,
-    this.isDesktopMode = false,
-    this.desktopCoexistenceSupported = false,
-    this.desktopMiniMode = false,
-    this.desktopAlwaysOnTop = false,
-    this.desktopPetPreferences = const DesktopPetPreferences(),
-    this.onToggleDesktopMiniMode,
-    this.onToggleDesktopAlwaysOnTop,
-    this.onUpdateDesktopPetPreferences,
-    this.onTeleportDesktopPet,
-    this.onAutoDiscoverLocalBridge,
-    this.onOpenBridgeConsole,
-    this.onSyncPetSnapshotNow,
-    this.onFetchBridgeIntegrations,
-    this.onApplyBridgeIntegration,
-    this.onInstallDesktopService,
-    this.onUninstallDesktopService,
-    this.aiModelConfig = const AiModelConfig(),
-    this.onSaveAiModelConfig,
-    this.onTestAiModelConfig,
-    this.onFetchBridgeAiConfig,
-    this.onDiscoverAiProviders,
-    this.onFetchPairingDetails,
-    this.onRunBridgeQuickstart,
-    this.latestUpdateResult,
-    this.onCheckAppUpdate,
-    this.onOpenExternalUrl,
-    this.debugLogEnabled = false,
-    this.onToggleDebugLog,
-    this.onExportDiagnosticBundle,
-    this.onCopyDiagnosticSummary,
-    this.onRevealDiagnosticFile,
-    this.onClearDiagnosticLogs,
-    this.onLoadDiagnosticLogs,
+    this.onSubpageActiveChanged,
   });
 
-  final PocketPetSnapshot snapshot;
-  final bool iosLiveActivityEnabled;
-  final bool hapticsEnabled;
-  final NativeDeviceCapabilities capabilities;
-  final NotificationPreferences notificationPreferences;
-  final NotificationPermissionStatus notificationPermission;
-  final List<ScheduledNotificationItem> scheduledNotifications;
-  final ValueChanged<NotificationPreferences> onUpdateNotificationPreferences;
-  final ValueChanged<RearScreenCalibration> onUpdateCalibration;
-  final ValueChanged<bool> onToggleIosLiveActivity;
-  final ValueChanged<bool> onToggleHaptics;
-  final SoundPreferences soundPreferences;
-  final ValueChanged<SoundPreferences>? onUpdateSoundPreferences;
-  final bool randomActionsEnabled;
-  final ValueChanged<bool>? onToggleRandomActions;
-  final VoidCallback onToggleMacBridge;
-  final Future<RearScreenExportResult> Function(
-    RearScreenCalibration calibration, {
-    required bool preferShizuku,
-    String? slotId,
-  }) onExportRearScreen;
-  final Future<RearScreenDeployStatus> Function()? onLoadRearScreenStatus;
-  final Future<RearScreenDeployStatus> Function()? onRequestShizukuPermission;
-  final Future<bool> Function()? onOpenShizukuApp;
-  final Future<bool> Function({bool preferAiWallpaperList})?
-      onOpenRearScreenSettings;
-  final Future<({bool ok, String message, String? errorCode})> Function(
-    String slotId,
-  )? onRestoreRearScreenSlot;
-  final MacBridgeConfig? macBridgeConfig;
-  final MacBridgeConnectionState macBridgeConnectionState;
-  final String? macBridgeError;
-  final Future<void> Function(MacBridgeConfig config)? onSaveMacBridgeConfig;
-  final Future<MacBridgeProbeResult> Function(MacBridgeConfig config)?
-      onProbeMacBridge;
-  final Future<MacBridgeDiagnostics?> Function()? onFetchMacBridgeDiagnostics;
-  final Future<({bool ok, String message})> Function()? onRotateMacBridgeToken;
-  final Future<void> Function()? onDisconnectMacBridge;
-  final ValueChanged<String>? onSwitchSttProvider;
-  final Future<void> Function()? onRequestNotificationPermission;
-  final Future<bool> Function()? onSendTestNotification;
-  final Future<bool> Function()? onSendBandTestNotification;
-  final ValueChanged<bool>? onToggleSilentSubtitle;
-  final ValueChanged<String>? onRenamePet;
-  final PetRivAssetManifest rivAssetManifest;
-  final String Function()? onExportBackupJson;
-  final Future<({bool ok, String message})> Function(String rawJson)?
-      onRestoreBackupJson;
-  final VoidCallback? onPetTap;
-  final PetFxTrigger? petFxTrigger;
-  final ValueChanged<int>? onFastForwardHours;
-  final ValueChanged<String>? onInjectDemoDecision;
-  final ValueChanged<bool>? onSubpageActiveChanged;
+  final SettingsViewData viewData;
   final bool embedded;
-  final bool isActive;
-  final bool isDesktopMode;
-  final bool desktopCoexistenceSupported;
-  final bool desktopMiniMode;
-  final bool desktopAlwaysOnTop;
-  final DesktopPetPreferences desktopPetPreferences;
-  final VoidCallback? onToggleDesktopMiniMode;
-  final ValueChanged<bool>? onToggleDesktopAlwaysOnTop;
-  final ValueChanged<DesktopPetPreferences>? onUpdateDesktopPetPreferences;
-  final ValueChanged<String>? onTeleportDesktopPet;
-  final Future<({bool ok, String message})> Function()?
-      onAutoDiscoverLocalBridge;
-  final Future<bool> Function()? onOpenBridgeConsole;
-  final Future<({bool ok, String message})> Function()? onSyncPetSnapshotNow;
-  final Future<List<BridgeIntegrationItem>?> Function()?
-      onFetchBridgeIntegrations;
-  final Future<List<BridgeIntegrationItem>?> Function(String target)?
-      onApplyBridgeIntegration;
-  final Future<({bool ok, String message, BridgeServiceStatus? status})>
-      Function()? onInstallDesktopService;
-  final Future<({bool ok, String message, BridgeServiceStatus? status})>
-      Function()? onUninstallDesktopService;
-  final AiModelConfig aiModelConfig;
-  final Future<({bool ok, String message})> Function(
-    AiModelConfig config, {
-    bool clearApiKey,
-  })? onSaveAiModelConfig;
-  final Future<AiModelTestResult> Function(AiModelConfig config)?
-      onTestAiModelConfig;
-  final Future<BridgeAiConfigSummary?> Function()? onFetchBridgeAiConfig;
-  final Future<List<DiscoveredAiProvider>> Function()? onDiscoverAiProviders;
-  final Future<BridgePairingDetails?> Function()? onFetchPairingDetails;
-  final Future<BridgeQuickstartResult> Function({bool installService})?
-      onRunBridgeQuickstart;
-  final AppUpdateCheckResult? latestUpdateResult;
-  final Future<AppUpdateCheckResult> Function()? onCheckAppUpdate;
-  final Future<bool> Function(String url)? onOpenExternalUrl;
-  final bool debugLogEnabled;
-  final Future<void> Function(bool enabled)? onToggleDebugLog;
-  final Future<DiagnosticExportResult> Function({bool includeRemoteBridge})?
-      onExportDiagnosticBundle;
-  final Future<void> Function({bool includeRemoteBridge})?
-      onCopyDiagnosticSummary;
-  final Future<bool> Function(String filePath)? onRevealDiagnosticFile;
-  final Future<void> Function()? onClearDiagnosticLogs;
-  final Future<List<AppLogEntry>> Function()? onLoadDiagnosticLogs;
+  final ValueChanged<bool>? onSubpageActiveChanged;
 
   @override
   State<DeviceSyncSheet> createState() => _DeviceSyncSheetState();
@@ -225,90 +47,10 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
   late final _SettingsSubpageObserver _navObserver;
   bool _inSubpage = false;
 
-  SettingsViewData _buildViewData() => SettingsViewData(
-        snapshot: widget.snapshot,
-        iosLiveActivityEnabled: widget.iosLiveActivityEnabled,
-        hapticsEnabled: widget.hapticsEnabled,
-        capabilities: widget.capabilities,
-        notificationPreferences: widget.notificationPreferences,
-        notificationPermission: widget.notificationPermission,
-        scheduledNotifications: widget.scheduledNotifications,
-        onUpdateNotificationPreferences: widget.onUpdateNotificationPreferences,
-        onUpdateCalibration: widget.onUpdateCalibration,
-        onToggleIosLiveActivity: widget.onToggleIosLiveActivity,
-        onToggleHaptics: widget.onToggleHaptics,
-        soundPreferences: widget.soundPreferences,
-        onUpdateSoundPreferences: widget.onUpdateSoundPreferences,
-        randomActionsEnabled: widget.randomActionsEnabled,
-        onToggleRandomActions: widget.onToggleRandomActions,
-        onToggleMacBridge: widget.onToggleMacBridge,
-        onExportRearScreen: widget.onExportRearScreen,
-        onLoadRearScreenStatus: widget.onLoadRearScreenStatus,
-        onRequestShizukuPermission: widget.onRequestShizukuPermission,
-        onOpenShizukuApp: widget.onOpenShizukuApp,
-        onOpenRearScreenSettings: widget.onOpenRearScreenSettings,
-        onRestoreRearScreenSlot: widget.onRestoreRearScreenSlot,
-        macBridgeConfig: widget.macBridgeConfig,
-        macBridgeConnectionState: widget.macBridgeConnectionState,
-        macBridgeError: widget.macBridgeError,
-        onSaveMacBridgeConfig: widget.onSaveMacBridgeConfig,
-        onProbeMacBridge: widget.onProbeMacBridge,
-        onFetchMacBridgeDiagnostics: widget.onFetchMacBridgeDiagnostics,
-        onRotateMacBridgeToken: widget.onRotateMacBridgeToken,
-        onDisconnectMacBridge: widget.onDisconnectMacBridge,
-        onSwitchSttProvider: widget.onSwitchSttProvider,
-        onRequestNotificationPermission: widget.onRequestNotificationPermission,
-        onSendTestNotification: widget.onSendTestNotification,
-        onSendBandTestNotification: widget.onSendBandTestNotification,
-        onToggleSilentSubtitle: widget.onToggleSilentSubtitle,
-        onRenamePet: widget.onRenamePet,
-        rivAssetManifest: widget.rivAssetManifest,
-        onExportBackupJson: widget.onExportBackupJson,
-        onRestoreBackupJson: widget.onRestoreBackupJson,
-        onPetTap: widget.onPetTap,
-        petFxTrigger: widget.petFxTrigger,
-        onFastForwardHours: widget.onFastForwardHours,
-        onInjectDemoDecision: widget.onInjectDemoDecision,
-        isActive: widget.isActive,
-        isDesktopMode: widget.isDesktopMode,
-        desktopCoexistenceSupported: widget.desktopCoexistenceSupported,
-        desktopMiniMode: widget.desktopMiniMode,
-        desktopAlwaysOnTop: widget.desktopAlwaysOnTop,
-        desktopPetPreferences: widget.desktopPetPreferences,
-        onToggleDesktopMiniMode: widget.onToggleDesktopMiniMode,
-        onToggleDesktopAlwaysOnTop: widget.onToggleDesktopAlwaysOnTop,
-        onUpdateDesktopPetPreferences: widget.onUpdateDesktopPetPreferences,
-        onTeleportDesktopPet: widget.onTeleportDesktopPet,
-        onAutoDiscoverLocalBridge: widget.onAutoDiscoverLocalBridge,
-        onOpenBridgeConsole: widget.onOpenBridgeConsole,
-        onSyncPetSnapshotNow: widget.onSyncPetSnapshotNow,
-        onFetchBridgeIntegrations: widget.onFetchBridgeIntegrations,
-        onApplyBridgeIntegration: widget.onApplyBridgeIntegration,
-        onInstallDesktopService: widget.onInstallDesktopService,
-        onUninstallDesktopService: widget.onUninstallDesktopService,
-        aiModelConfig: widget.aiModelConfig,
-        onSaveAiModelConfig: widget.onSaveAiModelConfig,
-        onTestAiModelConfig: widget.onTestAiModelConfig,
-        onFetchBridgeAiConfig: widget.onFetchBridgeAiConfig,
-        onDiscoverAiProviders: widget.onDiscoverAiProviders,
-        onFetchPairingDetails: widget.onFetchPairingDetails,
-        onRunBridgeQuickstart: widget.onRunBridgeQuickstart,
-        latestUpdateResult: widget.latestUpdateResult,
-        onCheckAppUpdate: widget.onCheckAppUpdate,
-        onOpenExternalUrl: widget.onOpenExternalUrl,
-        debugLogEnabled: widget.debugLogEnabled,
-        onToggleDebugLog: widget.onToggleDebugLog,
-        onExportDiagnosticBundle: widget.onExportDiagnosticBundle,
-        onCopyDiagnosticSummary: widget.onCopyDiagnosticSummary,
-        onRevealDiagnosticFile: widget.onRevealDiagnosticFile,
-        onClearDiagnosticLogs: widget.onClearDiagnosticLogs,
-        onLoadDiagnosticLogs: widget.onLoadDiagnosticLogs,
-      );
-
   @override
   void initState() {
     super.initState();
-    _viewDataNotifier = ValueNotifier<SettingsViewData>(_buildViewData());
+    _viewDataNotifier = ValueNotifier<SettingsViewData>(widget.viewData);
     _navObserver = _SettingsSubpageObserver(
       onDepthChanged: _handleSubpageDepthChanged,
     );
@@ -317,11 +59,13 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
   @override
   void didUpdateWidget(covariant DeviceSyncSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _viewDataNotifier.value = _buildViewData();
+    _viewDataNotifier.value = widget.viewData;
     // 切离设置 Tab 时自动收起二级子页，确保下次回到设置始终呈现干净一级页
-    if (oldWidget.isActive && !widget.isActive && _inSubpage) {
+    if (oldWidget.viewData.isActive &&
+        !widget.viewData.isActive &&
+        _inSubpage) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || widget.isActive) return;
+        if (!mounted || widget.viewData.isActive) return;
         _nestedNavKey.currentState?.popUntil((route) => route.isFirst);
       });
     }
@@ -404,231 +148,6 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
-  }
-
-  Future<void> _showRenameDialog(SettingsViewData data) async {
-    final onRename = data.onRenamePet;
-    if (onRename == null) return;
-    final controller = TextEditingController(text: data.snapshot.pet.name);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: DirectionATokens.canvasPorcelain,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: const Text(
-            '修改宠物昵称',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: DirectionATokens.graphiteInk,
-            ),
-          ),
-          content: TextField(
-            controller: controller,
-            maxLength: 12,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: '输入新名字',
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide:
-                    const BorderSide(color: DirectionATokens.subtleLine),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide:
-                    const BorderSide(color: DirectionATokens.subtleLine),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide:
-                    const BorderSide(color: DirectionATokens.graphiteInk),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text(
-                '取消',
-                style: TextStyle(color: DirectionATokens.mutedStone),
-              ),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(controller.text.trim()),
-              style: FilledButton.styleFrom(
-                backgroundColor: DirectionATokens.graphiteInk,
-                shape: const StadiumBorder(),
-              ),
-              child: const Text('保存'),
-            ),
-          ],
-        );
-      },
-    );
-    controller.dispose();
-    if (result != null && result.isNotEmpty) {
-      onRename(result);
-    }
-  }
-
-  /// 宠物存档备份导出（自动剥离敏感 Token）与校验恢复对话框
-  Future<void> _showBackupRestoreDialog(SettingsViewData data) async {
-    final exporter = data.onExportBackupJson;
-    final restorer = data.onRestoreBackupJson;
-    if (exporter == null && restorer == null) return;
-
-    final pasteCtrl = TextEditingController();
-    String? feedback;
-    bool busy = false;
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: DirectionATokens.canvasPorcelain,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-              title: const Text(
-                '存档备份与恢复',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: DirectionATokens.graphiteInk,
-                ),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      '包含宠物成长档案、明信片相册、决策历史与语音记录；自动剥离 Mac 密钥，可安心跨机迁移。',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: DirectionATokens.mutedStone,
-                        height: 1.45,
-                      ),
-                    ),
-                    if (exporter != null) ...[
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        key: const ValueKey('backup_copy_json_button'),
-                        onPressed: () async {
-                          final jsonText = exporter();
-                          await Clipboard.setData(
-                            ClipboardData(text: jsonText),
-                          );
-                          setDialogState(() {
-                            feedback =
-                                '已复制完整存档备份（${(jsonText.length / 1024).toStringAsFixed(1)} KB）到剪贴板';
-                          });
-                        },
-                        icon: const Icon(Icons.copy_rounded, size: 15),
-                        label: const Text('复制存档备份'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: DirectionATokens.graphiteInk,
-                          side: const BorderSide(
-                            color: DirectionATokens.subtleLine,
-                          ),
-                          shape: const StadiumBorder(),
-                          minimumSize: const Size(0, 42),
-                        ),
-                      ),
-                    ],
-                    if (restorer != null) ...[
-                      const SizedBox(height: 14),
-                      TextField(
-                        key: const ValueKey('backup_restore_input'),
-                        controller: pasteCtrl,
-                        minLines: 3,
-                        maxLines: 5,
-                        decoration: InputDecoration(
-                          hintText: '粘贴先前复制的 Pocket Pet 存档内容…',
-                          hintStyle: const TextStyle(fontSize: 12),
-                          filled: true,
-                          fillColor: Colors.white,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: const BorderSide(
-                              color: DirectionATokens.subtleLine,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (feedback != null) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: DirectionATokens.warmAmberSoft,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          feedback!,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: DirectionATokens.graphiteInk,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text(
-                    '关闭',
-                    style: TextStyle(color: DirectionATokens.mutedStone),
-                  ),
-                ),
-                if (restorer != null)
-                  FilledButton(
-                    key: const ValueKey('backup_restore_confirm_button'),
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            setDialogState(() {
-                              busy = true;
-                              feedback = '正在校验并恢复存档…';
-                            });
-                            final res = await restorer(pasteCtrl.text);
-                            if (!dialogContext.mounted) return;
-                            if (res.ok) {
-                              Navigator.of(dialogContext).pop();
-                            } else {
-                              setDialogState(() {
-                                busy = false;
-                                feedback = res.message;
-                              });
-                            }
-                          },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: DirectionATokens.graphiteInk,
-                      shape: const StadiumBorder(),
-                    ),
-                    child: Text(busy ? '恢复中…' : '校验并恢复'),
-                  ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    pasteCtrl.dispose();
   }
 
   String _rearScreenSummary(RearScreenCalibration cal) {
@@ -838,7 +357,15 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           title: '宠物昵称',
                           trailingText: data.snapshot.pet.name,
                           trailingColor: DirectionATokens.graphiteInk,
-                          onTap: () => _showRenameDialog(data),
+                          onTap: () {
+                            final onRename = data.onRenamePet;
+                            if (onRename == null) return;
+                            showPetRenameDialog(
+                              context,
+                              currentName: data.snapshot.pet.name,
+                              onRename: onRename,
+                            );
+                          },
                         ),
                         const SettingsDivider(),
                         SettingsSwitchRow(
@@ -1245,7 +772,11 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           SettingsNavRow(
                             key: const ValueKey('settings_backup_restore_tile'),
                             title: '存档备份与恢复',
-                            onTap: () => _showBackupRestoreDialog(data),
+                            onTap: () => showPetBackupRestoreDialog(
+                              context,
+                              onExportBackupJson: data.onExportBackupJson,
+                              onRestoreBackupJson: data.onRestoreBackupJson,
+                            ),
                           ),
                         ],
                         const SettingsDivider(),
@@ -1327,9 +858,9 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
   @override
   Widget build(BuildContext context) {
     final nestedNavigator = PopScope(
-      canPop: !(widget.isActive && _inSubpage),
+      canPop: !(widget.viewData.isActive && _inSubpage),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && widget.isActive && _inSubpage) {
+        if (!didPop && widget.viewData.isActive && _inSubpage) {
           _nestedNavKey.currentState?.maybePop();
         }
       },

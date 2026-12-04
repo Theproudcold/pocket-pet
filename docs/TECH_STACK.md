@@ -13,20 +13,23 @@
 | **小米背屏模块（`apps/rearscreen`）** | **TypeScript + Vite + `vite-plugin-singlefile`** + 原生 DOM/SVG；构建期自动切换 `entry-prod.ts`（零模拟器代码进入真机单文件包），开发期使用 `entry-sim.ts` 1:1 模拟器 | 真机 MAML WebView WASM 帧率与内存实测 |
 | **小米手环模块（`apps/band`）** | TypeScript + Vite 桌面三机型 1:1 模拟器 + Xiaomi Vela `manifest.json` + ≤1.2 KB 精简投影 `projectBandSnapshot` | 接入 `xms-wearable-lib` Interconnect AAR 与 `.rpk` 侧载实测 |
 | **Mac 协同桥接（`apps/mac-bridge`）** | **Node.js 22+ + TypeScript + Fastify + `ws`**；支持通用 Webhook、Claude Code Hooks、内置 stdio MCP Server、T3 Code 双向同步适配器（`T3_ACP_MCP_NODE`）与双路语音管线 | 真机跨局域网 / Tailscale 联调收口 |
-| **Monorepo 与契约同步** | **pnpm workspace** + 标准 Flutter 工程 + **双端 JSON Golden Tests**（`golden-cases.json`、`band-golden-cases.json`） | 保持零跨语言编译链，TS 与 Dart 100% 数值一致 |
+| **Monorepo 与契约同步** | **pnpm workspace** + 标准 Flutter 工程 + **跨端 JSON Golden Tests**（`golden-cases.json`、`band-golden-cases.json`、`merge-golden-cases.json`、`log-sanitizer-cases.json`） | 保持零跨语言编译链，TS / Dart / Kotlin / Swift 核心状态机与日志脱敏 100% 一致 |
 
 ---
 
 ## 2. 主屏 App 与双端原生硬件层（`apps/mobile`）
 
-### 2.1 Flutter 核心依赖规划
+### 2.1 Flutter 核心实现与依赖边界
 
-- **状态管理**：`flutter_riverpod`（无 Context 依赖、易于分层测试养宠引擎与网络状态）
-- **本地存储**：`drift` + `sqlite3_flutter_libs`（强类型 SQLite，同时供 Android 原生 `ContentProvider` 同文件读取快照表）
-- **路由导航**：`go_router`（支持深度链接：从小米背屏或 iOS 灵动岛轻点直接跳到指定 `decisionId` 审批详情页）
-- **宠物渲染**：`rive`（官方 Flutter Runtime，驱动 `.riv` 状态机）
-- **网络通信**：`dio`（HTTP 配对/拉取）+ `web_socket_channel`（与 `mac-bridge` 长连接及指数退避重连）
-- **语音与播报**：`record`（前台录音）+ `flutter_tts`（离桌 TTS 兜底）
+> 当前工程严格保持零重型三方框架，仅使用轻量核心库与自有原生通道：
+
+- **状态与页面组织**：原生 `StatefulWidget` + `ValueListenable` / 分域 Coordinator（无第三方全局状态框架开销）
+- **本地存储**：`sqflite`（WAL 模式 SQLite，同时供 Android 原生 `ContentProvider` 同文件读取预序列化快照表）
+- **导航与深链**：`Navigator` + 原生 Deep Link（`pocketpet://`）与自定义 Tab 容器
+- **宠物渲染**：7 态 3D 棚拍透明陶瓷主体 PNG + 动态五官 `CustomPainter` + 3D 配饰贴合（预留 `PetStateMachine` Inputs 契约支持后续可选接入 `rive`）
+- **网络通信**：Dart 标准库 `dart:io` `HttpClient` / `WebSocket`（配对轮询、实时长连接及指数退避重连，无重型拦截器依赖）
+- **语音与播报**：自有 `NativeBridge` MethodChannel 直调原生系统能力（Android `RecognizerIntent` / `TextToSpeech`、iOS `SFSpeechRecognizer` / `AVSpeechSynthesizer`）
+- **后续按需评估扩展**：`flutter_riverpod`、`drift`、`go_router`、`rive` 等仅作为后续规模扩张时的可选评估项，当前不阻塞任何主流程。
 
 ### 2.2 解决 Flutter 与小米背屏的「单真相源」架构
 
@@ -51,9 +54,10 @@
 
 ---
 
-## 3. 宠物渲染与 Rive 状态机契约
+## 3. 宠物渲染主线与 Rive 可选状态机契约
 
-为保证后续重新设计宠物形象时「设计产出」与「双端代码」无缝衔接，Rive 源文件（`pet.riv`）必须遵循以下统一状态机接口：
+- **默认主渲染线（已定稿）**：主屏采用 7 态 3D 棚拍透明陶瓷主体 PNG + 动态五官 `CustomPainter` + 3D 配饰贴合；背屏采用轻量 SVG 矢量渲染器（`CeramicSvgPetRenderer`），离线零 WASM 依赖且兼顾 AOD 低像素要求。
+- **可选 Rive 扩展契约（`.riv`）**：为支持后续导入终稿 `pet.riv` 皮肤/动画扩展，`.riv` 资产须通过 `pnpm import:riv` 校验（RIVE 魔数、体积红线与符号校验）并遵循以下统一状态机接口；缺失或系统 WebView 受限时自动维持 3D 分层 / 矢量主线：
 
 - **Artboard 命名**：`PetStage`（支持透明背景，适配主屏 `#F7F6F2` 瓷白与背屏 `#000000` 纯黑两种极端底色）
 - **State Machine 命名**：`PetStateMachine`
@@ -65,16 +69,16 @@
   - `tapTrigger`（Trigger，轻触抚摸/连戳回弹）
   - `feedTrigger`（Trigger，喂食咀嚼与满足反馈）
   - `lookX` / `lookY`（Number，-100 ~ 100，视线轻微跟随触点或决策卡片方向）
-- **背屏真机兜底预案**：M2 阶段将第一时间在小米 17 Pro 真机实测背屏 MAML WebView 加载 `@rive-app/canvas`（WASM）的帧率与内存占用；若系统背屏 WebView 限制 WASM 执行，则从同一份 `.riv` 工程通过脚本导出轻量化 WebP 序列帧 + CSS 呼吸/弹性形变层作为背屏自动降级渲染器，主屏与桌面模拟器仍保持完整 Rive 实时渲染。
+- **背屏渲染策略与自动降级**：`createRearPetRenderer` 默认以纯 SVG 矢量（`CeramicSvgPetRenderer`）稳定运行；存在合法 `pet.riv` 时异步探测并支持升级至 Rive Canvas，异常或关闭时自动回退至矢量主线。
 
 ---
 
 ## 4. 背屏前端与 1:1 模拟器（`apps/rearscreen`）
 
-- **构建工具**：Vite + TypeScript + `vite-plugin-singlefile`（生产产物打包为极简 `index.html` + 独立 `pet.riv` 资产，供 MAML `manifest.xml` 离线加载）。
+- **构建工具**：Vite + TypeScript + `vite-plugin-singlefile`（生产产物经 `entry-prod.ts` 打包为极简纯离线单文件 `index.html`，存在可选终稿 `pet.riv` 时随 MAML 打包自动打入）。
 - **视图分层**：
-  - 核心渲染层：无框架原生 DOM + CSS Glassmorphism + Rive Canvas；
-  - 桥接适配层：抽象统一 `RearScreenBridge` 接口，真机注入 `MamlBridge`（对接 `window.maml` / `ContentProviderBinder`），桌面浏览器注入 `SimulatorBridge`（支持双摄遮罩切换、安全区标尺、时间快进、模拟决策推送与长按 1s 防误触调试）。
+  - 核心渲染层：无框架原生 DOM + CSS Glassmorphism + 轻量 SVG 矢量渲染器（`CeramicSvgPetRenderer`，可选扩展加载 Rive Canvas）；
+  - 桥接适配层：抽象统一 `RearScreenBridge` 接口，真机注入 `MamlBridge`（对接 `window.maml` / `ContentProviderBinder`），桌面浏览器经 `entry-sim.ts` 注入 `SimulatorBridge`（支持双摄遮罩切换、安全区标尺、时间快进、直连本机 `mac-bridge` 演练决策推送与两段错位二次确认 / 4 秒自动复位调试）。
 
 ---
 
@@ -108,5 +112,7 @@
 
 ## 7. 跨语言契约与测试策略
 
-- **共享契约真相源**：[`packages/protocol/types.ts`](../packages/protocol/types.ts) 定义跨端数据结构，配套导出 `schema.json` 与 `golden-cases.json`；
-- **纯函数离线状态机测试**：`settleState(state, nowMs)` 逻辑精简且确定性高，通过同一份 `golden-cases.json`（覆盖离线 1 小时、12 小时、48 小时虚弱保护、打工结算、生病衰减等边界用例）同时驱动 TypeScript（`vitest`）与 Dart（`flutter test`）单测，确保多端数值结算零偏差。
+- **共享契约真相源**：[`packages/protocol/types.ts`](../packages/protocol/types.ts) 定义跨端数据结构，配套维护四份跨语言 Golden 契约（`golden-cases.json`、`band-golden-cases.json`、`merge-golden-cases.json`、`log-sanitizer-cases.json`）；
+- **确定性 Golden 单测**：
+  - 离线状态机（`golden-cases.json`）、手环精简投影（`band-golden-cases.json`）与跨端合并（`merge-golden-cases.json`）同时驱动 TypeScript（`vitest`）与 Dart（`flutter test`）单测，确保数值结算零偏差；
+  - 日志脱敏契约（`log-sanitizer-cases.json`）统一驱动 TS（`vitest`）、Dart（`flutter test`）、Android Kotlin（`NativeFileLoggerTest`）与 macOS Swift（`check-sync-consistency.mjs` 编译实跑 `MacNativeLogger.swift`），杜绝四端正则漂移。

@@ -8,7 +8,7 @@
 - [x] 建立项目仓库、核心文档与跨端共享协议（`packages/protocol`）
 
 ## M1 · 宠物形象定稿与可交互双端模拟器
-- [ ] 重新设计并定稿原创宠物角色（3D 磨砂软胶/陶瓷质感 + 遵循标准 Inputs 契约的 Rive `.riv` 状态机与 MVP 核心表情集，已开启并行设计会话）
+- [x] 定稿原创宠物角色「釉丸」（详见 [`design/pet-concepts/youwan-rive-spec.md`](../design/pet-concepts/youwan-rive-spec.md)；7 态 3D 陶瓷分层主渲染线与背屏矢量主线已于 M4/M6 落地，终稿 `.riv` 降级为可选皮肤/动画扩展，通过 `pnpm import:riv` 接入）
 - [x] 完成 `apps/rearscreen` 桌面 1:1 背屏调试模拟器（含双摄遮罩、安全区标尺、时间快进、触摸手势、Rive Inputs 驱动与长按 1s 防误触）
 - [x] 跑通纯函数离线时间戳养宠状态机（`packages/engine` TS + `apps/mobile` Dart）与跨语言 JSON Golden Tests
 - [x] 补齐方向 A 完整双端高保真界面（主屏客厅/商场/决策中心/设备联动校准/语音字幕 + 背屏常态/工作/审批/多选/语音/AOD）
@@ -82,7 +82,7 @@
 - [x] **M11-3 发布工程与多端一致性门禁**：Android `build.gradle.kts` 支持外置正式 Release Keystore 与 CI Secrets 注入（固定发布签名密钥）；新增 `scripts/check-sync-consistency.mjs` 纳入 `pnpm verify:ts` 强制校验背屏资产同步、Golden 契约、连接器产物与 Windows 安装器脚本；CI 增设 Android Kotlin 单测门禁（`verify-android-unit`）并完成默认渲染主线与小米 17 Pro 背屏真机跑通状态同步
 
 ## M12 · 桌面宿主持久化重构与 Windows 二期体验拉齐
-- [ ] **M12-1 桌面端超大文件结构拆解（待按需推进）**：按关注点拆分 `apps/mobile/lib/main.dart` 与 macOS `AppDelegate.swift` 为独立控制器/协调器
+- [x] **M12-1 桌面端超大文件结构拆解**：严守零行为变更红线将 `apps/mobile/lib/main.dart`（4918 行）瘦身为应用入口（65 行），抽离 `LivingRoomTabView`、`living_room_sheets` 与 `screens/living_room/` 5 个职责协调模块（`pet_session_coordinator` / `bridge_sync_coordinator` / `desktop_pet_coordinator` / `voice_decision_coordinator` / `settings_diagnostics_coordinator`）；将 macOS `AppDelegate.swift`（2337 行）拆分为 `MacMenuBarController`、`DesktopPetWindowController`、`MacBridgeProcessManager`、`MacNativeAudioNotifier` 与 `MacNativeLogger` 并同步 `Runner.xcodeproj/project.pbxproj`
 - [x] **M12-2 Windows 原生宿主二期与 DirectShow 语音自动枚举（已合入 `main`）**：补齐 Windows Win32 托盘常驻与关闭截留、单实例互斥锁唤醒、`NIF_INFO` 原生通知与定时提醒、无边框透明置顶迷你桌宠（60fps 拖拽 / 30Hz 悬停与视线追踪 / 右键快捷菜单）及瓷白圆角桌面图层保护；`MacMicRecorder` 升级 DirectShow 动态音频设备枚举并支持环境变量覆盖
 
 ## M13 · AI 协同深度提效（方向 A）

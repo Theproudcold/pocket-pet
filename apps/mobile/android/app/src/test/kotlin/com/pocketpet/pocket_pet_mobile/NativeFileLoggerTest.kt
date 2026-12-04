@@ -1,5 +1,6 @@
 package com.pocketpet.pocket_pet_mobile
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,37 @@ class NativeFileLoggerTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    /** 向上查找仓库根目录中的跨语言日志脱敏 Golden 契约文件 */
+    private fun locateLogSanitizerGoldenFile(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        while (dir != null) {
+            val candidate = File(dir, "packages/protocol/log-sanitizer-cases.json")
+            if (candidate.isFile) return candidate
+            dir = dir.parentFile
+        }
+        throw AssertionError("未找到跨语言契约文件 packages/protocol/log-sanitizer-cases.json")
+    }
+
+    @Test
+    fun matchesCrossLanguageLogSanitizerGoldenCases() {
+        val goldenJson = JSONObject(locateLogSanitizerGoldenFile().readText(Charsets.UTF_8))
+        val cases = goldenJson.getJSONArray("cases")
+        assertTrue("log-sanitizer-cases.json 不得为空", cases.length() > 0)
+
+        for (i in 0 until cases.length()) {
+            val item = cases.getJSONObject(i)
+            val name = item.getString("name")
+            val input = item.getString("input")
+            val expected = item.getString("expected")
+            val actual = if (item.has("maxLength") && !item.isNull("maxLength")) {
+                RotatingNativeLogStore.sanitizeText(input, item.getInt("maxLength"))
+            } else {
+                RotatingNativeLogStore.sanitizeText(input)
+            }
+            assertEquals("Golden 样本不匹配 [$name]", expected, actual)
+        }
+    }
 
     @Test
     fun sanitizesCredentialsAndPathsConsistently() {

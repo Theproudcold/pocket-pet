@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "description": "TS（mac-bridge）/ Dart（Flutter）/ Kotlin（Android）/ Swift（macOS）四端日志脱敏跨语言 Golden 样本；禁止包含真实凭据",
+  "cases": [
+    {
+      "name": "bearer_token_case_insensitive",
+      "description": "Bearer 鉴权头支持大小写不敏感脱敏并兼容 base64url/点号等常见 Token 字符",
+      "input": "Authorization: Bearer dummy_Token.123-abc+/= & bearer lower_Secret_99",
+      "expected": "Authorization: Bearer ***REDACTED*** & Bearer ***REDACTED***"
+    },
+    {
+      "name": "provider_api_keys",
+      "description": "统一脱敏 pp_、sk-、AIza、ghp_、gsk_、xoxb- 六类常用服务与配对凭据前缀",
+      "input": "pair=pp_dummy_pair_01 openai=sk-dummy_key_123456 google=AIzaDummyKeyValue1234567890 github=ghp_DummyGitHubToken123456 groq=gsk_DummyGroqToken12345678 slack=xoxb-00000-dummy-token",
+      "expected": "pair=pp_***REDACTED*** openai=sk-***REDACTED*** google=***REDACTED*** github=***REDACTED*** groq=***REDACTED*** slack=***REDACTED***"
+    },
+    {
+      "name": "short_prefix_not_over_redacted",
+      "description": "短于最小长度阈值的普通标识前缀不被误脱敏",
+      "input": "tag=pp_123 code=sk-short normal=AIza12345",
+      "expected": "tag=pp_123 code=sk-short normal=AIza12345"
+    },
+    {
+      "name": "url_query_secrets",
+      "description": "URL Query 中的各类敏感参数值支持大小写不敏感脱敏并保留其余参数",
+      "input": "GET https://192.168.1.2:18765/pair?token=q_tok_1&API_KEY=q_key_2&apikey=q_key_3&key=q_key_4&secret=q_sec_5&password=q_pwd_6&auth=q_auth_7&foo=bar",
+      "expected": "GET https://192.168.1.2:18765/pair?token=***REDACTED***&API_KEY=***REDACTED***&apikey=***REDACTED***&key=***REDACTED***&secret=***REDACTED***&password=***REDACTED***&auth=***REDACTED***&foo=bar"
+    },
+    {
+      "name": "json_inline_secrets",
+      "description": "JSON 内联敏感字段支持大小写不敏感脱敏并完整保留普通中文字段",
+      "input": "{\"bearerToken\":\"v1\",\"apiKey\":\"v2\",\"cloudApiKey\":\"v3\",\"token\":\"v4\",\"password\":\"v5\",\"secret\":\"v6\",\"Authorization\":\"v7\",\"X-API-Key\":\"v8\",\"petName\":\"釉丸\"}",
+      "expected": "{\"bearerToken\":\"***REDACTED***\",\"apiKey\":\"***REDACTED***\",\"cloudApiKey\":\"***REDACTED***\",\"token\":\"***REDACTED***\",\"password\":\"***REDACTED***\",\"secret\":\"***REDACTED***\",\"Authorization\":\"***REDACTED***\",\"X-API-Key\":\"***REDACTED***\",\"petName\":\"釉丸\"}"
+    },
+    {
+      "name": "os_home_paths",
+      "description": "脱敏 macOS / Linux / Windows 三端系统用户名目录路径",
+      "input": "mac=/Users/alice/.pocket-pet/logs linux=/home/bob/.config/app.json win=C:\\Users\\charlie\\AppData\\Local\\PocketPet",
+      "expected": "mac=/Users/<USER>/.pocket-pet/logs linux=/home/<USER>/.config/app.json win=C:\\Users\\<USER>\\AppData\\Local\\PocketPet"
+    },
+    {
+      "name": "custom_max_length_truncation",
+      "description": "显式指定 maxLength 时按字符上限截断并追加省略后缀",
+      "input": "0123456789abcdefghijklmnopqrstuvwxyz",
+      "maxLength": 16,
+      "expected": "0123456789abcdef…(truncated)"
+    },
+    {
+      "name": "combined_redaction_and_truncation",
+      "description": "先脱敏再截断，确保截断边界不残留原始用户名或明文 Bearer Token",
+      "input": "err=/Users/alice/app Bearer secret_token_xyz tail_content_1234567890",
+      "maxLength": 43,
+      "expected": "err=/Users/<USER>/app Bearer ***REDACTED***…(truncated)"
+    },
+    {
+      "name": "default_max_length_truncation",
+      "description": "未传 maxLength 时默认按 1000 字符上限截断",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…(truncated)"
+    },
+    {
+      "name": "plain_chinese_message_passthrough",
+      "description": "不含凭据与路径的普通中英文日志原样透传",
+      "input": "釉丸桌面连接器就绪：127.0.0.1:18765 状态 ok (latency=12ms)",
+      "expected": "釉丸桌面连接器就绪：127.0.0.1:18765 状态 ok (latency=12ms)"
+    }
+  ]
+}

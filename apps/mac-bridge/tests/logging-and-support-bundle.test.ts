@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import {
@@ -38,6 +39,30 @@ afterEach(async () => {
 });
 
 describe('mac-bridge 脱敏滚动日志与排查包系统', () => {
+  it('与 packages/protocol/log-sanitizer-cases.json 跨语言脱敏契约 100% 一致', () => {
+    const goldenPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../packages/protocol/log-sanitizer-cases.json',
+    );
+    const parsed = JSON.parse(fs.readFileSync(goldenPath, 'utf8')) as {
+      cases: Array<{
+        name: string;
+        input: string;
+        expected: string;
+        maxLength?: number;
+      }>;
+    };
+    expect(parsed.cases.length).toBeGreaterThan(0);
+
+    for (const testCase of parsed.cases) {
+      const actual =
+        typeof testCase.maxLength === 'number'
+          ? sanitizeLogText(testCase.input, testCase.maxLength)
+          : sanitizeLogText(testCase.input);
+      expect(actual, `Golden 样本不匹配: ${testCase.name}`).toBe(testCase.expected);
+    }
+  });
+
   it('双层脱敏覆盖各类密钥、Query 参数、JSON 内联密钥、OS 用户名路径及环引用', () => {
     const fakeBearer = ['Bearer ', 'abc1234567890XYZ'].join('');
     const fakePp = ['pp_', 'dummy_token_123456'].join('');

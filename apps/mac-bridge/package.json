@@ -18,8 +18,9 @@
     "dev": "tsx watch src/cli.ts",
     "start": "node dist/cli.js",
     "mcp": "tsx src/mcp/stdioMain.ts",
+    "build:console": "node scripts/build-console.mjs",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.console.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

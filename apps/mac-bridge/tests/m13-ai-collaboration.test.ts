@@ -341,6 +341,7 @@ describe('M13 · AI 协同深度提效（队列持久化 / 白名单减噪 / 伴
     expect(reloadedRules).toHaveLength(1);
     expect(reloadedRules[0]!.id).toBe(createdRule.id);
     expect(reloadedRules[0]!.enabled).toBe(false);
+    await storeReloaded.flushPendingPersistence();
 
     const delRes = await handle.app.inject({
       method: 'DELETE',

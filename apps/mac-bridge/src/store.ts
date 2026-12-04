@@ -4,10 +4,8 @@ import path from 'node:path';
 import { canonicalPetSyncKey, mergeRemoteSnapshot } from '@pocket-pet/engine';
 import type {
   AgentBridgeStatus,
-  DecisionOption,
   DecisionResolution,
   PendingDecision,
-  PocketPetSnapshot,
   VoiceState,
 } from '@pocket-pet/protocol';
 import {
@@ -35,6 +33,20 @@ import {
   maskApiKey,
   savePersistedBridgeConfig,
 } from './config.js';
+import { QueuedJsonFileWriter } from './storage/queuedJsonFileWriter.js';
+import {
+  compressDecisionOptions,
+  defaultCallbackDispatcher,
+  isValidPetSnapshot,
+  loadApprovalRulesFromDisk,
+  loadHistoryRecordsFromDisk,
+  loadPendingDecisionsFromDisk,
+  loadPetSnapshotRecordFromDisk,
+  MAX_RECENT_RESOLUTIONS,
+  normalizeResolutionPayload,
+  sanitizeLogMessage,
+  type InternalDecisionMeta,
+} from './storage/storeHelpers.js';
 import type {
   ActiveAgentSummary,
   AgentStatusReportInput,
@@ -54,161 +66,14 @@ import type {
   VoiceIntentResult,
 } from './types.js';
 
+export { normalizeResolutionPayload, sanitizeLogMessage };
+
 interface DecisionWaiter {
   resolve: (record: ResolvedDecisionRecord | null) => void;
   timer: NodeJS.Timeout;
 }
 
-interface InternalDecisionMeta {
-  decision: PendingDecision;
-  callbackUrl?: string;
-}
-
-const MAX_RECENT_RESOLUTIONS = 50;
-const MAX_OPTION_COUNT = 3;
-const MAX_OPTION_LABEL_LEN = 12;
 const MAX_LOG_ENTRIES = 300;
-
-/** 串行队列化 JSON 原子落盘器（0700 目录 + 0600 文件权限，避免并发写覆盖与主链路阻塞） */
-class QueuedJsonFileWriter {
-  private readonly filePath: string;
-  private readonly serialize: () => string;
-  private readonly onError?: (filePath: string, error: unknown) => void;
-  private inFlight: Promise<void> | null = null;
-  private dirty = false;
-  private dirReady = false;
-
-  constructor(
-    filePath: string,
-    serialize: () => string,
-    onError?: (filePath: string, error: unknown) => void,
-  ) {
-    this.filePath = filePath;
-    this.serialize = serialize;
-    this.onError = onError;
-  }
-
-  enqueue(): void {
-    this.dirty = true;
-    if (this.inFlight) return;
-    this.inFlight = this.drain().finally(() => {
-      this.inFlight = null;
-      if (this.dirty) {
-        this.enqueue();
-      }
-    });
-  }
-
-  async flush(): Promise<void> {
-    if (this.inFlight) {
-      await this.inFlight;
-    }
-  }
-
-  private async drain(): Promise<void> {
-    while (this.dirty) {
-      this.dirty = false;
-      const content = this.serialize();
-      try {
-        if (!this.dirReady) {
-          await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-          this.dirReady = true;
-        }
-        const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-        try {
-          await fs.promises.writeFile(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-          await fs.promises.rename(tmpPath, this.filePath);
-        } catch {
-          await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
-          await fs.promises.writeFile(this.filePath, content, { encoding: 'utf8', mode: 0o600 });
-        }
-      } catch (err) {
-        // 落盘失败不阻塞实时拍板主链路，但通过回调暴露排查告警
-        this.onError?.(this.filePath, err);
-      }
-    }
-  }
-}
-
-/** 对日志正文做敏感凭据脱敏，严禁将 Bearer Token / API Key 写入运行日志 */
-export function sanitizeLogMessage(message: string): string {
-  return sanitizeLogText(message);
-}
-
-/** 校验宠物同步快照的基本结构合法性 */
-function isValidPetSnapshot(value: unknown): value is PocketPetSnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const raw = value as Record<string, unknown>;
-  if (raw.schemaVersion !== 1) return false;
-  const pet = raw.pet as Record<string, unknown> | undefined;
-  const stats = raw.stats as Record<string, unknown> | undefined;
-  const events = raw.events as Record<string, unknown> | undefined;
-  return Boolean(
-    pet &&
-      typeof pet.name === 'string' &&
-      typeof pet.level === 'number' &&
-      stats &&
-      typeof stats.hunger === 'number' &&
-      events &&
-      typeof events.lastTickAt === 'number' &&
-      Number.isFinite(events.lastTickAt),
-  );
-}
-
-/** 截断过长的选项文案以适配小米 17 Pro 背屏安全热区（建议 <= 12 字） */
-function compressDecisionOptions(options?: DecisionOption[]): DecisionOption[] | undefined {
-  if (!options || options.length === 0) return undefined;
-  return options.slice(0, MAX_OPTION_COUNT).map((opt) => {
-    const trimmed = opt.label.trim();
-    const compactLabel =
-      trimmed.length > MAX_OPTION_LABEL_LEN
-        ? `${trimmed.slice(0, MAX_OPTION_LABEL_LEN - 1)}…`
-        : trimmed;
-    return {
-      ...opt,
-      label: compactLabel,
-    };
-  });
-}
-
-/** 标准化来源不同的决策回执（兼容背屏 ContentProvider 整包 PetAction 与直接 DecisionResolution） */
-export function normalizeResolutionPayload(body: unknown, nowMs = Date.now()): DecisionResolution | null {
-  if (!body || typeof body !== 'object') return null;
-  const raw = body as Record<string, unknown>;
-  const candidate =
-    raw.resolution && typeof raw.resolution === 'object'
-      ? (raw.resolution as Record<string, unknown>)
-      : raw;
-
-  const decisionId = typeof candidate.decisionId === 'string' ? candidate.decisionId.trim() : '';
-  const outcome = candidate.outcome;
-  const resolvedFrom = candidate.resolvedFrom;
-
-  const validOutcomes = new Set(['approved', 'denied', 'selected', 'deferred']);
-  const validSources = new Set(['rearscreen', 'band', 'mobile_app', 'mac']);
-  if (
-    !decisionId ||
-    typeof outcome !== 'string' ||
-    !validOutcomes.has(outcome) ||
-    typeof resolvedFrom !== 'string' ||
-    !validSources.has(resolvedFrom)
-  ) {
-    return null;
-  }
-
-  return {
-    decisionId,
-    outcome: outcome as DecisionResolution['outcome'],
-    selectedOptionId:
-      typeof candidate.selectedOptionId === 'string' ? candidate.selectedOptionId : undefined,
-    voiceNote: typeof candidate.voiceNote === 'string' ? candidate.voiceNote : undefined,
-    resolvedFrom: resolvedFrom as DecisionResolution['resolvedFrom'],
-    resolvedAt:
-      typeof candidate.resolvedAt === 'number' && Number.isFinite(candidate.resolvedAt)
-        ? Math.round(candidate.resolvedAt)
-        : nowMs,
-  };
-}
 
 /**
  * Mac 协同桥接核心状态协调器
@@ -368,130 +233,54 @@ export class BridgeStore {
     });
   }
 
-  /** 启动时从本地 JSON 文件恢复最近决策归档（损坏时跳过并记告警，不阻塞服务） */
   private loadHistoryFromDisk(): void {
-    if (!this.historyFilePath || !fs.existsSync(this.historyFilePath)) return;
-    try {
-      const raw = fs.readFileSync(this.historyFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as ResolvedDecisionRecord[];
-      if (!Array.isArray(parsed)) return;
-      for (const item of parsed.slice(0, MAX_RECENT_RESOLUTIONS)) {
-        if (item?.decision?.decisionId && item?.resolution?.decisionId) {
-          this.recentResolutions.push(item);
-          this.consumed.set(item.decision.decisionId, item);
-        }
-      }
-    } catch (err) {
-      this.reportStorageIssue('加载决策归档文件失败', this.historyFilePath, err);
+    if (!this.historyFilePath) return;
+    const { records, error } = loadHistoryRecordsFromDisk(this.historyFilePath);
+    if (error !== undefined) {
+      this.reportStorageIssue('加载决策归档文件失败', this.historyFilePath, error);
+      return;
+    }
+    for (const item of records) {
+      this.recentResolutions.push(item);
+      this.consumed.set(item.decision.decisionId, item);
     }
   }
 
-  /** 启动时恢复未过期的待拍板队列，自动剔除过期与已消费条目 */
   private loadPendingDecisionsFromDisk(): void {
-    if (!this.pendingDecisionsFilePath || !fs.existsSync(this.pendingDecisionsFilePath)) return;
-    try {
-      const raw = fs.readFileSync(this.pendingDecisionsFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as Array<{
-        decision?: PendingDecision;
-        callbackUrl?: string;
-      }>;
-      if (!Array.isArray(parsed)) return;
-      const now = this.nowProvider();
-      let needCleanup = false;
-      for (const item of parsed) {
-        const d = item?.decision;
-        if (
-          !d ||
-          typeof d.decisionId !== 'string' ||
-          !d.decisionId.trim() ||
-          typeof d.source !== 'string' ||
-          typeof d.title !== 'string' ||
-          typeof d.summary !== 'string' ||
-          typeof d.createdAt !== 'number' ||
-          !Number.isFinite(d.createdAt) ||
-          typeof d.expiresAt !== 'number' ||
-          !Number.isFinite(d.expiresAt)
-        ) {
-          needCleanup = true;
-          continue;
-        }
-        if (d.expiresAt <= now || this.consumed.has(d.decisionId)) {
-          needCleanup = true;
-          continue;
-        }
-        this.pending.set(d.decisionId, {
-          decision: d,
-          ...(typeof item.callbackUrl === 'string' && item.callbackUrl
-            ? { callbackUrl: item.callbackUrl }
-            : {}),
-        });
-      }
-      if (needCleanup) {
-        this.persistPendingDecisionsToDisk();
-      }
-    } catch (err) {
-      this.reportStorageIssue('加载待拍板队列文件失败', this.pendingDecisionsFilePath, err);
+    if (!this.pendingDecisionsFilePath) return;
+    const { metas, needCleanup, error } = loadPendingDecisionsFromDisk(
+      this.pendingDecisionsFilePath,
+      this.nowProvider(),
+      this.consumed,
+    );
+    if (error !== undefined) {
+      this.reportStorageIssue('加载待拍板队列文件失败', this.pendingDecisionsFilePath, error);
+      return;
+    }
+    for (const meta of metas) {
+      this.pending.set(meta.decision.decisionId, meta);
+    }
+    if (needCleanup) {
+      this.persistPendingDecisionsToDisk();
     }
   }
 
-  /** 启动时恢复低/中危白名单规则（强制重跑安全校验，拦截任何磁盘篡改的 high/critical 规则） */
   private loadApprovalRulesFromDisk(): void {
-    if (!this.approvalRulesFilePath || !fs.existsSync(this.approvalRulesFilePath)) return;
-    try {
-      const raw = fs.readFileSync(this.approvalRulesFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as Array<Partial<ApprovalWhitelistRule>>;
-      if (!Array.isArray(parsed)) return;
-      let rejectedAny = false;
-      const now = this.nowProvider();
-      for (const item of parsed) {
-        if (!item || typeof item !== 'object' || typeof item.commandPrefix !== 'string') {
-          rejectedAny = true;
-          continue;
-        }
-        const check = validateApprovalRuleInput({
-          label: item.label,
-          enabled: item.enabled,
-          maxRiskLevel: item.maxRiskLevel,
-          source: item.source,
-          cwdPrefix: item.cwdPrefix,
-          commandPrefix: item.commandPrefix,
-        });
-        if (!check.ok) {
-          rejectedAny = true;
-          continue;
-        }
-        this.approvalRules.push({
-          id:
-            typeof item.id === 'string' && item.id.trim()
-              ? item.id.trim()
-              : `rule-${now}-${crypto.randomBytes(4).toString('hex')}`,
-          ...check.value,
-          createdAt:
-            typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
-              ? Math.round(item.createdAt)
-              : now,
-          updatedAt:
-            typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
-              ? Math.round(item.updatedAt)
-              : now,
-          hitCount:
-            typeof item.hitCount === 'number' && Number.isFinite(item.hitCount) && item.hitCount > 0
-              ? Math.round(item.hitCount)
-              : 0,
-          ...(typeof item.lastHitAt === 'number' && Number.isFinite(item.lastHitAt)
-            ? { lastHitAt: Math.round(item.lastHitAt) }
-            : {}),
-        });
-      }
-      if (rejectedAny) {
-        this.persistApprovalRulesToDisk();
-      }
-    } catch (err) {
-      this.reportStorageIssue('加载审批白名单文件失败', this.approvalRulesFilePath, err);
+    if (!this.approvalRulesFilePath) return;
+    const { rules, rejectedAny, error } = loadApprovalRulesFromDisk(
+      this.approvalRulesFilePath,
+      this.nowProvider(),
+    );
+    if (error !== undefined) {
+      this.reportStorageIssue('加载审批白名单文件失败', this.approvalRulesFilePath, error);
+      return;
+    }
+    this.approvalRules.push(...rules);
+    if (rejectedAny) {
+      this.persistApprovalRulesToDisk();
     }
   }
 
-  /** 启动时恢复伴工复盘每日统计与时间线 */
   private loadCompanionStatsFromDisk(): void {
     if (!this.companionStatsFilePath || !fs.existsSync(this.companionStatsFilePath)) return;
     try {
@@ -502,24 +291,37 @@ export class BridgeStore {
     }
   }
 
-  /** 将最近决策归档异步队列化持久化到本地文件 */
+  private loadPetSnapshotFromDisk(): void {
+    if (!this.petSnapshotFilePath) return;
+    const { record, error } = loadPetSnapshotRecordFromDisk(this.petSnapshotFilePath);
+    if (error !== undefined) {
+      this.reportStorageIssue('加载宠物快照缓存失败', this.petSnapshotFilePath, error);
+      return;
+    }
+    if (record) {
+      this.petSnapshotRecord = record;
+    }
+  }
+
   private persistHistoryToDisk(): void {
     this.historyWriter?.enqueue();
   }
 
-  /** 异步持久化未决待办队列（0600 权限） */
   private persistPendingDecisionsToDisk(): void {
     this.pendingDecisionsWriter?.enqueue();
   }
 
-  /** 异步持久化低/中危审批白名单规则（0600 权限） */
   private persistApprovalRulesToDisk(): void {
     this.approvalRulesWriter?.enqueue();
   }
 
-  /** 异步持久化伴工复盘每日统计与时间线（0600 权限） */
   private persistCompanionStatsToDisk(): void {
     this.companionStatsWriter?.enqueue();
+  }
+
+  private persistPetSnapshotToDisk(): void {
+    if (!this.petSnapshotRecord) return;
+    this.petSnapshotWriter?.enqueue();
   }
 
   /** 等待挂起的全部异步归档与快照落盘完成（用于优雅停机与单测验证） */
@@ -532,40 +334,6 @@ export class BridgeStore {
       this.companionStatsWriter?.flush(),
       this.logSink?.flush(),
     ]);
-  }
-
-  /** 启动时恢复最近一次跨端同步的宠物状态快照（损坏时记录告警并忽略） */
-  private loadPetSnapshotFromDisk(): void {
-    if (!this.petSnapshotFilePath || !fs.existsSync(this.petSnapshotFilePath)) return;
-    try {
-      const raw = fs.readFileSync(this.petSnapshotFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PetSnapshotSyncRecord>;
-      if (isValidPetSnapshot(parsed.snapshot)) {
-        this.petSnapshotRecord = {
-          snapshot: parsed.snapshot,
-          updatedAt:
-            typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
-              ? parsed.updatedAt
-              : parsed.snapshot.events.lastTickAt,
-          source: typeof parsed.source === 'string' && parsed.source ? parsed.source : 'disk',
-          ...(typeof parsed.deviceId === 'string' && parsed.deviceId.trim()
-            ? { deviceId: parsed.deviceId.trim() }
-            : {}),
-          revision:
-            typeof parsed.revision === 'number' && Number.isFinite(parsed.revision)
-              ? parsed.revision
-              : 1,
-        };
-      }
-    } catch (err) {
-      this.reportStorageIssue('加载宠物快照缓存失败', this.petSnapshotFilePath, err);
-    }
-  }
-
-  /** 异步持久化共享宠物快照（权限 0600，避免阻塞实时同步主链路） */
-  private persistPetSnapshotToDisk(): void {
-    if (!this.petSnapshotRecord) return;
-    this.petSnapshotWriter?.enqueue();
   }
 
   /** 获取当前运行日志级别 */
@@ -1536,16 +1304,4 @@ export class BridgeStore {
       this.settleWaiters(decisionId, null);
     }
   }
-}
-
-async function defaultCallbackDispatcher(
-  callbackUrl: string,
-  record: ResolvedDecisionRecord,
-): Promise<void> {
-  await fetch(callbackUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(record),
-    signal: AbortSignal.timeout(5_000),
-  });
 }

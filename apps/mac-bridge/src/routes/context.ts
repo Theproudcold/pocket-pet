@@ -15,6 +15,9 @@ export interface VoiceRuntimeView {
   llmBaseUrl: string;
   llmModel: string;
   cloudSttConfigured: boolean;
+  cloudBaseUrl?: string;
+  cloudModel?: string;
+  language?: string;
   mlxWhisperAvailable: boolean;
 }
 
@@ -37,5 +40,6 @@ export interface BridgeRouteContext {
   buildVoiceRuntimeView: () => Promise<VoiceRuntimeView>;
   aiTestFetch?: typeof fetch;
   aiDiscoverFetch?: typeof fetch;
+  sttTestFetch?: typeof fetch;
   updateFetch?: typeof fetch;
 }

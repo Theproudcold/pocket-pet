@@ -102,10 +102,11 @@
   - 通过 Structured Outputs（JSON Schema）将转写文本一次性分流为两类结构化指令：
     - 存在 `pendingDecisions` 时：`{ intent: "decision", action: "approve" | "deny" | "select" | "note", optionId?, note? }`；
     - 无待办任务时：`{ intent: "pet", action?: "feed" | "clean" | "work" | "chat", replyText }`。
-- **STT（可插拔 Provider）**：
-  - 默认优先对接云端兼容 Whisper/ASR 接口跑通（对中英代码术语混说准确率最高）；
-  - Mac 端同步预留 `mlx-whisper` / `whisper.cpp` 本地离线 Provider 实现，用户在设置中一键切换；
-  - 手机离桌无网或未配云端 Key 时降级到系统原生语音识别。
+- **STT（三模式可插拔）**：
+  - **内置离线引擎（默认，`local_sherpa`）**：移动端桌面/手机内置 `sherpa_onnx` FFI 推理引擎，按需从 ModelScope（国内优先）/ HuggingFace 下载 SenseVoice-Small int8（`2025-09-09`）模型并做流式 SHA-256 校验，支持本地目录导入与删除；Mac Bridge 保留本地 `mlx-whisper` / `whisper.cpp` 支持；
+  - **自定义接口（`custom_openai`）**：支持任意 OpenAI 兼容 `POST {baseUrl}/audio/transcriptions` 接口（预置硅基流动 `FunAudioLLM/SenseVoiceSmall`、Groq、OpenAI、本地私网服务等），`stt_api_key` 独立存储于各端安全仓库，并支持一键连通性测试与连接 Mac Bridge 时自动下发同步；
+  - **系统原生（`system_native`，可选兜底）**：保留 Android `RecognizerIntent` / iOS `SFSpeechRecognizer` 原生识别通道；
+  - **统一采样链路**：Android（`AudioRecord`）、iOS/macOS（`AVAudioEngine`）、Windows（`waveInOpen`）统一输出 `16kHz / 单声道 / 16-bit PCM WAV` 供离线推理或自定义接口复用；背屏与手环端不直接录音。
 - **TTS**：默认开启「办公静音仅字幕」，开启语音播报时 Mac 端支持系统 `say` / 云端 TTS，移动端由 `flutter_tts` 兜底。
 
 ---

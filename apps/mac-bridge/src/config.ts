@@ -18,6 +18,12 @@ interface PersistedBridgeFile {
     model?: string;
     apiKey?: string;
   };
+  stt?: {
+    cloudBaseUrl?: string;
+    cloudModel?: string;
+    cloudApiKey?: string;
+    language?: string;
+  };
 }
 
 /** 脱敏展示 API Key（仅保留前 3 位与后 4 位，绝不回传明文密钥） */
@@ -44,6 +50,11 @@ export function isLoopbackBaseUrl(rawUrl: string | undefined): boolean {
 /** 判断当前 LLM 配置是否就绪（已配 API Key，或明确指向本机回环模型服务如 Ollama） */
 export function isLlmConfigReady(llm: { baseUrl: string; apiKey?: string }): boolean {
   return Boolean(llm.apiKey?.trim()) || isLoopbackBaseUrl(llm.baseUrl);
+}
+
+/** 判断当前云端/自定义 STT 配置是否就绪（已配 API Key，或明确指向本机回环 Whisper/ASR 服务） */
+export function isCloudSttConfigReady(stt: { cloudBaseUrl: string; cloudApiKey?: string }): boolean {
+  return Boolean(stt.cloudApiKey?.trim()) || isLoopbackBaseUrl(stt.cloudBaseUrl);
 }
 
 /** 判断来源 IP 是否为严格本机回环（供本机控制台自动会话安全守卫使用） */
@@ -202,6 +213,7 @@ export function loadOrCreateBridgeConfig(
     sttCloudBaseUrl: string;
     sttCloudApiKey: string;
     sttCloudModel: string;
+    sttLanguage: string;
     mlxCommand: string;
     mlxModel: string;
   }> = {},
@@ -275,6 +287,35 @@ export function loadOrCreateBridgeConfig(
   );
   const autoEnvLlm = hasExplicitLlmCredentials ? {} : resolveAutoEnvLlmFallback(env);
 
+  const llmCloudBaseUrl = (
+    overrides.llmBaseUrl ??
+    env.POCKET_PET_LLM_BASE_URL ??
+    env.OPENAI_BASE_URL ??
+    persisted.llm?.baseUrl ??
+    autoEnvLlm.baseUrl ??
+    'https://api.openai.com/v1'
+  ).replace(/\/+$/, '');
+  const sttCloudBaseUrl = (
+    overrides.sttCloudBaseUrl ??
+    env.POCKET_PET_STT_BASE_URL ??
+    persisted.stt?.cloudBaseUrl ??
+    env.OPENAI_BASE_URL ??
+    'https://api.openai.com/v1'
+  ).replace(/\/+$/, '');
+  const llmMatchesSttEndpoint = llmCloudBaseUrl === sttCloudBaseUrl;
+  const sttUsesOpenAiEnvFallback =
+    !persisted.stt?.cloudBaseUrl &&
+    !env.POCKET_PET_STT_BASE_URL &&
+    !overrides.sttCloudBaseUrl &&
+    (sttCloudBaseUrl === 'https://api.openai.com/v1' ||
+      (Boolean(env.OPENAI_BASE_URL) && sttCloudBaseUrl === env.OPENAI_BASE_URL!.replace(/\/+$/, '')));
+  const sttCloudApiKey =
+    overrides.sttCloudApiKey ??
+    env.POCKET_PET_STT_API_KEY ??
+    persisted.stt?.cloudApiKey ??
+    (sttUsesOpenAiEnvFallback ? (env.POCKET_PET_LLM_API_KEY ?? env.OPENAI_API_KEY) : undefined) ??
+    (llmMatchesSttEndpoint ? persisted.llm?.apiKey : undefined);
+
   return {
     bridgeId,
     host,
@@ -315,22 +356,13 @@ export function loadOrCreateBridgeConfig(
     },
     stt: {
       provider: sttProvider,
-      cloudBaseUrl: (
-        overrides.sttCloudBaseUrl ??
-        env.POCKET_PET_STT_BASE_URL ??
-        env.OPENAI_BASE_URL ??
-        'https://api.openai.com/v1'
-      ).replace(/\/+$/, ''),
-      cloudApiKey:
-        overrides.sttCloudApiKey ??
-        env.POCKET_PET_STT_API_KEY ??
-        env.POCKET_PET_LLM_API_KEY ??
-        env.OPENAI_API_KEY ??
-        persisted.llm?.apiKey,
-      cloudModel: overrides.sttCloudModel ?? env.POCKET_PET_STT_MODEL ?? 'whisper-1',
+      cloudBaseUrl: sttCloudBaseUrl,
+      cloudApiKey: sttCloudApiKey,
+      cloudModel:
+        overrides.sttCloudModel ?? env.POCKET_PET_STT_MODEL ?? persisted.stt?.cloudModel ?? 'whisper-1',
       mlxCommand: overrides.mlxCommand ?? env.POCKET_PET_MLX_WHISPER_CMD ?? 'mlx_whisper',
       mlxModel: overrides.mlxModel ?? env.POCKET_PET_MLX_WHISPER_MODEL ?? 'mlx-community/whisper-large-v3-turbo',
-      language: env.POCKET_PET_STT_LANGUAGE ?? 'zh',
+      language: overrides.sttLanguage ?? env.POCKET_PET_STT_LANGUAGE ?? persisted.stt?.language ?? 'zh',
       timeoutMs: 30_000,
     },
   };
@@ -359,6 +391,12 @@ export function savePersistedBridgeConfig(config: BridgeConfig): void {
       baseUrl: config.llm.baseUrl,
       model: config.llm.model,
       ...(config.llm.apiKey?.trim() ? { apiKey: config.llm.apiKey.trim() } : {}),
+    },
+    stt: {
+      cloudBaseUrl: config.stt.cloudBaseUrl,
+      cloudModel: config.stt.cloudModel,
+      language: config.stt.language,
+      ...(config.stt.cloudApiKey?.trim() ? { cloudApiKey: config.stt.cloudApiKey.trim() } : {}),
     },
   });
 }

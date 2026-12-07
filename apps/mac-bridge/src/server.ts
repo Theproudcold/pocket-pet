@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { extractBearerFromHeader, isRemoteIpAllowed, verifyBearerToken } from './auth.js';
-import { buildPairingInfo, isLlmConfigReady, isLoopbackIp } from './config.js';
+import { buildPairingInfo, isCloudSttConfigReady, isLlmConfigReady, isLoopbackIp } from './config.js';
 import { isT3AcpMcpAvailable } from './adapters/t3CodeAdapter.js';
 import { sanitizeLogText } from './logger.js';
 import type { ServiceCommandRunner } from './serviceManager.js';
@@ -43,6 +43,8 @@ export interface CreateBridgeServerOptions {
   /** 可选自定义 fetch（供单测拦截 POST /v1/ai/test 与 GET /v1/ai/discover，不发出真实外网请求） */
   aiTestFetch?: typeof fetch;
   aiDiscoverFetch?: typeof fetch;
+  /** 可选自定义 fetch（供单测拦截 POST /v1/stt/test） */
+  sttTestFetch?: typeof fetch;
   /** 可选自定义 fetch（供单测拦截 GET /v1/update-check） */
   updateFetch?: typeof fetch;
 }
@@ -210,7 +212,10 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
       llmConfigured: isLlmConfigReady(config.llm),
       llmBaseUrl: config.llm.baseUrl,
       llmModel: config.llm.model,
-      cloudSttConfigured: Boolean(config.stt.cloudApiKey),
+      cloudSttConfigured: isCloudSttConfigReady(config.stt),
+      cloudBaseUrl: config.stt.cloudBaseUrl,
+      cloudModel: config.stt.cloudModel,
+      language: config.stt.language,
       mlxWhisperAvailable: probe.mlxWhisperAvailable,
     };
   };
@@ -233,6 +238,7 @@ export function createBridgeServer(options: CreateBridgeServerOptions): BridgeSe
     buildVoiceRuntimeView,
     aiTestFetch: options.aiTestFetch,
     aiDiscoverFetch: options.aiDiscoverFetch,
+    sttTestFetch: options.sttTestFetch,
     updateFetch: options.updateFetch,
   };
 

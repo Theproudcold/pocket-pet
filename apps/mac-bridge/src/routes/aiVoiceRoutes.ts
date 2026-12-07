@@ -14,6 +14,7 @@ export function registerAiVoiceRoutes(ctx: BridgeRouteContext): void {
     buildVoiceRuntimeView,
     aiDiscoverFetch,
     aiTestFetch,
+    sttTestFetch,
   } = ctx;
 
   // ===== AI 大模型（OpenAI 兼容接口）配置、本地自动发现与连通自检路由 =====
@@ -163,6 +164,154 @@ export function registerAiVoiceRoutes(ctx: BridgeRouteContext): void {
 
   // ===== 语音与配置路由 =====
 
+  app.get('/v1/stt/config', async () => {
+    const voice = await buildVoiceRuntimeView();
+    return {
+      ok: true,
+      sttConfig: {
+        ...store.getSttConfigSummary(),
+        mlxWhisperAvailable: voice.mlxWhisperAvailable,
+      },
+    };
+  });
+
+  app.patch('/v1/stt/config', async (request, reply) => {
+    const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+      provider?: SttProviderKind;
+      cloudBaseUrl?: string;
+      cloudModel?: string;
+      cloudApiKey?: string;
+      clearApiKey?: boolean;
+      language?: string;
+    };
+    const res = store.updateSttConfig(body);
+    if (!res.ok) {
+      return reply.code(400).send({
+        error: 'INVALID_STT_CONFIG',
+        message: res.message,
+      });
+    }
+    voicePipeline.invalidateSttOverride();
+    const voice = await buildVoiceRuntimeView();
+    return {
+      ok: true,
+      sttConfig: {
+        ...res.summary,
+        mlxWhisperAvailable: voice.mlxWhisperAvailable,
+      },
+    };
+  });
+
+  app.post('/v1/stt/test', async (request, reply) => {
+    const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+      cloudBaseUrl?: string;
+      cloudModel?: string;
+      cloudApiKey?: string;
+      language?: string;
+    };
+    const baseUrl = (body.cloudBaseUrl?.trim() || config.stt.cloudBaseUrl).replace(/\/+$/, '');
+    const model = body.cloudModel?.trim() || config.stt.cloudModel;
+    const apiKey = body.cloudApiKey?.trim() || config.stt.cloudApiKey?.trim() || '';
+    const language = (body.language?.trim() || config.stt.language || 'auto').trim();
+
+    try {
+      const parsed = new URL(baseUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return reply.code(400).send({
+          ok: false,
+          message: 'STT 接口地址仅支持 http:// 或 https:// 协议。',
+        });
+      }
+    } catch {
+      return reply.code(400).send({
+        ok: false,
+        message: 'STT 接口地址格式无效，请检查 Base URL。',
+      });
+    }
+
+    if (!model) {
+      return reply.code(400).send({
+        ok: false,
+        message: '请填写 STT 模型名称。',
+      });
+    }
+
+    if (!apiKey && !isLoopbackBaseUrl(baseUrl)) {
+      return reply.code(400).send({
+        ok: false,
+        message: '远程 STT 接口需要提供 API Key（本机 Whisper/ASR 服务可留空）。',
+      });
+    }
+
+    const silentWav = buildSilentWavBuffer(500, 16000);
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(silentWav)], { type: 'audio/wav' }), 'probe.wav');
+    form.append('model', model);
+    if (language && language.toLowerCase() !== 'auto') {
+      form.append('language', language);
+    }
+
+    const headers: Record<string, string> = {};
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const fetchImpl = sttTestFetch ?? fetch;
+    const startedAt = Date.now();
+    try {
+      const upstream = await fetchImpl(`${baseUrl}/audio/transcriptions`, {
+        method: 'POST',
+        headers,
+        body: form,
+        signal: AbortSignal.timeout(12_000),
+      });
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (!upstream.ok) {
+        const statusMsg =
+          upstream.status === 401
+            ? 'API Key 无效或未授权 (401)'
+            : upstream.status === 404
+              ? `未找到模型或接口路径 (404)，请检查 Base URL 与模型名「${model}」`
+              : `上游 STT 服务返回状态码 ${upstream.status}`;
+        store.appendLog('warn', 'voice', `STT 连通性测试失败：${statusMsg}`, {
+          model,
+          statusCode: upstream.status,
+          latencyMs,
+        });
+        return reply.code(200).send({
+          ok: false,
+          latencyMs,
+          model,
+          message: statusMsg,
+        });
+      }
+      await upstream.text().catch(() => '');
+      return {
+        ok: true,
+        latencyMs,
+        model,
+        message: `STT 接口已连通 ${model}（${latencyMs}ms）`,
+      };
+    } catch (error) {
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const rawMsg = error instanceof Error ? error.message : '网络请求失败';
+      const friendly = rawMsg.toLowerCase().includes('abort')
+        ? '连接 STT 服务超时（12s），请检查网络或代理设置'
+        : `无法连接 STT 服务：${rawMsg}`;
+      store.appendLog('warn', 'voice', 'STT 连通性测试异常', {
+        model,
+        latencyMs,
+        error: rawMsg,
+      });
+      return reply.code(200).send({
+        ok: false,
+        latencyMs,
+        model,
+        message: friendly,
+      });
+    }
+  });
+
   app.get('/v1/voice/config', async () => {
     const voice = await buildVoiceRuntimeView();
     return {
@@ -268,4 +417,25 @@ export function registerAiVoiceRoutes(ctx: BridgeRouteContext): void {
       });
     }
   });
+}
+
+/** 构造标准 16kHz 单声道 16-bit 静音 WAV 缓冲，用于 OpenAI 兼容 STT 端点连通性自检 */
+function buildSilentWavBuffer(durationMs: number, sampleRate: number): Buffer {
+  const numSamples = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
+  const dataSize = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(dataSize, 40);
+  return buf;
 }

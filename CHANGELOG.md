@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.6.0] - 2026-12-07
+
+内置离线语音识别引擎、自定义 STT 接口全端落地与小米 17 Pro 背屏多槽位体验优化版本。
+
+### 新增与优化
+- **内置离线 STT 与四端 16kHz 统一采音**：
+  - 移动端/桌面端引入 [`sherpa_onnx`](https://pub.dev/packages/sherpa_onnx) 端侧离线推理引擎（[`SherpaOnnxWorkerEngine`](./apps/mobile/lib/services/stt/sherpa_onnx_engine_io.dart)）与 [`IoSttModelManager`](./apps/mobile/lib/services/stt/stt_model_io.dart)，支持按需下载 SenseVoice-Small int8 模型（ModelScope 国内源优先 / HuggingFace 自动回退）、流式 SHA-256 校验、断点清理与本地目录导入；
+  - 新增 [`WavAudioUtils`](./apps/mobile/lib/services/stt/wav_audio_utils.dart) 与 [`SttCoordinator`](./apps/mobile/lib/services/stt/stt_coordinator.dart)，统一执行全静音拦截、首尾静音裁剪与 `<|lang|><|emotion|>` 标签清洗；冷启动改为后台异步探测本地模型就绪态；
+  - Android（[`NativeAudioRecorder.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/NativeAudioRecorder.kt)）、iOS / macOS（`AVAudioEngine` + `AVAudioConverter`）与 Windows（[`pocket_pet_bridge.cpp`](./apps/mobile/windows/runner/pocket_pet_bridge.cpp) Win32 `waveInOpen`）统一采集 `16kHz / Mono / 16-bit PCM WAV`。
+- **自定义 OpenAI 兼容 STT 接口与密钥隔离**：
+  - 设置页新增独立「语音识别」二级页（[`stt_settings_page.dart`](./apps/mobile/lib/screens/settings/stt_settings_page.dart)）与语音抽屉快捷交互（[`voice_overlay_sheet.dart`](./apps/mobile/lib/widgets/voice_overlay_sheet.dart)），支持「内置离线 / 自定义接口 / 系统原生」三模式切换及硅基流动、Groq、OpenAI、本机回环预设；
+  - 独立 `stt_api_key` 仅存入各端原生安全凭据仓（[`PetRepository`](./apps/mobile/lib/storage/pet_repository.dart) / [`SecureSecretStore`](./apps/mobile/lib/services/secure_secret_store.dart)），禁止明文落盘与进备份包；
+  - 桌面连接器（[`aiVoiceRoutes.ts`](./apps/mac-bridge/src/routes/aiVoiceRoutes.ts) / [`config.ts`](./apps/mac-bridge/src/config.ts)）新增 `GET / PATCH /v1/stt/config`、`POST /v1/stt/test` 与回环免 Key 支持，并与非同源 LLM 凭据严格隔离。
+- **小米 17 Pro 背屏多槽位抽屉交互与特征识别收紧**：
+  - [`rear_screen_settings_page.dart`](./apps/mobile/lib/screens/settings/rear_screen_settings_page.dart) 将多槽位列表收束为底部抽屉，并在 [`RearScreenZipBuilder.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearScreenZipBuilder.kt) 收紧槽位特征识别逻辑。
+
 ## [0.5.0] - 2026-12-05
 
 跨端审批白名单闭环、全端零插件原生安全凭据仓与桌面连接器模块化治理版本（M14）。

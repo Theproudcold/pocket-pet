@@ -1,7 +1,7 @@
 name: pocket_pet_mobile
 description: "Pocket Pet 跨端数字宠物伴侣与 AI 协作主屏 App（Android + iOS）"
 publish_to: 'none'
-version: 0.5.0+5
+version: 0.6.0+6
 
 environment:
   sdk: ^3.10.7

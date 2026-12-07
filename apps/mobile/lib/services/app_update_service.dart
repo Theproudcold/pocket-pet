@@ -11,7 +11,7 @@ class AppReleaseInfo {
   /// 当前应用语义化版本（可通过 `--dart-define=POCKET_PET_VERSION=x.y.z` 在发版构建时注入）
   static const String currentVersion = String.fromEnvironment(
     'POCKET_PET_VERSION',
-    defaultValue: '0.5.0',
+    defaultValue: '0.6.0',
   );
 
   static const String githubOwner = 'Theproudcold';

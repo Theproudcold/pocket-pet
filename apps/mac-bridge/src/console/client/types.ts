@@ -104,6 +104,8 @@ export interface ConsoleDiagnostics {
   micInstallHint?: string;
   sttProvider?: string;
   cloudSttConfigured?: boolean;
+  cloudBaseUrl?: string;
+  cloudModel?: string;
   mlxWhisperAvailable?: boolean;
   llmConfigured?: boolean;
   serviceStatus?: ConsoleServiceStatus;

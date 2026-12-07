@@ -29,6 +29,11 @@ import WidgetKit
   private var speechAudioEngine: AVAudioEngine?
   private var speechTask: SFSpeechRecognitionTask?
   private var voiceCaptureActive = false
+  private var pcmAudioEngine: AVAudioEngine?
+  private let pcmBufferLock = NSLock()
+  private var pcmRecordedData = Data()
+  private var pcmRecordingActive = false
+  private var pcmMaxBytes = 16000 * 2 * 15
   // 方向 A 窑瓷微声播放池（预加载 Flutter 资产 WAV，遵循系统静音开关与混音协议）
   private var soundPlayers: [String: AVAudioPlayer] = [:]
   private var ambientAudioConfigured = false
@@ -211,6 +216,24 @@ import WidgetKit
     case "capturePhoneVoice":
       let durationSec = max(2.0, min(8.0, (args["maxDurationSec"] as? NSNumber)?.doubleValue ?? 4.0))
       capturePhoneVoice(maxDurationSec: durationSec, result: result)
+
+    case "getAppDataDirectory":
+      let fm = FileManager.default
+      if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+        let dir = appSupport.appendingPathComponent("PocketPet", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        result(dir.path)
+      } else {
+        result(nil)
+      }
+
+    case "startAudioRecording":
+      let maxDurationSec = max(1, min(30, (args["maxDurationSec"] as? NSNumber)?.intValue ?? 15))
+      startIosPcmRecording(maxDurationSec: maxDurationSec, result: result)
+
+    case "stopAudioRecording":
+      let cancel = (args["cancel"] as? Bool) ?? false
+      stopIosPcmRecording(cancel: cancel, result: result)
 
     case "getNotificationPermissionStatus":
       UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
@@ -916,5 +939,197 @@ import WidgetKit
     player.volume = clampedVolume
     player.currentTime = 0
     return player.play()
+  }
+
+  // MARK: - 16kHz Mono PCM/WAV 通用录音（供内置 Sherpa-ONNX 或自定义 OpenAI 兼容 STT 使用）
+
+  private func startIosPcmRecording(maxDurationSec: Int, result: @escaping FlutterResult) {
+    if voiceCaptureActive || pcmRecordingActive {
+      result([
+        "ok": false,
+        "errorCode": "busy",
+        "message": "正在录音中，请先完成或取消当前收音。",
+      ])
+      return
+    }
+
+    AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self = self else { return }
+        guard granted else {
+          result([
+            "ok": false,
+            "errorCode": "permission_denied",
+            "message": "未获得麦克风权限，请在系统设置中允许 Pocket Pet 使用麦克风。",
+          ])
+          return
+        }
+        self.beginIosPcmEngine(maxDurationSec: maxDurationSec, result: result)
+      }
+    }
+  }
+
+  private func beginIosPcmEngine(maxDurationSec: Int, result: @escaping FlutterResult) {
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
+      ambientAudioConfigured = false
+
+      let engine = AVAudioEngine()
+      let inputNode = engine.inputNode
+      let inputFormat = inputNode.outputFormat(forBus: 0)
+      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+            let targetFormat = AVAudioFormat(
+              commonFormat: .pcmFormatInt16,
+              sampleRate: 16000,
+              channels: 1,
+              interleaved: true
+            ),
+            let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        result([
+          "ok": false,
+          "errorCode": "audio_error",
+          "message": "当前设备音频输入格式不可用，无法启动录音。",
+        ])
+        return
+      }
+
+      pcmBufferLock.lock()
+      pcmRecordedData.removeAll(keepingCapacity: true)
+      pcmMaxBytes = 16000 * 2 * maxDurationSec
+      pcmRecordingActive = true
+      pcmBufferLock.unlock()
+
+      let ratio = 16000.0 / inputFormat.sampleRate
+      inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+        guard let self = self else { return }
+        let outFrames = AVAudioFrameCount(max(64.0, ceil(Double(buffer.frameLength) * ratio) + 16.0))
+        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames) else {
+          return
+        }
+        var consumed = false
+        var err: NSError?
+        _ = converter.convert(to: converted, error: &err) { _, outStatus in
+          if consumed {
+            outStatus.pointee = .noDataNow
+            return nil
+          }
+          consumed = true
+          outStatus.pointee = .haveData
+          return buffer
+        }
+        guard err == nil, converted.frameLength > 0, let channelPtr = converted.int16ChannelData else {
+          return
+        }
+        let byteCount = Int(converted.frameLength) * 2
+        self.pcmBufferLock.lock()
+        if self.pcmRecordingActive && self.pcmRecordedData.count < self.pcmMaxBytes {
+          let remaining = self.pcmMaxBytes - self.pcmRecordedData.count
+          let appendCount = min(byteCount, remaining)
+          if appendCount > 0 {
+            self.pcmRecordedData.append(UnsafeRawPointer(channelPtr[0]).assumingMemoryBound(to: UInt8.self), count: appendCount)
+          }
+          if self.pcmRecordedData.count >= self.pcmMaxBytes {
+            self.pcmRecordingActive = false
+          }
+        }
+        self.pcmBufferLock.unlock()
+      }
+
+      engine.prepare()
+      try engine.start()
+      pcmAudioEngine = engine
+      voiceCaptureActive = true
+      result(["ok": true])
+    } catch {
+      pcmBufferLock.lock()
+      pcmRecordingActive = false
+      pcmRecordedData.removeAll(keepingCapacity: false)
+      pcmBufferLock.unlock()
+      pcmAudioEngine = nil
+      voiceCaptureActive = false
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      result([
+        "ok": false,
+        "errorCode": "audio_error",
+        "message": "启动麦克风失败：\(error.localizedDescription)",
+      ])
+    }
+  }
+
+  private func stopIosPcmRecording(cancel: Bool, result: @escaping FlutterResult) {
+    if let engine = pcmAudioEngine {
+      engine.stop()
+      engine.inputNode.removeTap(onBus: 0)
+    }
+    pcmAudioEngine = nil
+    voiceCaptureActive = false
+    ambientAudioConfigured = false
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+    pcmBufferLock.lock()
+    pcmRecordingActive = false
+    let captured = cancel ? Data() : pcmRecordedData
+    pcmRecordedData.removeAll(keepingCapacity: false)
+    pcmBufferLock.unlock()
+
+    if cancel {
+      result([
+        "ok": true,
+        "cancelled": true,
+      ])
+      return
+    }
+
+    if captured.isEmpty {
+      result([
+        "ok": false,
+        "errorCode": "empty",
+        "message": "未采集到有效音频，请检查麦克风权限后重试。",
+      ])
+      return
+    }
+
+    let wavData = buildWavData(fromPcm16: captured, sampleRate: 16000)
+    let durationMs = (captured.count * 1000) / (16000 * 2)
+    result([
+      "ok": true,
+      "cancelled": false,
+      "wavBytes": FlutterStandardTypedData(bytes: wavData),
+      "durationMs": durationMs,
+      "sampleRate": 16000,
+    ])
+  }
+
+  private func buildWavData(fromPcm16 pcm: Data, sampleRate: Int) -> Data {
+    let dataSize = UInt32(pcm.count)
+    let byteRate = UInt32(sampleRate * 2)
+    var header = Data(capacity: 44 + pcm.count)
+    header.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // RIFF
+    var chunkSize = (36 + dataSize).littleEndian
+    header.append(Data(bytes: &chunkSize, count: 4))
+    header.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // WAVE
+    header.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // fmt 
+    var subchunk1Size = UInt32(16).littleEndian
+    header.append(Data(bytes: &subchunk1Size, count: 4))
+    var audioFormat = UInt16(1).littleEndian
+    header.append(Data(bytes: &audioFormat, count: 2))
+    var numChannels = UInt16(1).littleEndian
+    header.append(Data(bytes: &numChannels, count: 2))
+    var sampleRateLe = UInt32(sampleRate).littleEndian
+    header.append(Data(bytes: &sampleRateLe, count: 4))
+    var byteRateLe = byteRate.littleEndian
+    header.append(Data(bytes: &byteRateLe, count: 4))
+    var blockAlign = UInt16(2).littleEndian
+    header.append(Data(bytes: &blockAlign, count: 2))
+    var bitsPerSample = UInt16(16).littleEndian
+    header.append(Data(bytes: &bitsPerSample, count: 2))
+    header.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // data
+    var subchunk2Size = dataSize.littleEndian
+    header.append(Data(bytes: &subchunk2Size, count: 4))
+    header.append(pcm)
+    return header
   }
 }

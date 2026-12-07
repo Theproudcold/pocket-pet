@@ -3,11 +3,16 @@ import Cocoa
 import FlutterMacOS
 import UserNotifications
 
-/// 负责 macOS 原生触感反馈、窑瓷微声缓存播放、语音播报与系统本地通知调度
+/// 负责 macOS 原生触感反馈、窑瓷微声缓存播放、语音播报、16kHz 麦克风录音与系统本地通知调度
 final class MacNativeAudioNotifier {
   private let scheduleIdentifierPrefix = "pocketpet.sched."
   private let speechSynthesizer = AVSpeechSynthesizer()
   private var soundPlayers: [String: AVAudioPlayer] = [:]
+  private var pcmAudioEngine: AVAudioEngine?
+  private let pcmBufferLock = NSLock()
+  private var pcmRecordedData = Data()
+  private var pcmRecordingActive = false
+  private var pcmMaxBytes = 16000 * 2 * 15
 
   // MARK: - 触感、窑瓷音效与语音合成
 
@@ -189,5 +194,208 @@ final class MacNativeAudioNotifier {
       return nil
     }
     return route
+  }
+
+  // MARK: - 16kHz Mono PCM/WAV 录音
+
+  func startAudioRecording(maxDurationSec: Int, result: @escaping FlutterResult) {
+    let safeSec = max(1, min(30, maxDurationSec))
+    pcmBufferLock.lock()
+    let alreadyActive = pcmRecordingActive
+    pcmBufferLock.unlock()
+    if alreadyActive {
+      result([
+        "ok": false,
+        "errorCode": "busy",
+        "message": "正在录音中，请先完成或取消当前收音。",
+      ])
+      return
+    }
+
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized:
+      beginMacPcmEngine(maxDurationSec: safeSec, result: result)
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+        DispatchQueue.main.async {
+          guard let self = self else { return }
+          if granted {
+            self.beginMacPcmEngine(maxDurationSec: safeSec, result: result)
+          } else {
+            result([
+              "ok": false,
+              "errorCode": "permission_denied",
+              "message": "未获得麦克风权限，请在「系统设置 → 隐私与安全性 → 麦克风」允许 Pocket Pet。",
+            ])
+          }
+        }
+      }
+    case .denied, .restricted:
+      result([
+        "ok": false,
+        "errorCode": "permission_denied",
+        "message": "未获得麦克风权限，请在「系统设置 → 隐私与安全性 → 麦克风」允许 Pocket Pet。",
+      ])
+    @unknown default:
+      result([
+        "ok": false,
+        "errorCode": "permission_denied",
+        "message": "系统未授予麦克风权限。",
+      ])
+    }
+  }
+
+  private func beginMacPcmEngine(maxDurationSec: Int, result: @escaping FlutterResult) {
+    do {
+      let engine = AVAudioEngine()
+      let inputNode = engine.inputNode
+      let inputFormat = inputNode.outputFormat(forBus: 0)
+      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+            let targetFormat = AVAudioFormat(
+              commonFormat: .pcmFormatInt16,
+              sampleRate: 16000,
+              channels: 1,
+              interleaved: true
+            ),
+            let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        result([
+          "ok": false,
+          "errorCode": "audio_error",
+          "message": "未检测到可用的 macOS 音频输入设备。",
+        ])
+        return
+      }
+
+      pcmBufferLock.lock()
+      pcmRecordedData.removeAll(keepingCapacity: true)
+      pcmMaxBytes = 16000 * 2 * maxDurationSec
+      pcmRecordingActive = true
+      pcmBufferLock.unlock()
+
+      let ratio = 16000.0 / inputFormat.sampleRate
+      inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+        guard let self = self else { return }
+        let outFrames = AVAudioFrameCount(max(64.0, ceil(Double(buffer.frameLength) * ratio) + 16.0))
+        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames) else {
+          return
+        }
+        var consumed = false
+        var err: NSError?
+        _ = converter.convert(to: converted, error: &err) { _, outStatus in
+          if consumed {
+            outStatus.pointee = .noDataNow
+            return nil
+          }
+          consumed = true
+          outStatus.pointee = .haveData
+          return buffer
+        }
+        guard err == nil, converted.frameLength > 0, let channelPtr = converted.int16ChannelData else {
+          return
+        }
+        let byteCount = Int(converted.frameLength) * 2
+        self.pcmBufferLock.lock()
+        if self.pcmRecordingActive && self.pcmRecordedData.count < self.pcmMaxBytes {
+          let remaining = self.pcmMaxBytes - self.pcmRecordedData.count
+          let appendCount = min(byteCount, remaining)
+          if appendCount > 0 {
+            self.pcmRecordedData.append(
+              UnsafeRawPointer(channelPtr[0]).assumingMemoryBound(to: UInt8.self),
+              count: appendCount
+            )
+          }
+          if self.pcmRecordedData.count >= self.pcmMaxBytes {
+            self.pcmRecordingActive = false
+          }
+        }
+        self.pcmBufferLock.unlock()
+      }
+
+      engine.prepare()
+      try engine.start()
+      pcmAudioEngine = engine
+      result(["ok": true])
+    } catch {
+      pcmBufferLock.lock()
+      pcmRecordingActive = false
+      pcmRecordedData.removeAll(keepingCapacity: false)
+      pcmBufferLock.unlock()
+      pcmAudioEngine = nil
+      result([
+        "ok": false,
+        "errorCode": "audio_error",
+        "message": "启动麦克风失败：\(error.localizedDescription)",
+      ])
+    }
+  }
+
+  func stopAudioRecording(cancel: Bool, result: @escaping FlutterResult) {
+    if let engine = pcmAudioEngine {
+      engine.stop()
+      engine.inputNode.removeTap(onBus: 0)
+    }
+    pcmAudioEngine = nil
+
+    pcmBufferLock.lock()
+    pcmRecordingActive = false
+    let captured = cancel ? Data() : pcmRecordedData
+    pcmRecordedData.removeAll(keepingCapacity: false)
+    pcmBufferLock.unlock()
+
+    if cancel {
+      result([
+        "ok": true,
+        "cancelled": true,
+      ])
+      return
+    }
+    if captured.isEmpty {
+      result([
+        "ok": false,
+        "errorCode": "empty",
+        "message": "未采集到有效音频，请检查系统输入设备与麦克风权限。",
+      ])
+      return
+    }
+
+    let wavData = buildWavData(fromPcm16: captured, sampleRate: 16000)
+    let durationMs = (captured.count * 1000) / (16000 * 2)
+    result([
+      "ok": true,
+      "cancelled": false,
+      "wavBytes": FlutterStandardTypedData(bytes: wavData),
+      "durationMs": durationMs,
+      "sampleRate": 16000,
+    ])
+  }
+
+  private func buildWavData(fromPcm16 pcm: Data, sampleRate: Int) -> Data {
+    let dataSize = UInt32(pcm.count)
+    let byteRate = UInt32(sampleRate * 2)
+    var header = Data(capacity: 44 + pcm.count)
+    header.append(contentsOf: [0x52, 0x49, 0x46, 0x46])
+    var chunkSize = (36 + dataSize).littleEndian
+    header.append(Data(bytes: &chunkSize, count: 4))
+    header.append(contentsOf: [0x57, 0x41, 0x56, 0x45])
+    header.append(contentsOf: [0x66, 0x6D, 0x74, 0x20])
+    var subchunk1Size = UInt32(16).littleEndian
+    header.append(Data(bytes: &subchunk1Size, count: 4))
+    var audioFormat = UInt16(1).littleEndian
+    header.append(Data(bytes: &audioFormat, count: 2))
+    var numChannels = UInt16(1).littleEndian
+    header.append(Data(bytes: &numChannels, count: 2))
+    var sampleRateLe = UInt32(sampleRate).littleEndian
+    header.append(Data(bytes: &sampleRateLe, count: 4))
+    var byteRateLe = byteRate.littleEndian
+    header.append(Data(bytes: &byteRateLe, count: 4))
+    var blockAlign = UInt16(2).littleEndian
+    header.append(Data(bytes: &blockAlign, count: 2))
+    var bitsPerSample = UInt16(16).littleEndian
+    header.append(Data(bytes: &bitsPerSample, count: 2))
+    header.append(contentsOf: [0x64, 0x61, 0x74, 0x61])
+    var subchunk2Size = dataSize.littleEndian
+    header.append(Data(bytes: &subchunk2Size, count: 4))
+    header.append(pcm)
+    return header
   }
 }

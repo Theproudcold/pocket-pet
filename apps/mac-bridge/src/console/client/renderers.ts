@@ -512,7 +512,7 @@ export function renderDiagnostics(): void {
     ],
     [
       'STT 引擎',
-      `${d.sttProvider || 'cloud'} · 云端 Key ${d.cloudSttConfigured ? '已配置' : '未配置'} · mlx-whisper ${d.mlxWhisperAvailable ? '可用' : '未安装'}`,
+      `${d.sttProvider === 'mlx_whisper' ? 'mlx-whisper' : `${d.sttProvider || 'cloud'} (${d.cloudModel || 'whisper-1'})`} · 云端/自定义 ${d.cloudSttConfigured ? '就绪' : '未配置'} · mlx-whisper ${d.mlxWhisperAvailable ? '可用' : '未安装'}`,
     ],
     [
       'LLM 意图分流',

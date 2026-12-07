@@ -210,6 +210,120 @@ mixin _MacBridgeSetupApiMixin on _MacBridgeClientBase {
     }
   }
 
+  /// 拉取桌面连接器当前 STT 配置摘要（GET /v1/stt/config，绝不含明文 Key）
+  Future<BridgeSttConfigSummary?> fetchSttConfig() async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return null;
+    }
+    try {
+      final res = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/stt/config'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (res.statusCode != 200) return null;
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return BridgeSttConfigSummary.tryFromJson(
+        map['sttConfig'] as Map<String, dynamic>?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 热更新桌面连接器 STT 配置（PATCH /v1/stt/config）
+  Future<({bool ok, String message, BridgeSttConfigSummary? summary})>
+      updateSttConfig({
+    String? provider,
+    String? cloudBaseUrl,
+    String? cloudModel,
+    String? cloudApiKey,
+    bool clearApiKey = false,
+    String? language,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return (ok: false, message: '尚未连接桌面连接器', summary: null);
+    }
+    try {
+      final res = await _transport.request(
+        method: 'PATCH',
+        uri: Uri.parse('$base/v1/stt/config'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'provider': ?provider,
+          'cloudBaseUrl': ?cloudBaseUrl,
+          'cloudModel': ?cloudModel,
+          'language': ?language,
+          if (cloudApiKey != null && cloudApiKey.isNotEmpty)
+            'cloudApiKey': cloudApiKey,
+          if (clearApiKey) 'clearApiKey': true,
+        }),
+      );
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode != 200) {
+        return (
+          ok: false,
+          message:
+              (map['message'] as String?) ?? '更新 STT 配置失败 (${res.statusCode})',
+          summary: null,
+        );
+      }
+      final summary = BridgeSttConfigSummary.tryFromJson(
+        map['sttConfig'] as Map<String, dynamic>?,
+      );
+      return (ok: true, message: '已同步至桌面连接器并热生效', summary: summary);
+    } catch (_) {
+      return (ok: false, message: '同步 STT 配置到桌面连接器失败', summary: null);
+    }
+  }
+
+  /// 通过桌面连接器测试自定义 STT 端点连通性（POST /v1/stt/test）
+  Future<({bool ok, String message, int? latencyMs})> testSttConfig({
+    String? cloudBaseUrl,
+    String? cloudModel,
+    String? cloudApiKey,
+    String? language,
+  }) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || base == null || base.isEmpty) {
+      return (ok: false, message: '尚未连接桌面连接器', latencyMs: null);
+    }
+    try {
+      final res = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/stt/test'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'cloudBaseUrl': ?cloudBaseUrl,
+          'cloudModel': ?cloudModel,
+          'language': ?language,
+          if (cloudApiKey != null && cloudApiKey.isNotEmpty)
+            'cloudApiKey': cloudApiKey,
+        }),
+        timeout: const Duration(seconds: 14),
+      );
+      final map = jsonDecode(res.body) as Map<String, dynamic>;
+      return (
+        ok: (map['ok'] as bool?) ?? false,
+        message: (map['message'] as String?) ?? '测试完成',
+        latencyMs: (map['latencyMs'] as num?)?.toInt(),
+      );
+    } catch (_) {
+      return (ok: false, message: '无法通过桌面连接器测试 STT 服务', latencyMs: null);
+    }
+  }
+
   /// 获取连接器配对详情与轻量二维码矩阵（GET /v1/pairing），供桌面端内置扫码展示
   Future<BridgePairingDetails?> fetchPairingDetails() async {
     final cfg = _config;

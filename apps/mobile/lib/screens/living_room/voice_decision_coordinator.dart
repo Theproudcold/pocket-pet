@@ -437,6 +437,78 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
     return (outcome: outcome, message: null);
   }
 
+  /// 启动原生 16kHz Mono PCM 录音（供内置 Sherpa-ONNX 离线或自定义 OpenAI 兼容 STT 使用）
+  Future<AudioRecordingStartResult> _handleStartPcmVoiceRecording() async {
+    if (_sttConfig.mode == SttMode.localSherpa) {
+      final overrideDir = _sttConfig.trimmedModelDirOverride;
+      final status = await _sttCoordinator.modelManager.inspectStatus(
+        overrideDir: overrideDir.isNotEmpty ? overrideDir : null,
+      );
+      if (!mounted) {
+        return const AudioRecordingStartResult(
+          ok: false,
+          errorCode: 'cancelled',
+        );
+      }
+      if (status != _sttModelStatus) {
+        _updateState(() => _sttModelStatus = status);
+      }
+      if (!status.ready) {
+        return const AudioRecordingStartResult(
+          ok: false,
+          errorCode: 'model_not_downloaded',
+          message: '内置离线语音模型尚未下载，请点击下方按钮前往一键下载，或切换自定义 STT 接口。',
+        );
+      }
+    } else if (_sttConfig.mode == SttMode.customOpenAi &&
+        !_sttConfig.hasValidCustomCredentials) {
+      return const AudioRecordingStartResult(
+        ok: false,
+        errorCode: 'invalid_config',
+        message: '自定义 STT 接口配置未完成，请先在「设置 → 语音识别」填写模型与 API Key。',
+      );
+    }
+    return NativeBridge.instance.startAudioRecording(maxDurationSec: 15);
+  }
+
+  /// 停止原生录音并执行 STT 转写 -> 意图分流 -> 安全决策校验
+  Future<({VoiceIntentOutcome? outcome, String? message, String? errorCode})>
+      _handleStopPcmVoiceRecording({bool cancel = false}) async {
+    final stopped = await NativeBridge.instance.stopAudioRecording(
+      cancel: cancel,
+    );
+    if (cancel || stopped.cancelled) {
+      return (outcome: null, message: '已取消录音', errorCode: 'cancelled');
+    }
+    final wavBytes = stopped.wavBytes;
+    if (!stopped.ok || wavBytes == null || wavBytes.isEmpty) {
+      return (
+        outcome: null,
+        message: stopped.message.isNotEmpty ? stopped.message : '未采集到有效音频。',
+        errorCode: stopped.errorCode ?? 'empty',
+      );
+    }
+
+    final sttRes = await _sttCoordinator.transcribeCapturedWav(
+      config: _sttConfig,
+      wavBytes: wavBytes,
+    );
+    if (!sttRes.ok || sttRes.text.trim().isEmpty) {
+      return (
+        outcome: null,
+        message: sttRes.message.isNotEmpty ? sttRes.message : '没有听清刚才的内容，请再试一次。',
+        errorCode: sttRes.errorCode ?? 'empty',
+      );
+    }
+
+    final outcome = await _resolveVoiceUtteranceOutcome(
+      sttRes.text,
+      route: 'phone_mic',
+    );
+    _applyVoiceOutcome(outcome, route: 'phone_mic');
+    return (outcome: outcome, message: null, errorCode: null);
+  }
+
   void _handleClearVoiceTimeline() {
     _updateState(() => _voiceTimeline = const []);
     unawaited(_repository.saveVoiceTimeline(const []));

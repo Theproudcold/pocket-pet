@@ -560,6 +560,24 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate, NSWindo
       let text = (args["text"] as? String) ?? ""
       result(audioNotifier.speakText(text))
 
+    case "getAppDataDirectory":
+      let fm = FileManager.default
+      if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+        let dir = appSupport.appendingPathComponent("PocketPet", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        result(dir.path)
+      } else {
+        result(nil)
+      }
+
+    case "startAudioRecording":
+      let maxDurationSec = (args["maxDurationSec"] as? NSNumber)?.intValue ?? 15
+      audioNotifier.startAudioRecording(maxDurationSec: maxDurationSec, result: result)
+
+    case "stopAudioRecording":
+      let cancel = (args["cancel"] as? Bool) ?? false
+      audioNotifier.stopAudioRecording(cancel: cancel, result: result)
+
     case "notifySnapshotChanged",
          "syncIosLiveActivity":
       result(nil)

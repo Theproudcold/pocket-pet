@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { isCloudSttConfigReady, isLoopbackBaseUrl } from '../config.js';
 import { getCommandLookupBinary } from '../platform.js';
 import type { SttProviderKind, SttRuntimeConfig } from '../types.js';
 
@@ -37,12 +38,13 @@ export class CloudWhisperSttProvider implements SttProvider {
   ) {}
 
   async isAvailable(): Promise<boolean> {
-    return Boolean(this.config.cloudApiKey && this.config.cloudBaseUrl);
+    return isCloudSttConfigReady(this.config);
   }
 
   async transcribe(input: SttTranscribeInput): Promise<SttTranscribeResult> {
-    if (!this.config.cloudApiKey) {
-      throw new Error('未配置云端 STT API Key（请设置 POCKET_PET_STT_API_KEY 或 OPENAI_API_KEY）');
+    const apiKey = this.config.cloudApiKey?.trim();
+    if (!apiKey && !isLoopbackBaseUrl(this.config.cloudBaseUrl)) {
+      throw new Error('未配置自定义/云端 STT API Key（请前往设置填写，或改用内置离线识别）');
     }
 
     const startedAt = Date.now();
@@ -52,13 +54,19 @@ export class CloudWhisperSttProvider implements SttProvider {
     const blob = new Blob([audioBytes], { type: input.mimeType ?? 'audio/wav' });
     form.append('file', blob, `utterance.${ext}`);
     form.append('model', this.config.cloudModel);
-    form.append('language', input.language ?? this.config.language);
+    const language = (input.language ?? this.config.language).trim();
+    if (language && language.toLowerCase() !== 'auto') {
+      form.append('language', language);
+    }
+
+    const headers: Record<string, string> = {};
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
 
     const response = await this.fetchImpl(`${this.config.cloudBaseUrl}/audio/transcriptions`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.config.cloudApiKey}`,
-      },
+      headers,
       body: form,
       signal: AbortSignal.timeout(this.config.timeoutMs),
     });

@@ -873,7 +873,7 @@ class _MacBridgeSettingsPageState extends State<MacBridgeSettingsPage> {
               ),
               const SizedBox(height: 8),
               const Text(
-                '云端识别响应快；本地离线通过 mlx-whisper 在电脑端完成转写，语音不出局域网。',
+                '云端/自定义接口地址、模型、密钥及内置离线模型可在「设置 → 语音识别」统一配置并热同步；本地离线可通过 mlx-whisper 在电脑端完成转写。',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: DirectionATokens.mutedStone,

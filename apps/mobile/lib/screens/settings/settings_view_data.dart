@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../protocol/models.dart';
 import '../../services/ai_model_client.dart';
@@ -9,6 +9,8 @@ import '../../services/mac_bridge_client.dart';
 import '../../services/native_bridge.dart';
 import '../../services/notification_models.dart';
 import '../../services/sound_models.dart';
+import '../../services/stt/stt_config.dart';
+import '../../services/stt/stt_model_manager.dart';
 import '../../widgets/pet_rive_contract.dart';
 import '../../widgets/pet_stage_view.dart';
 
@@ -92,6 +94,18 @@ class SettingsViewData {
     this.onTestAiModelConfig,
     this.onFetchBridgeAiConfig,
     this.onDiscoverAiProviders,
+    // 语音识别（STT）
+    this.sttConfig = const SttConfig(),
+    this.sttModelStatus = SttModelStatus.empty,
+    this.sttDownloadProgressListenable,
+    this.onSaveSttConfig,
+    this.onTestSttConfig,
+    this.onDownloadSttModel,
+    this.onCancelSttModelDownload,
+    this.onDeleteSttModel,
+    this.onImportSttModelDir,
+    this.onRefreshSttModelStatus,
+    this.onFetchBridgeSttConfig,
     // 更新与诊断
     this.latestUpdateResult,
     this.onCheckAppUpdate,
@@ -212,6 +226,25 @@ class SettingsViewData {
       onTestAiModelConfig;
   final Future<BridgeAiConfigSummary?> Function()? onFetchBridgeAiConfig;
   final Future<List<DiscoveredAiProvider>> Function()? onDiscoverAiProviders;
+
+  // 语音识别（STT）
+  final SttConfig sttConfig;
+  final SttModelStatus sttModelStatus;
+  final ValueListenable<SttModelDownloadProgress?>?
+      sttDownloadProgressListenable;
+  final Future<({bool ok, String message})> Function(
+    SttConfig config, {
+    bool clearApiKey,
+  })? onSaveSttConfig;
+  final Future<SttTestResult> Function(SttConfig config)? onTestSttConfig;
+  final Future<({bool ok, String message})> Function(SttModelMirror mirror)?
+      onDownloadSttModel;
+  final VoidCallback? onCancelSttModelDownload;
+  final Future<void> Function()? onDeleteSttModel;
+  final Future<({bool ok, String message})> Function(String dirPath)?
+      onImportSttModelDir;
+  final Future<void> Function()? onRefreshSttModelStatus;
+  final Future<BridgeSttConfigSummary?> Function()? onFetchBridgeSttConfig;
 
   // 更新与诊断
   final AppUpdateCheckResult? latestUpdateResult;

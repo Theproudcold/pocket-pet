@@ -54,6 +54,18 @@ export interface SttRuntimeConfig {
   timeoutMs: number;
 }
 
+/** 脱敏后的 STT 连接配置摘要（绝不回传明文 API Key） */
+export interface BridgeSttConfigSummary {
+  provider: SttProviderKind;
+  cloudBaseUrl: string;
+  cloudModel: string;
+  language: string;
+  hasApiKey: boolean;
+  apiKeyMasked?: string;
+  cloudReady: boolean;
+  mlxWhisperAvailable?: boolean;
+}
+
 /** 二维码配对负载（主屏 App 扫码或粘贴解析） */
 export interface PairingPayload {
   schemaVersion: 1;
@@ -265,6 +277,10 @@ export interface BridgeStatePayload {
     ttsEnabled: boolean;
     llmConfigured: boolean;
     cloudSttConfigured: boolean;
+    cloudBaseUrl?: string;
+    cloudModel?: string;
+    language?: string;
+    cloudSttReady?: boolean;
   };
   /** 最近同步的宠物状态快照（可选，完全向后兼容旧客户端） */
   petSnapshot?: PetSnapshotSyncRecord;

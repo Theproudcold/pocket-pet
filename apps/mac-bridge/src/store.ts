@@ -29,6 +29,7 @@ import {
   sanitizeLogText,
 } from './logger.js';
 import {
+  isCloudSttConfigReady,
   isLlmConfigReady,
   maskApiKey,
   savePersistedBridgeConfig,
@@ -55,6 +56,7 @@ import type {
   BridgeLogEntry,
   BridgeLogLevel,
   BridgeStatePayload,
+  BridgeSttConfigSummary,
   BridgeWsServerEvent,
   CompanionSummaryPayload,
   CreateApprovalRuleInput,
@@ -62,6 +64,7 @@ import type {
   PetSnapshotSyncRecord,
   ResolveDecisionResult,
   ResolvedDecisionRecord,
+  SttProviderKind,
   UpdateApprovalRuleInput,
   VoiceIntentResult,
 } from './types.js';
@@ -1240,16 +1243,19 @@ export class BridgeStore {
     }
 
     const prevKey = this.config.llm.apiKey;
+    const sharesSameBaseUrlWithStt =
+      this.config.llm.baseUrl === this.config.stt.cloudBaseUrl &&
+      (!this.config.stt.cloudApiKey || this.config.stt.cloudApiKey === prevKey);
     if (patch.clearApiKey) {
       this.config.llm.apiKey = undefined;
-      if (this.config.stt.cloudApiKey === prevKey) {
+      if (sharesSameBaseUrlWithStt && this.config.stt.cloudApiKey === prevKey) {
         this.config.stt.cloudApiKey = undefined;
       }
     } else if (patch.apiKey !== undefined) {
       const cleanedKey = patch.apiKey.trim();
       if (cleanedKey.length > 0) {
         this.config.llm.apiKey = cleanedKey;
-        if (!this.config.stt.cloudApiKey || this.config.stt.cloudApiKey === prevKey) {
+        if (sharesSameBaseUrlWithStt) {
           this.config.stt.cloudApiKey = cleanedKey;
         }
       }
@@ -1276,9 +1282,103 @@ export class BridgeStore {
     return { ok: true, summary };
   }
 
+  /** 获取脱敏后的 STT 连接配置摘要（绝不回传明文 API Key） */
+  getSttConfigSummary(): BridgeSttConfigSummary {
+    const masked = maskApiKey(this.config.stt.cloudApiKey);
+    return {
+      provider: this.config.stt.provider,
+      cloudBaseUrl: this.config.stt.cloudBaseUrl,
+      cloudModel: this.config.stt.cloudModel,
+      language: this.config.stt.language,
+      hasApiKey: Boolean(this.config.stt.cloudApiKey?.trim()),
+      ...(masked ? { apiKeyMasked: masked } : {}),
+      cloudReady: isCloudSttConfigReady(this.config.stt),
+    };
+  }
+
+  /** 热更新并持久化自定义/云端 STT 配置（独立凭据，绝不覆盖 LLM 配置或打印明文密钥） */
+  updateSttConfig(patch: {
+    provider?: SttProviderKind;
+    cloudBaseUrl?: string;
+    cloudModel?: string;
+    cloudApiKey?: string;
+    clearApiKey?: boolean;
+    language?: string;
+  }): { ok: true; summary: BridgeSttConfigSummary } | { ok: false; message: string } {
+    if (
+      patch.provider !== undefined &&
+      patch.provider !== 'cloud' &&
+      patch.provider !== 'mlx_whisper'
+    ) {
+      return { ok: false, message: 'STT 引擎类型仅支持 cloud 或 mlx_whisper。' };
+    }
+
+    if (patch.cloudBaseUrl !== undefined) {
+      const cleaned = patch.cloudBaseUrl.trim().replace(/\/+$/, '');
+      if (!cleaned) {
+        return { ok: false, message: 'STT 接口地址（Base URL）不能为空。' };
+      }
+      try {
+        const parsed = new URL(cleaned);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return { ok: false, message: 'STT 接口地址仅支持 http:// 或 https:// 协议。' };
+        }
+      } catch {
+        return { ok: false, message: 'STT 接口地址格式无效，请填写如 https://api.siliconflow.cn/v1。' };
+      }
+      this.config.stt.cloudBaseUrl = cleaned;
+    }
+
+    if (patch.cloudModel !== undefined) {
+      const cleanedModel = patch.cloudModel.trim();
+      if (!cleanedModel) {
+        return { ok: false, message: 'STT 模型名称不能为空。' };
+      }
+      this.config.stt.cloudModel = cleanedModel;
+    }
+
+    if (patch.language !== undefined) {
+      const cleanedLang = patch.language.trim();
+      this.config.stt.language = cleanedLang || 'auto';
+    }
+
+    if (patch.provider !== undefined) {
+      this.config.stt.provider = patch.provider;
+    }
+
+    if (patch.clearApiKey) {
+      this.config.stt.cloudApiKey = undefined;
+    } else if (patch.cloudApiKey !== undefined) {
+      const cleanedKey = patch.cloudApiKey.trim();
+      if (cleanedKey.length > 0) {
+        this.config.stt.cloudApiKey = cleanedKey;
+      }
+    }
+
+    if (this.persistConfigToDisk) {
+      try {
+        savePersistedBridgeConfig(this.config);
+      } catch (err) {
+        this.appendLog('warn', 'storage', 'STT 配置热落盘失败', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const summary = this.getSttConfigSummary();
+    this.appendLog(
+      'info',
+      'voice',
+      `已更新 STT 配置（${summary.provider} · ${summary.cloudModel} @ ${summary.cloudBaseUrl}，密钥=${summary.hasApiKey ? '已配置' : '未配置'}）`,
+    );
+    this.broadcast({ type: 'bridge.state', payload: this.getStatePayload() });
+    return { ok: true, summary };
+  }
+
   /** 获取完整状态快照（用于首连同步与 HTTP GET /v1/state） */
   getStatePayload(): BridgeStatePayload {
     this.pruneExpired();
+    const cloudReady = isCloudSttConfigReady(this.config.stt);
     return {
       bridgeId: this.config.bridgeId,
       serverTimeMs: this.nowProvider(),
@@ -1292,7 +1392,11 @@ export class BridgeStore {
         silentSubtitleOnly: this.config.voice.silentSubtitleOnly,
         ttsEnabled: this.config.voice.ttsEnabled,
         llmConfigured: isLlmConfigReady(this.config.llm),
-        cloudSttConfigured: Boolean(this.config.stt.cloudApiKey),
+        cloudSttConfigured: cloudReady,
+        cloudBaseUrl: this.config.stt.cloudBaseUrl,
+        cloudModel: this.config.stt.cloudModel,
+        language: this.config.stt.language,
+        cloudSttReady: cloudReady,
       },
       ...(this.petSnapshotRecord ? { petSnapshot: { ...this.petSnapshotRecord } } : {}),
     };

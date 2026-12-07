@@ -9,6 +9,8 @@ import '../screens/growth_archive_sheet.dart';
 import '../screens/settings/settings_widgets.dart';
 import '../services/feedback_choreographer.dart';
 import '../services/mac_bridge_client.dart';
+import '../services/native_bridge.dart';
+import '../services/stt/stt_config.dart';
 import '../services/voice_timeline.dart';
 import 'pet_status_detail_sheet.dart';
 import 'quick_setup_sheet.dart';
@@ -140,6 +142,13 @@ void showVoiceOverlayModal({
   required Future<VoiceIntentOutcome?> Function() onCaptureMacVoice,
   required Future<({VoiceIntentOutcome? outcome, String? message})> Function()
       onCapturePhoneVoice,
+  Future<AudioRecordingStartResult> Function()? onStartPcmVoiceRecording,
+  Future<({VoiceIntentOutcome? outcome, String? message, String? errorCode})>
+      Function({bool cancel})? onStopPcmVoiceRecording,
+  VoidCallback? onOpenSttSettings,
+  SttMode sttMode = SttMode.systemNative,
+  String? sttStatusLabel,
+  bool? sttModelReady,
   required List<VoiceTimelineEntry> timeline,
   required VoidCallback onClearTimeline,
   required ShowWhisperCallback onShowWhisper,
@@ -159,6 +168,12 @@ void showVoiceOverlayModal({
       onSubmitUtterance: onSubmitUtterance,
       onCaptureMacVoice: onCaptureMacVoice,
       onCapturePhoneVoice: onCapturePhoneVoice,
+      onStartPcmVoiceRecording: onStartPcmVoiceRecording,
+      onStopPcmVoiceRecording: onStopPcmVoiceRecording,
+      onOpenSttSettings: onOpenSttSettings,
+      sttMode: sttMode,
+      sttStatusLabel: sttStatusLabel,
+      sttModelReady: sttModelReady,
       timeline: timeline,
       onClearTimeline: onClearTimeline,
       onSimulatedCommand: (kind, spoken) {

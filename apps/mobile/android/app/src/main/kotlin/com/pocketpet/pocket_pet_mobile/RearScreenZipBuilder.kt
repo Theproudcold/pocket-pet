@@ -138,10 +138,21 @@ object RearScreenZipBuilder {
         return true
     }
 
+    /** 判断槽位 ZIP 是否包含 Pocket Pet 特征（兼容离线包、开发热重载 manifest 与旧版 v0.3.0 坏包，排除第三方 WebView 壁纸） */
     fun hasPocketPetPayload(zipBytes: ByteArray): Boolean {
         val entries = readZipEntries(zipBytes) ?: return false
+        val manifestText = entries["manifest.xml"]?.toString(Charsets.UTF_8).orEmpty()
+        if (manifestText.contains("com.pocketpet.provider") ||
+            manifestText.contains("__POCKET_PET_PUSH_SNAPSHOT__")
+        ) {
+            return true
+        }
         val indexBytes = entries["web/index.html"] ?: return false
-        return indexBytes.isNotEmpty()
+        if (indexBytes.isEmpty()) return false
+        val indexText = indexBytes.toString(Charsets.UTF_8)
+        return indexText.contains("__POCKET_PET_PUSH_SNAPSHOT__") ||
+            indexText.contains("com.pocketpet.provider") ||
+            indexText.contains("Pocket Pet")
     }
 
     fun verifyPackagedZip(zipBytes: ByteArray): ZipVerificationResult {

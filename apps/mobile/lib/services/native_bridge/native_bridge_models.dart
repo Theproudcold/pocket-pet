@@ -122,6 +122,9 @@ class RearScreenSlotInfo {
 
   bool get needsRepair => hasPocketPet && !healthy;
 
+  /// 仅当槽位存在原壁纸备份且当前被 Pocket Pet 占用或包体异常时，才允许触发「还原原壁纸」
+  bool get canRestore => hasBackup && (hasPocketPet || !healthy);
+
   String get shortLabel =>
       slotId.length > 8 ? slotId.substring(0, 8) : slotId;
 
@@ -163,7 +166,7 @@ class RearScreenDeployStatus {
     slots: [],
     targetDirPath:
         'Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml',
-    message: '免 Root 导出模式（支持 Shizuku 一键写入）',
+    message: '手动导出模式',
   );
 
   factory RearScreenDeployStatus.fromMap(Map<String, dynamic> map) {

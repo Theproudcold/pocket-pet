@@ -28,6 +28,9 @@ import '../../services/notification_planner.dart';
 import '../../services/pet_autonomy_engine.dart';
 import '../../services/sound_director.dart';
 import '../../services/sound_models.dart';
+import '../../services/stt/stt_config.dart';
+import '../../services/stt/stt_coordinator.dart';
+import '../../services/stt/stt_model_manager.dart';
 import '../../services/voice_timeline.dart';
 import '../../storage/pet_backup_codec.dart';
 import '../../storage/pet_repository.dart';
@@ -50,6 +53,7 @@ import '../../widgets/whisper_toast.dart';
 import '../decision_inbox_sheet.dart';
 import '../device_sync_sheet.dart';
 import '../settings/settings_widgets.dart';
+import '../settings/stt_settings_page.dart';
 import '../shop_sheet.dart';
 
 part 'bridge_sync_coordinator.dart';
@@ -74,12 +78,18 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   late final NotificationCoordinator _notificationCoordinator;
   late final MacBridgeClient _bridgeClient;
   final AiModelClient _aiModelClient = AiModelClient();
+  final SttCoordinator _sttCoordinator = SttCoordinator();
+  final ValueNotifier<SttModelDownloadProgress?> _sttDownloadProgress =
+      ValueNotifier<SttModelDownloadProgress?>(null);
+  SttDownloadCancelToken? _sttCancelToken;
   final AppUpdateService _updateService = AppUpdateService();
   final DiagnosticBundleService _diagnosticService = DiagnosticBundleService();
 
   // 桥接、AI、诊断与系统通知配置状态
   bool _debugLogEnabled = false;
   AiModelConfig _aiModelConfig = const AiModelConfig();
+  SttConfig _sttConfig = const SttConfig();
+  SttModelStatus _sttModelStatus = SttModelStatus.empty;
   AppUpdateCheckResult? _latestUpdateResult;
   MacBridgeConfig? _bridgeConfig;
   MacBridgeConnectionState _bridgeConnectionState =
@@ -130,6 +140,7 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   String? _lastRemoteSyncedSnapshotJson;
   int _fxSeq = 0;
   ValueNotifier<SettingsViewData>? _quickSetupNotifier;
+  ValueNotifier<SettingsViewData>? _sttSettingsNotifier;
   String _clientDeviceId = '';
 
   // 舞台瞬态动效、晋升演出、未读明信片与成就横幅
@@ -268,6 +279,12 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     _remoteSnapshotSyncTimer?.cancel();
     _quickSetupNotifier?.dispose();
     _quickSetupNotifier = null;
+    _sttSettingsNotifier?.dispose();
+    _sttSettingsNotifier = null;
+    _sttCancelToken?.cancel();
+    _sttCancelToken = null;
+    _sttDownloadProgress.dispose();
+    unawaited(_sttCoordinator.dispose());
     unawaited(_bridgeClient.dispose());
     // 退出前把尚未合并落盘的连击收益与校准微调立即写入，避免丢最后一轮互动
     _flushPendingPersists();
@@ -333,6 +350,14 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
         onSubmitUtterance: _handleSubmitVoiceUtterance,
         onCaptureMacVoice: _handleCaptureMacVoice,
         onCapturePhoneVoice: _handleCapturePhoneVoice,
+        onStartPcmVoiceRecording: _handleStartPcmVoiceRecording,
+        onStopPcmVoiceRecording: _handleStopPcmVoiceRecording,
+        onOpenSttSettings: _openSttSettingsFromVoice,
+        sttMode: _sttConfig.mode,
+        sttStatusLabel: _sttConfig.summaryLabel(
+          localModelReady: _sttModelStatus.ready,
+        ),
+        sttModelReady: _sttModelStatus.ready,
         timeline: _voiceTimeline,
         onClearTimeline: _handleClearVoiceTimeline,
         onShowWhisper: (text, {tone = WhisperTone.calm}) => _showWhisper(
@@ -346,6 +371,26 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
           tone: tone,
         ),
       );
+
+  void _openSttSettingsFromVoice() {
+    final notifier = ValueNotifier<SettingsViewData>(
+      _buildSettingsViewData(isActive: true),
+    );
+    _sttSettingsNotifier = notifier;
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => SttSettingsPage(dataListenable: notifier),
+          ),
+        )
+        .whenComplete(() {
+          if (_sttSettingsNotifier == notifier) {
+            _sttSettingsNotifier = null;
+          }
+          notifier.dispose();
+          unawaited(_handleRefreshSttModelStatus());
+        });
+  }
 
   /// 打开桌面端一键开箱向导
   Future<void> _openQuickSetupModal() async {
@@ -378,9 +423,12 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
 
   @override
   Widget build(BuildContext context) {
-    // 若侧栏打开着「一键开箱向导」，实时把最新连接态与 AI 配置同步给弹窗
+    // 若侧栏打开着「一键开箱向导」或从语音弹窗跳入「语音识别设置」，实时把最新状态同步给弹窗
     if (_quickSetupNotifier != null) {
       _quickSetupNotifier!.value = _buildSettingsViewData(isActive: true);
+    }
+    if (_sttSettingsNotifier != null) {
+      _sttSettingsNotifier!.value = _buildSettingsViewData(isActive: true);
     }
     // 双窗并存宿主上每次控制台状态变更自动防抖同步至独立透明桌宠浮窗，确保零漂移
     if (_supportsIndependentPetWindow && _desktopPetWindowVisible) {

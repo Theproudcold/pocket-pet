@@ -35,9 +35,12 @@ class MainActivity : FlutterActivity() {
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var nativeChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingAudioPermissionResult: MethodChannel.Result? = null
+    private var pendingAudioMaxDurationSec: Int = NativeAudioRecorder.DEFAULT_MAX_DURATION_SEC
     private var pendingVoiceResult: MethodChannel.Result? = null
     private var pendingNotificationRoute: String? = null
     private var rearActionReceiver: BroadcastReceiver? = null
+    private val nativeAudioRecorder = NativeAudioRecorder()
     private var ttsEngine: TextToSpeech? = null
     private var ttsReady: Boolean = false
 
@@ -416,6 +419,42 @@ class MainActivity : FlutterActivity() {
                     startPhoneVoiceRecognition(prompt, result)
                 }
 
+                "getAppDataDirectory" -> {
+                    val dir = applicationContext.filesDir
+                    runCatching { if (!dir.exists()) dir.mkdirs() }
+                    result.success(dir.absolutePath)
+                }
+
+                "startAudioRecording" -> {
+                    val maxDurationSec = call.argument<Number>("maxDurationSec")?.toInt()
+                        ?: NativeAudioRecorder.DEFAULT_MAX_DURATION_SEC
+                    handleStartAudioRecording(maxDurationSec, result)
+                }
+
+                "stopAudioRecording" -> {
+                    val cancel = call.argument<Boolean>("cancel") ?: false
+                    ioExecutor.execute {
+                        val stopRes = nativeAudioRecorder.stop(cancel = cancel)
+                        runOnUiThread {
+                            val payload = HashMap<String, Any?>()
+                            payload["ok"] = stopRes.ok
+                            payload["cancelled"] = stopRes.cancelled
+                            if (stopRes.wavBytes != null) {
+                                payload["wavBytes"] = stopRes.wavBytes
+                                payload["durationMs"] = stopRes.durationMs
+                                payload["sampleRate"] = stopRes.sampleRate
+                            }
+                            if (stopRes.errorCode != null) {
+                                payload["errorCode"] = stopRes.errorCode
+                            }
+                            if (stopRes.message != null) {
+                                payload["message"] = stopRes.message
+                            }
+                            result.success(payload)
+                        }
+                    }
+                }
+
                 "getBandBridgeStatus" -> {
                     XiaomiBandBridge.refreshConnection { snapshot ->
                         runOnUiThread { result.success(snapshot.toMap()) }
@@ -522,6 +561,69 @@ class MainActivity : FlutterActivity() {
             val result = pendingPermissionResult
             pendingPermissionResult = null
             result?.success(LocalNotificationScheduler.getPermissionStatus(this))
+        } else if (requestCode == AUDIO_RECORD_PERMISSION_REQUEST_CODE) {
+            val result = pendingAudioPermissionResult
+            val maxSec = pendingAudioMaxDurationSec
+            pendingAudioPermissionResult = null
+            if (result != null) {
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    launchNativeAudioRecorder(maxSec, result)
+                } else {
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "errorCode" to "permission_denied",
+                            "message" to "未获得麦克风权限，请在系统设置中允许 Pocket Pet 使用麦克风。"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleStartAudioRecording(maxDurationSec: Int, result: MethodChannel.Result) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            if (pendingAudioPermissionResult != null) {
+                result.success(
+                    mapOf(
+                        "ok" to false,
+                        "errorCode" to "busy",
+                        "message" to "正在等待麦克风授权。"
+                    )
+                )
+                return
+            }
+            pendingAudioPermissionResult = result
+            pendingAudioMaxDurationSec = maxDurationSec
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                AUDIO_RECORD_PERMISSION_REQUEST_CODE
+            )
+            return
+        }
+        launchNativeAudioRecorder(maxDurationSec, result)
+    }
+
+    private fun launchNativeAudioRecorder(maxDurationSec: Int, result: MethodChannel.Result) {
+        ioExecutor.execute {
+            val (ok, errMsg) = nativeAudioRecorder.start(maxDurationSec)
+            runOnUiThread {
+                if (ok) {
+                    result.success(mapOf("ok" to true))
+                } else {
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "errorCode" to "audio_error",
+                            "message" to (errMsg ?: "启动麦克风失败")
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -607,7 +709,9 @@ class MainActivity : FlutterActivity() {
         }
         rearActionReceiver = null
         pendingPermissionResult = null
+        pendingAudioPermissionResult = null
         pendingVoiceResult = null
+        nativeAudioRecorder.release()
         nativeChannel = null
         ttsEngine?.stop()
         ttsEngine?.shutdown()
@@ -661,5 +765,6 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_NAME = "com.pocketpet/native_bridge"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 4102
         private const val PHONE_VOICE_REQUEST_CODE = 4103
+        private const val AUDIO_RECORD_PERMISSION_REQUEST_CODE = 4104
     }
 }

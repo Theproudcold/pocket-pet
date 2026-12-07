@@ -39,6 +39,7 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     final randomActionsFuture = _repository.loadRandomActionsEnabled();
     final bridgeCfgFuture = _repository.loadMacBridgeConfig();
     final aiModelCfgFuture = _repository.loadAiModelConfig();
+    final sttCfgFuture = _repository.loadSttConfig();
     final voiceTimelineFuture = _repository.loadVoiceTimeline();
     final permissionFuture = _notificationCoordinator.refreshPermissionStatus();
     final initialRouteFuture =
@@ -56,6 +57,7 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     final randomActionsEnabled = await randomActionsFuture;
     final bridgeCfg = await bridgeCfgFuture;
     final aiModelCfg = await aiModelCfgFuture;
+    final sttCfg = await sttCfgFuture;
     final voiceTimeline = await voiceTimelineFuture;
     final permission = await permissionFuture;
     final initialRoute = await initialRouteFuture;
@@ -101,6 +103,7 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
       _notificationPermission = permission;
       _bridgeConfig = bridgeCfg;
       _aiModelConfig = aiModelCfg;
+      _sttConfig = sttCfg;
       _voiceTimeline = voiceTimeline;
       if (hydrated.mergedRearActionCount > 0 || liveRearActionType != null) {
         final hardwareName =
@@ -164,6 +167,7 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
         _schedulePushDesktopPetOverlayState();
       }
     }
+    unawaited(_handleRefreshSttModelStatus());
     _syncLivingRoomAutonomyLoop();
     // 背屏离线拍板回流后幂等补发给 Mac 桥接，防止网络抖动丢回执
     for (final resolution in hydrated.resolvedRearDecisions) {

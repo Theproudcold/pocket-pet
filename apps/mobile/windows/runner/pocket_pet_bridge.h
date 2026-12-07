@@ -5,6 +5,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
+#include <mmsystem.h>
 
 #include <cstdint>
 #include <memory>
@@ -98,6 +99,14 @@ class PocketPetWindowsBridge {
   bool WriteSecureSecret(const std::string& key,
                          const std::string& value) const;
   bool DeleteSecureSecret(const std::string& key) const;
+  std::string GetAppDataDirectory() const;
+  flutter::EncodableMap StartAudioRecording(int max_duration_sec);
+  flutter::EncodableMap StopAudioRecording(bool cancel);
+  void RunAudioCaptureLoop();
+  static DWORD WINAPI AudioCaptureThreadProc(LPVOID param);
+
+  static constexpr size_t kWaveBufferCount = 4;
+  static constexpr DWORD kWaveChunkBytes = 1600;
 
   HWND hwnd_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
@@ -141,6 +150,16 @@ class PocketPetWindowsBridge {
   std::string pending_notification_route_;
   std::string last_notification_route_;
   std::vector<ScheduledNotification> scheduled_notifications_;
+
+  CRITICAL_SECTION audio_lock_{};
+  bool audio_recording_ = false;
+  HWAVEIN wave_in_ = nullptr;
+  HANDLE audio_event_ = nullptr;
+  HANDLE audio_thread_ = nullptr;
+  WAVEHDR wave_headers_[kWaveBufferCount]{};
+  std::vector<uint8_t> wave_chunks_[kWaveBufferCount];
+  std::vector<uint8_t> audio_pcm_bytes_;
+  size_t audio_max_bytes_ = 16000 * 2 * 15;
 };
 
 #endif  // RUNNER_POCKET_PET_BRIDGE_H_

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../protocol/models.dart';
 
@@ -291,6 +292,40 @@ class PhoneVoiceCaptureResult {
 
   final bool ok;
   final String transcript;
+  final String? errorCode;
+  final String message;
+}
+
+/// 16kHz Mono PCM/WAV 通用录音启动结果
+class AudioRecordingStartResult {
+  const AudioRecordingStartResult({
+    required this.ok,
+    this.errorCode,
+    this.message = '',
+  });
+
+  final bool ok;
+  final String? errorCode;
+  final String message;
+}
+
+/// 16kHz Mono PCM/WAV 通用录音停止结果
+class AudioRecordingStopResult {
+  const AudioRecordingStopResult({
+    required this.ok,
+    this.cancelled = false,
+    this.wavBytes,
+    this.durationMs = 0,
+    this.sampleRate = 16000,
+    this.errorCode,
+    this.message = '',
+  });
+
+  final bool ok;
+  final bool cancelled;
+  final Uint8List? wavBytes;
+  final int durationMs;
+  final int sampleRate;
   final String? errorCode;
   final String message;
 }

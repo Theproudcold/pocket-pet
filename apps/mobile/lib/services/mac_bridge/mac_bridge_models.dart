@@ -975,3 +975,42 @@ class BridgeApprovalRuleMutationResult {
   final BridgeApprovalRule? rule;
   final List<BridgeApprovalRule> rules;
 }
+
+/// 桌面连接器脱敏 STT 配置摘要（GET /v1/stt/config，绝不含明文 API Key）
+class BridgeSttConfigSummary {
+  const BridgeSttConfigSummary({
+    required this.provider,
+    required this.cloudBaseUrl,
+    required this.cloudModel,
+    required this.language,
+    required this.hasApiKey,
+    required this.cloudReady,
+    this.apiKeyMasked,
+    this.mlxWhisperAvailable = false,
+  });
+
+  final String provider;
+  final String cloudBaseUrl;
+  final String cloudModel;
+  final String language;
+  final bool hasApiKey;
+  final bool cloudReady;
+  final String? apiKeyMasked;
+  final bool mlxWhisperAvailable;
+
+  static BridgeSttConfigSummary? tryFromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    final baseUrl = (json['cloudBaseUrl'] as String?)?.trim() ?? '';
+    final model = (json['cloudModel'] as String?)?.trim() ?? '';
+    return BridgeSttConfigSummary(
+      provider: (json['provider'] as String?) ?? 'cloud',
+      cloudBaseUrl: baseUrl,
+      cloudModel: model,
+      language: (json['language'] as String?)?.trim() ?? 'zh',
+      hasApiKey: (json['hasApiKey'] as bool?) ?? false,
+      cloudReady: (json['cloudReady'] as bool?) ?? false,
+      apiKeyMasked: json['apiKeyMasked'] as String?,
+      mlxWhisperAvailable: (json['mlxWhisperAvailable'] as bool?) ?? false,
+    );
+  }
+}

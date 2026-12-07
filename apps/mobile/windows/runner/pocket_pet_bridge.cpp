@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "resource.h"
+#include "utils.h"
 
 namespace {
 
@@ -567,10 +568,13 @@ PocketPetWindowsBridge::PocketPetWindowsBridge(
   taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
   activate_instance_msg_ =
       ::RegisterWindowMessageW(kActivateInstanceMessageName);
+  ::InitializeCriticalSection(&audio_lock_);
   InitTrayIcon();
 }
 
 PocketPetWindowsBridge::~PocketPetWindowsBridge() {
+  StopAudioRecording(true);
+  ::DeleteCriticalSection(&audio_lock_);
   StopPetMouseMonitor();
   if (hwnd_ && ::IsWindow(hwnd_)) {
     ::KillTimer(hwnd_, kDragTimerId);
@@ -1200,6 +1204,28 @@ void PocketPetWindowsBridge::HandleMethodCall(
   if (method == "deleteSecureSecret") {
     const std::string key = GetStringArg(args, "key");
     result->Success(flutter::EncodableValue(DeleteSecureSecret(key)));
+    return;
+  }
+
+  if (method == "getAppDataDirectory") {
+    const std::string dir = GetAppDataDirectory();
+    if (dir.empty()) {
+      result->Success();
+    } else {
+      result->Success(flutter::EncodableValue(dir));
+    }
+    return;
+  }
+
+  if (method == "startAudioRecording") {
+    const int max_sec = GetIntArg(args, "maxDurationSec", 15);
+    result->Success(flutter::EncodableValue(StartAudioRecording(max_sec)));
+    return;
+  }
+
+  if (method == "stopAudioRecording") {
+    const bool cancel = GetBoolArg(args, "cancel", false);
+    result->Success(flutter::EncodableValue(StopAudioRecording(cancel)));
     return;
   }
 
@@ -2137,4 +2163,305 @@ bool PocketPetWindowsBridge::DeleteSecureSecret(const std::string& key) const {
   }
   const DWORD err = ::GetLastError();
   return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
+}
+
+std::string PocketPetWindowsBridge::GetAppDataDirectory() const {
+  std::wstring base_dir = GetWideEnvVar(L"LOCALAPPDATA");
+  if (base_dir.empty()) {
+    base_dir = GetWideEnvVar(L"APPDATA");
+  }
+  if (base_dir.empty()) {
+    base_dir = GetWideEnvVar(L"USERPROFILE");
+  }
+  if (base_dir.empty()) {
+    base_dir = GetExecutableDirectory();
+  }
+  while (!base_dir.empty() &&
+         (base_dir.back() == L'\\' || base_dir.back() == L'/')) {
+    base_dir.pop_back();
+  }
+  if (base_dir.empty()) {
+    return std::string();
+  }
+  const std::wstring app_dir = base_dir + L"\\PocketPet";
+  if (!EnsureDirectoryExists(app_dir)) {
+    return std::string();
+  }
+  return Utf8FromUtf16(app_dir.c_str());
+}
+
+DWORD WINAPI PocketPetWindowsBridge::AudioCaptureThreadProc(LPVOID param) {
+  auto* self = reinterpret_cast<PocketPetWindowsBridge*>(param);
+  if (self) {
+    self->RunAudioCaptureLoop();
+  }
+  return 0;
+}
+
+void PocketPetWindowsBridge::RunAudioCaptureLoop() {
+  for (;;) {
+    ::WaitForSingleObject(audio_event_, 100);
+    ::EnterCriticalSection(&audio_lock_);
+    const bool active = audio_recording_;
+    HWAVEIN handle = wave_in_;
+    if (!active || !handle) {
+      ::LeaveCriticalSection(&audio_lock_);
+      break;
+    }
+    for (size_t i = 0; i < kWaveBufferCount; ++i) {
+      WAVEHDR& hdr = wave_headers_[i];
+      if ((hdr.dwFlags & WHDR_DONE) == 0) {
+        continue;
+      }
+      if (hdr.dwBytesRecorded > 0 && audio_recording_) {
+        const size_t remaining = audio_max_bytes_ > audio_pcm_bytes_.size()
+                                     ? audio_max_bytes_ - audio_pcm_bytes_.size()
+                                     : 0;
+        const size_t to_copy = std::min(
+            static_cast<size_t>(hdr.dwBytesRecorded), remaining);
+        if (to_copy > 0 && hdr.lpData) {
+          const uint8_t* ptr = reinterpret_cast<const uint8_t*>(hdr.lpData);
+          audio_pcm_bytes_.insert(audio_pcm_bytes_.end(), ptr, ptr + to_copy);
+        }
+        hdr.dwBytesRecorded = 0;
+        if (audio_pcm_bytes_.size() >= audio_max_bytes_) {
+          audio_recording_ = false;
+        }
+      }
+      if (audio_recording_) {
+        hdr.dwFlags &= ~static_cast<DWORD>(WHDR_DONE);
+        hdr.dwBytesRecorded = 0;
+        ::waveInAddBuffer(handle, &hdr, sizeof(WAVEHDR));
+      }
+    }
+    const bool keep_going = audio_recording_;
+    ::LeaveCriticalSection(&audio_lock_);
+    if (!keep_going) {
+      break;
+    }
+  }
+}
+
+flutter::EncodableMap PocketPetWindowsBridge::StartAudioRecording(
+    int max_duration_sec) {
+  flutter::EncodableMap res;
+  const int safe_sec = std::clamp(max_duration_sec, 1, 30);
+
+  ::EnterCriticalSection(&audio_lock_);
+  const bool busy = audio_recording_ || wave_in_ != nullptr;
+  ::LeaveCriticalSection(&audio_lock_);
+  if (busy) {
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("busy"));
+    res[flutter::EncodableValue("message")] = flutter::EncodableValue(
+        std::string("正在录音中，请先完成或取消当前收音。"));
+    return res;
+  }
+
+  HANDLE ev = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!ev) {
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("audio_error"));
+    res[flutter::EncodableValue("message")] =
+        flutter::EncodableValue(std::string("创建音频事件句柄失败。"));
+    return res;
+  }
+
+  WAVEFORMATEX wfx{};
+  wfx.wFormatTag = WAVE_FORMAT_PCM;
+  wfx.nChannels = 1;
+  wfx.nSamplesPerSec = 16000;
+  wfx.wBitsPerSample = 16;
+  wfx.nBlockAlign = 2;
+  wfx.nAvgBytesPerSec = 32000;
+  wfx.cbSize = 0;
+
+  HWAVEIN handle = nullptr;
+  const MMRESULT open_rc = ::waveInOpen(
+      &handle, WAVE_MAPPER, &wfx, reinterpret_cast<DWORD_PTR>(ev), 0,
+      CALLBACK_EVENT);
+  if (open_rc != MMSYSERR_NOERROR || !handle) {
+    ::CloseHandle(ev);
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("audio_error"));
+    res[flutter::EncodableValue("message")] = flutter::EncodableValue(
+        std::string("打开 Windows 麦克风失败，请检查录音设备与系统隐私权限。"));
+    return res;
+  }
+
+  ::EnterCriticalSection(&audio_lock_);
+  wave_in_ = handle;
+  audio_event_ = ev;
+  audio_pcm_bytes_.clear();
+  audio_pcm_bytes_.reserve(static_cast<size_t>(safe_sec) * 32000);
+  audio_max_bytes_ = static_cast<size_t>(safe_sec) * 32000;
+  audio_recording_ = true;
+
+  bool prep_ok = true;
+  for (size_t i = 0; i < kWaveBufferCount; ++i) {
+    wave_chunks_[i].assign(kWaveChunkBytes, 0);
+    std::memset(&wave_headers_[i], 0, sizeof(WAVEHDR));
+    wave_headers_[i].lpData = reinterpret_cast<LPSTR>(wave_chunks_[i].data());
+    wave_headers_[i].dwBufferLength = kWaveChunkBytes;
+    if (::waveInPrepareHeader(handle, &wave_headers_[i], sizeof(WAVEHDR)) !=
+            MMSYSERR_NOERROR ||
+        ::waveInAddBuffer(handle, &wave_headers_[i], sizeof(WAVEHDR)) !=
+            MMSYSERR_NOERROR) {
+      prep_ok = false;
+      break;
+    }
+  }
+  ::LeaveCriticalSection(&audio_lock_);
+
+  if (!prep_ok || ::waveInStart(handle) != MMSYSERR_NOERROR) {
+    StopAudioRecording(true);
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("audio_error"));
+    res[flutter::EncodableValue("message")] =
+        flutter::EncodableValue(std::string("启动 Windows 麦克风录音失败。"));
+    return res;
+  }
+
+  HANDLE thread_handle = ::CreateThread(
+      nullptr, 0, &PocketPetWindowsBridge::AudioCaptureThreadProc, this, 0,
+      nullptr);
+  if (!thread_handle) {
+    StopAudioRecording(true);
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("audio_error"));
+    res[flutter::EncodableValue("message")] =
+        flutter::EncodableValue(std::string("启动录音采集线程失败。"));
+    return res;
+  }
+
+  ::EnterCriticalSection(&audio_lock_);
+  audio_thread_ = thread_handle;
+  ::LeaveCriticalSection(&audio_lock_);
+
+  res[flutter::EncodableValue("ok")] = flutter::EncodableValue(true);
+  return res;
+}
+
+flutter::EncodableMap PocketPetWindowsBridge::StopAudioRecording(bool cancel) {
+  flutter::EncodableMap res;
+
+  ::EnterCriticalSection(&audio_lock_);
+  audio_recording_ = false;
+  HANDLE ev = audio_event_;
+  HANDLE th = audio_thread_;
+  HWAVEIN handle = wave_in_;
+  audio_thread_ = nullptr;
+  audio_event_ = nullptr;
+  wave_in_ = nullptr;
+  ::LeaveCriticalSection(&audio_lock_);
+
+  if (ev) {
+    ::SetEvent(ev);
+  }
+  if (th) {
+    ::WaitForSingleObject(th, 1500);
+    ::CloseHandle(th);
+  }
+
+  if (handle) {
+    ::waveInStop(handle);
+    ::waveInReset(handle);
+    if (!cancel) {
+      ::EnterCriticalSection(&audio_lock_);
+      for (size_t i = 0; i < kWaveBufferCount; ++i) {
+        const WAVEHDR& hdr = wave_headers_[i];
+        if ((hdr.dwFlags & WHDR_DONE) != 0 && hdr.dwBytesRecorded > 0 &&
+            hdr.lpData) {
+          const size_t remaining = audio_max_bytes_ > audio_pcm_bytes_.size()
+                                       ? audio_max_bytes_ -
+                                             audio_pcm_bytes_.size()
+                                       : 0;
+          const size_t to_copy =
+              std::min(static_cast<size_t>(hdr.dwBytesRecorded), remaining);
+          if (to_copy > 0) {
+            const uint8_t* ptr = reinterpret_cast<const uint8_t*>(hdr.lpData);
+            audio_pcm_bytes_.insert(audio_pcm_bytes_.end(), ptr, ptr + to_copy);
+          }
+        }
+      }
+      ::LeaveCriticalSection(&audio_lock_);
+    }
+    for (size_t i = 0; i < kWaveBufferCount; ++i) {
+      if ((wave_headers_[i].dwFlags & WHDR_PREPARED) != 0) {
+        ::waveInUnprepareHeader(handle, &wave_headers_[i], sizeof(WAVEHDR));
+      }
+      std::memset(&wave_headers_[i], 0, sizeof(WAVEHDR));
+      wave_chunks_[i].clear();
+    }
+    ::waveInClose(handle);
+  }
+  if (ev) {
+    ::CloseHandle(ev);
+  }
+
+  std::vector<uint8_t> pcm;
+  ::EnterCriticalSection(&audio_lock_);
+  if (!cancel) {
+    pcm.swap(audio_pcm_bytes_);
+  } else {
+    audio_pcm_bytes_.clear();
+  }
+  ::LeaveCriticalSection(&audio_lock_);
+
+  if (cancel) {
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(true);
+    res[flutter::EncodableValue("cancelled")] = flutter::EncodableValue(true);
+    return res;
+  }
+
+  if (pcm.empty()) {
+    res[flutter::EncodableValue("ok")] = flutter::EncodableValue(false);
+    res[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(std::string("empty"));
+    res[flutter::EncodableValue("message")] = flutter::EncodableValue(
+        std::string("未采集到有效音频，请检查系统麦克风权限。"));
+    return res;
+  }
+
+  const uint32_t data_size = static_cast<uint32_t>(pcm.size());
+  const uint32_t riff_size = 36u + data_size;
+  const uint32_t sample_rate = 16000u;
+  const uint32_t byte_rate = 32000u;
+  const uint16_t pcm_fmt = 1u;
+  const uint16_t channels = 1u;
+  const uint16_t block_align = 2u;
+  const uint16_t bits = 16u;
+  const uint32_t fmt_size = 16u;
+
+  std::vector<uint8_t> wav(44 + pcm.size());
+  std::memcpy(wav.data() + 0, "RIFF", 4);
+  std::memcpy(wav.data() + 4, &riff_size, 4);
+  std::memcpy(wav.data() + 8, "WAVE", 4);
+  std::memcpy(wav.data() + 12, "fmt ", 4);
+  std::memcpy(wav.data() + 16, &fmt_size, 4);
+  std::memcpy(wav.data() + 20, &pcm_fmt, 2);
+  std::memcpy(wav.data() + 22, &channels, 2);
+  std::memcpy(wav.data() + 24, &sample_rate, 4);
+  std::memcpy(wav.data() + 28, &byte_rate, 4);
+  std::memcpy(wav.data() + 32, &block_align, 2);
+  std::memcpy(wav.data() + 34, &bits, 2);
+  std::memcpy(wav.data() + 36, "data", 4);
+  std::memcpy(wav.data() + 40, &data_size, 4);
+  std::memcpy(wav.data() + 44, pcm.data(), pcm.size());
+
+  const int duration_ms =
+      static_cast<int>((static_cast<uint64_t>(pcm.size()) * 1000ULL) / 32000ULL);
+  res[flutter::EncodableValue("ok")] = flutter::EncodableValue(true);
+  res[flutter::EncodableValue("cancelled")] = flutter::EncodableValue(false);
+  res[flutter::EncodableValue("wavBytes")] =
+      flutter::EncodableValue(std::move(wav));
+  res[flutter::EncodableValue("durationMs")] =
+      flutter::EncodableValue(duration_ms);
+  res[flutter::EncodableValue("sampleRate")] = flutter::EncodableValue(16000);
+  return res;
 }

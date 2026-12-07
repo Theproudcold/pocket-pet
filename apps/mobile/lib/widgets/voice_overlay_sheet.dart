@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../protocol/models.dart';
 import '../services/mac_bridge_client.dart';
+import '../services/native_bridge.dart';
+import '../services/stt/stt_config.dart';
 import '../services/voice_timeline.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/frosted_surface.dart';
 
-// 双路语音交互与意图分流抽屉（支持办公静音仅字幕、Mac/本机麦克风双路实采、自由口令直发与历史语音时间轴）
+// 双路语音交互与意图分流抽屉（支持办公静音仅字幕、内置离线/自定义/原生采音、Mac 麦联动、自由口令直发与历史语音时间轴）
 class VoiceOverlaySheet extends StatefulWidget {
   const VoiceOverlaySheet({
     super.key,
@@ -16,6 +20,12 @@ class VoiceOverlaySheet extends StatefulWidget {
     this.onSubmitUtterance,
     this.onCaptureMacVoice,
     this.onCapturePhoneVoice,
+    this.onStartPcmVoiceRecording,
+    this.onStopPcmVoiceRecording,
+    this.onOpenSttSettings,
+    this.sttMode = SttMode.systemNative,
+    this.sttStatusLabel,
+    this.sttModelReady,
     this.timeline = const [],
     this.onClearTimeline,
     this.sttProvider = 'cloud',
@@ -29,6 +39,13 @@ class VoiceOverlaySheet extends StatefulWidget {
   final Future<VoiceIntentOutcome?> Function()? onCaptureMacVoice;
   final Future<({VoiceIntentOutcome? outcome, String? message})> Function()?
       onCapturePhoneVoice;
+  final Future<AudioRecordingStartResult> Function()? onStartPcmVoiceRecording;
+  final Future<({VoiceIntentOutcome? outcome, String? message, String? errorCode})>
+      Function({bool cancel})? onStopPcmVoiceRecording;
+  final VoidCallback? onOpenSttSettings;
+  final SttMode sttMode;
+  final String? sttStatusLabel;
+  final bool? sttModelReady;
   final List<VoiceTimelineEntry> timeline;
   final VoidCallback? onClearTimeline;
   final String sttProvider;
@@ -45,7 +62,18 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
   late bool _silentOnly;
   String? _replyPreview;
   bool _submitting = false;
+  bool _recording = false;
+  int _recordingSeconds = 0;
+  Timer? _recordingTimer;
+  bool _needsSttSetupHint = false;
   late List<VoiceTimelineEntry> _localTimeline;
+
+  static const int _maxRecordingSeconds = 15;
+
+  bool get _usesPcmRecorder =>
+      widget.sttMode != SttMode.systemNative &&
+      widget.onStartPcmVoiceRecording != null &&
+      widget.onStopPcmVoiceRecording != null;
 
   @override
   void initState() {
@@ -53,6 +81,8 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     _silentOnly = widget.snapshot.voice.silentSubtitleOnly;
     _replyPreview = widget.snapshot.voice.replyText;
     _localTimeline = List<VoiceTimelineEntry>.from(widget.timeline);
+    _needsSttSetupHint =
+        widget.sttMode == SttMode.localSherpa && widget.sttModelReady == false;
     _waveController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
@@ -76,6 +106,10 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
   @override
   void dispose() {
+    _recordingTimer?.cancel();
+    if (_recording) {
+      unawaited(widget.onStopPcmVoiceRecording?.call(cancel: true));
+    }
     _waveController.dispose();
     _inputController.dispose();
     super.dispose();
@@ -88,7 +122,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
 
   Future<void> _submitText(String raw) async {
     final text = raw.trim();
-    if (text.isEmpty || _submitting) return;
+    if (text.isEmpty || _submitting || _recording) return;
     final submitter = widget.onSubmitUtterance;
     if (submitter == null) return;
 
@@ -118,7 +152,7 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
   }
 
   Future<void> _captureFromMacMic() async {
-    if (_submitting) return;
+    if (_submitting || _recording) return;
     final capturer = widget.onCaptureMacVoice;
     if (capturer == null) return;
     setState(() {
@@ -148,6 +182,15 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
   }
 
   Future<void> _captureFromPhoneMic() async {
+    if (_usesPcmRecorder) {
+      if (_recording) {
+        await _stopPcmRecording(cancel: false);
+      } else {
+        await _startPcmRecording();
+      }
+      return;
+    }
+
     if (_submitting) return;
     final capturer = widget.onCapturePhoneVoice;
     if (capturer == null) return;
@@ -177,17 +220,126 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
     }
   }
 
+  Future<void> _startPcmRecording() async {
+    if (_submitting || _recording) return;
+    final starter = widget.onStartPcmVoiceRecording;
+    if (starter == null) return;
+
+    setState(() {
+      _submitting = true;
+      _replyPreview = '正在准备麦克风…';
+    });
+    final res = await starter();
+    if (!mounted) return;
+
+    if (!res.ok) {
+      setState(() {
+        _submitting = false;
+        _recording = false;
+        _needsSttSetupHint = res.errorCode == 'model_not_downloaded' ||
+            res.errorCode == 'invalid_config' ||
+            res.errorCode == 'missing_api_key';
+        _replyPreview =
+            res.message.isNotEmpty ? res.message : '无法启动麦克风录音，请检查权限或设置。';
+      });
+      return;
+    }
+
+    _recordingTimer?.cancel();
+    setState(() {
+      _submitting = false;
+      _recording = true;
+      _recordingSeconds = 0;
+      _needsSttSetupHint = false;
+      _replyPreview = '正在录音中，说完请点击「完成说话」…';
+    });
+    _recordingTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || !_recording) {
+        timer.cancel();
+        return;
+      }
+      final nextSec = _recordingSeconds + 1;
+      if (nextSec >= _maxRecordingSeconds) {
+        timer.cancel();
+        unawaited(_stopPcmRecording(cancel: false));
+      } else {
+        setState(() => _recordingSeconds = nextSec);
+      }
+    });
+  }
+
+  Future<void> _stopPcmRecording({required bool cancel}) async {
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
+    final stopper = widget.onStopPcmVoiceRecording;
+    if (stopper == null) return;
+
+    if (cancel) {
+      setState(() {
+        _recording = false;
+        _recordingSeconds = 0;
+        _submitting = true;
+        _replyPreview = '已取消本次录音';
+      });
+      await stopper(cancel: true);
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      return;
+    }
+
+    setState(() {
+      _recording = false;
+      _recordingSeconds = 0;
+      _submitting = true;
+      _replyPreview = widget.sttMode == SttMode.localSherpa
+          ? '正在本地离线识别语音…'
+          : '正在上传自定义 STT 转写…';
+    });
+    try {
+      final result = await stopper(cancel: false);
+      if (!mounted) return;
+      setState(() {
+        final outcome = result.outcome;
+        if (outcome != null) {
+          _replyPreview = '「${outcome.transcript}」→ ${outcome.replyText}';
+          _recordLocalTimeline(outcome, route: 'phone_mic');
+          _needsSttSetupHint = false;
+        } else {
+          _needsSttSetupHint = result.errorCode == 'model_not_downloaded' ||
+              result.errorCode == 'invalid_config' ||
+              result.errorCode == 'missing_api_key';
+          _replyPreview = result.message ?? '未识别到清晰语音，可直接输入文字或重试。';
+        }
+        _submitting = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _replyPreview = '语音识别失败，请稍后重试。';
+        _submitting = false;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasDecision = widget.snapshot.pendingDecisions.isNotEmpty;
-    final sttLabel =
-        widget.sttProvider == 'mlx_whisper' ? 'mlx-whisper' : '云端 Whisper';
+    final sttLabel = widget.sttStatusLabel ??
+        (widget.sttProvider == 'mlx_whisper' ? 'mlx-whisper' : '云端 Whisper');
     final routeLabel = widget.bridgeConnected
-        ? '桌边优先 · Mac 麦 ($sttLabel)'
+        ? '桌边连接 · $sttLabel'
         : widget.snapshot.agentBridge.connected
-            ? '桌边优先 · Mac 麦克风'
-            : '离桌独立 · 本机前台麦';
+            ? '桌边优先 · $sttLabel'
+            : '本机直采 · $sttLabel';
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final canTapPhoneMic = _usesPcmRecorder
+        ? (_recording || !_submitting)
+        : (!_submitting && widget.onCapturePhoneVoice != null);
+    final phoneMicLabel = _usesPcmRecorder
+        ? (_recording
+            ? '完成说话 (${_recordingSeconds}s)'
+            : (_submitting ? '正在识别…' : '开始说话'))
+        : (_submitting ? '正在收音…' : '本机麦说话');
 
     return Padding(
       padding: EdgeInsets.only(bottom: keyboardInset),
@@ -394,27 +546,81 @@ class _VoiceOverlaySheetState extends State<VoiceOverlaySheet>
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (widget.onCapturePhoneVoice != null)
+                    if (_usesPcmRecorder || widget.onCapturePhoneVoice != null)
                       ActionChip(
                         key: const ValueKey('voice_capture_phone_mic'),
+                        backgroundColor: _recording
+                            ? DirectionATokens.warmAmberSoft
+                            : Colors.white,
+                        side: BorderSide(
+                          color: _recording
+                              ? DirectionATokens.warmAmber
+                              : DirectionATokens.subtleLine,
+                        ),
+                        avatar: Icon(
+                          _recording
+                              ? Icons.stop_rounded
+                              : Icons.graphic_eq_rounded,
+                          size: 16,
+                          color: _recording
+                              ? DirectionATokens.warmAmber
+                              : DirectionATokens.graphiteInk,
+                        ),
+                        label: Text(
+                          phoneMicLabel,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _recording
+                                ? DirectionATokens.warmAmber
+                                : DirectionATokens.graphiteInk,
+                          ),
+                        ),
+                        onPressed: canTapPhoneMic ? _captureFromPhoneMic : null,
+                      ),
+                    if (_recording)
+                      ActionChip(
+                        key: const ValueKey('voice_cancel_recording_chip'),
                         backgroundColor: Colors.white,
                         side: const BorderSide(
                           color: DirectionATokens.subtleLine,
                         ),
+                        label: const Text(
+                          '取消',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
+                        onPressed: () => _stopPcmRecording(cancel: true),
+                      ),
+                    if (_needsSttSetupHint && widget.onOpenSttSettings != null)
+                      ActionChip(
+                        key: const ValueKey('voice_open_stt_settings_chip'),
+                        backgroundColor: DirectionATokens.warmAmberSoft,
+                        side: BorderSide(
+                          color: DirectionATokens.warmAmber
+                              .withValues(alpha: 0.45),
+                        ),
                         avatar: const Icon(
-                          Icons.graphic_eq_rounded,
-                          size: 16,
-                          color: DirectionATokens.graphiteInk,
+                          Icons.tune_rounded,
+                          size: 15,
+                          color: DirectionATokens.warmAmber,
                         ),
                         label: Text(
-                          _submitting ? '正在收音…' : '本机麦说话',
+                          widget.sttMode == SttMode.localSherpa
+                              ? '去下载离线模型'
+                              : '去配置语音识别',
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            color: DirectionATokens.graphiteInk,
+                            color: DirectionATokens.warmAmber,
                           ),
                         ),
-                        onPressed: _submitting ? null : _captureFromPhoneMic,
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          widget.onOpenSttSettings?.call();
+                        },
                       ),
                     if (widget.bridgeConnected &&
                         widget.onCaptureMacVoice != null)

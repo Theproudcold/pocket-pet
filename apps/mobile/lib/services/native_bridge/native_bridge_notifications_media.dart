@@ -240,4 +240,118 @@ mixin _NativeBridgeNotificationsMediaMixin on _NativeBridgeBase {
       );
     }
   }
+
+  /// 获取 App 专属持久化数据目录（用于存放内置离线 STT 模型等大数据文件）
+  Future<String?> getAppDataDirectory() async {
+    if (!_supportsNative) return null;
+    try {
+      final path = await _channel.invokeMethod<String>('getAppDataDirectory');
+      final trimmed = path?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 启动原生 16kHz 单声道 PCM 录音（Android / iOS / macOS / Windows 通用）
+  Future<AudioRecordingStartResult> startAudioRecording({
+    int maxDurationSec = 15,
+  }) async {
+    if (!_supportsNative) {
+      return const AudioRecordingStartResult(
+        ok: false,
+        errorCode: 'unsupported',
+        message: '当前为 Web 预览环境，暂不支持直接调用麦克风，请直接输入文字。',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'startAudioRecording',
+        {'maxDurationSec': maxDurationSec.clamp(1, 30)},
+      );
+      if (raw == null) {
+        return const AudioRecordingStartResult(
+          ok: false,
+          errorCode: 'audio_error',
+          message: '启动麦克风未返回有效状态。',
+        );
+      }
+      return AudioRecordingStartResult(
+        ok: (raw['ok'] as bool?) ?? false,
+        errorCode: raw['errorCode'] as String?,
+        message: (raw['message'] as String?) ?? '',
+      );
+    } on MissingPluginException {
+      return const AudioRecordingStartResult(
+        ok: false,
+        errorCode: 'unsupported',
+        message: '当前运行环境未实现通用麦克风录音通道。',
+      );
+    } on PlatformException catch (e) {
+      return AudioRecordingStartResult(
+        ok: false,
+        errorCode: e.code,
+        message: e.message ?? '启动麦克风录音失败',
+      );
+    }
+  }
+
+  /// 停止原生录音并返回封装好 44 字节 WAV 头的 16kHz 单声道音频
+  Future<AudioRecordingStopResult> stopAudioRecording({
+    bool cancel = false,
+  }) async {
+    if (!_supportsNative) {
+      return AudioRecordingStopResult(
+        ok: cancel,
+        cancelled: cancel,
+        errorCode: cancel ? null : 'unsupported',
+        message: cancel ? '' : '当前环境不支持麦克风录音。',
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'stopAudioRecording',
+        {'cancel': cancel},
+      );
+      if (raw == null) {
+        return AudioRecordingStopResult(
+          ok: cancel,
+          cancelled: cancel,
+          errorCode: cancel ? null : 'empty',
+          message: cancel ? '' : '未获取到录音数据。',
+        );
+      }
+      final rawBytes = raw['wavBytes'];
+      Uint8List? wavBytes;
+      if (rawBytes is Uint8List) {
+        wavBytes = rawBytes;
+      } else if (rawBytes is List<int>) {
+        wavBytes = Uint8List.fromList(rawBytes);
+      }
+      return AudioRecordingStopResult(
+        ok: (raw['ok'] as bool?) ?? false,
+        cancelled: (raw['cancelled'] as bool?) ?? false,
+        wavBytes: wavBytes,
+        durationMs: (raw['durationMs'] as num?)?.toInt() ?? 0,
+        sampleRate: (raw['sampleRate'] as num?)?.toInt() ?? 16000,
+        errorCode: raw['errorCode'] as String?,
+        message: (raw['message'] as String?) ?? '',
+      );
+    } on MissingPluginException {
+      return AudioRecordingStopResult(
+        ok: cancel,
+        cancelled: cancel,
+        errorCode: cancel ? null : 'unsupported',
+        message: cancel ? '' : '当前运行环境未实现通用麦克风录音通道。',
+      );
+    } on PlatformException catch (e) {
+      return AudioRecordingStopResult(
+        ok: false,
+        errorCode: e.code,
+        message: e.message ?? '停止麦克风录音失败',
+      );
+    }
+  }
 }

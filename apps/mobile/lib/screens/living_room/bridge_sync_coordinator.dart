@@ -295,6 +295,20 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
         targets: const [LinkageTarget.statusBadge, LinkageTarget.dockSettings],
       );
       unawaited(_syncRemoteHistoryAndAgents());
+      if (_sttConfig.mode == SttMode.customOpenAi &&
+          _sttConfig.hasValidCustomCredentials) {
+        unawaited(
+          _bridgeClient.updateSttConfig(
+            provider: 'cloud',
+            cloudBaseUrl: _sttConfig.normalizedBaseUrl,
+            cloudModel: _sttConfig.trimmedModel,
+            cloudApiKey: _sttConfig.trimmedApiKey.isEmpty
+                ? null
+                : _sttConfig.trimmedApiKey,
+            language: _sttConfig.trimmedLanguage,
+          ),
+        );
+      }
     }
     _persistSnapshot();
   }
@@ -631,6 +645,163 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
       );
     }
     return _aiModelClient.testConnection(config);
+  }
+
+  Future<void> _handleRefreshSttModelStatus() async {
+    final overrideDir = _sttConfig.trimmedModelDirOverride;
+    final status = await _sttCoordinator.modelManager.inspectStatus(
+      overrideDir: overrideDir.isNotEmpty ? overrideDir : null,
+    );
+    if (!mounted) return;
+    _updateState(() => _sttModelStatus = status);
+  }
+
+  Future<({bool ok, String message})> _handleSaveSttConfig(
+    SttConfig config, {
+    bool clearApiKey = false,
+  }) async {
+    final nextConfig = clearApiKey ? config.copyWith(customApiKey: '') : config;
+    _updateState(() => _sttConfig = nextConfig);
+    await _repository.saveSttConfig(nextConfig);
+    await _handleRefreshSttModelStatus();
+
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected &&
+        (nextConfig.mode == SttMode.customOpenAi || clearApiKey)) {
+      final synced = await _bridgeClient.updateSttConfig(
+        provider: 'cloud',
+        cloudBaseUrl: nextConfig.normalizedBaseUrl,
+        cloudModel: nextConfig.trimmedModel,
+        cloudApiKey: clearApiKey ? null : nextConfig.trimmedApiKey,
+        clearApiKey: clearApiKey,
+        language: nextConfig.trimmedLanguage,
+      );
+      if (synced.ok) {
+        _showWhisper(
+          clearApiKey
+              ? '已清除 STT 密钥并同步桌面连接器'
+              : '已保存语音识别配置并同步桌面连接器',
+          tone: WhisperTone.sync,
+        );
+        return (
+          ok: true,
+          message: clearApiKey
+              ? '已清除本机与桌面连接器中的 STT API Key'
+              : '已保存并同步至桌面连接器（${nextConfig.trimmedModel}）',
+        );
+      }
+    }
+
+    final summary = nextConfig.summaryLabel(
+      localModelReady: _sttModelStatus.ready,
+    );
+    _showWhisper(
+      clearApiKey ? '已清除本机 STT 密钥' : '语音识别已切换为：$summary',
+      tone: WhisperTone.sync,
+    );
+    return (
+      ok: true,
+      message: clearApiKey ? '已清除本机 STT API Key' : '已保存语音识别配置（$summary）',
+    );
+  }
+
+  Future<SttTestResult> _handleTestSttConfig(SttConfig config) async {
+    if (_bridgeConnectionState == MacBridgeConnectionState.connected &&
+        config.trimmedApiKey.isEmpty &&
+        !config.isLoopback) {
+      final res = await _bridgeClient.testSttConfig(
+        cloudBaseUrl: config.normalizedBaseUrl,
+        cloudModel: config.trimmedModel,
+        language: config.trimmedLanguage,
+      );
+      return SttTestResult(
+        ok: res.ok,
+        message: res.message,
+        latencyMs: res.latencyMs,
+      );
+    }
+    return _sttCoordinator.openAiClient.testConnection(config);
+  }
+
+  Future<({bool ok, String message})> _handleDownloadSttModel(
+    SttModelMirror mirror,
+  ) async {
+    _sttCancelToken?.cancel();
+    final token = SttDownloadCancelToken();
+    _sttCancelToken = token;
+
+    if (_sttConfig.modelDownloadMirror != mirror) {
+      final updated = _sttConfig.copyWith(modelDownloadMirror: mirror);
+      _updateState(() => _sttConfig = updated);
+      unawaited(_repository.saveSttConfig(updated));
+    }
+
+    _sttDownloadProgress.value = SttModelDownloadProgress(
+      receivedBytes: 0,
+      totalBytes: SenseVoiceModelSpec.totalExpectedBytes,
+      currentFileName: SenseVoiceModelSpec.modelFile.fileName,
+      stageLabel: '正在连接下载源…',
+    );
+
+    try {
+      final status = await _sttCoordinator.modelManager.downloadModel(
+        mirror: mirror,
+        onProgress: (progress) {
+          if (mounted) {
+            _sttDownloadProgress.value = progress;
+          }
+        },
+        cancelToken: token,
+      );
+      if (!mounted) {
+        return (ok: false, message: '页面已关闭');
+      }
+      _updateState(() => _sttModelStatus = status);
+      _showWhisper('内置离线语音模型已下载并校验就绪', tone: WhisperTone.sync);
+      return (ok: true, message: '离线模型已下载并完成 SHA-256 校验，可随时离线使用。');
+    } on SttModelDownloadCancelledException {
+      return (ok: false, message: '已取消下载离线语音模型。');
+    } catch (err) {
+      return (
+        ok: false,
+        message: '下载离线模型失败（可尝试切换国内/官方下载源）：$err',
+      );
+    } finally {
+      if (_sttCancelToken == token) {
+        _sttCancelToken = null;
+      }
+      _sttDownloadProgress.value = null;
+    }
+  }
+
+  void _handleCancelSttModelDownload() {
+    _sttCancelToken?.cancel();
+  }
+
+  Future<void> _handleDeleteSttModel() async {
+    await _sttCoordinator.modelManager.deleteModel();
+    await _handleRefreshSttModelStatus();
+  }
+
+  Future<({bool ok, String message})> _handleImportSttModelDir(
+    String dirPath,
+  ) async {
+    try {
+      final status = await _sttCoordinator.modelManager.importFromDirectory(
+        dirPath,
+      );
+      final nextCfg = _sttConfig.copyWith(
+        mode: SttMode.localSherpa,
+        localModelDirOverride: status.directoryPath,
+      );
+      _updateState(() {
+        _sttConfig = nextCfg;
+        _sttModelStatus = status;
+      });
+      await _repository.saveSttConfig(nextCfg);
+      return (ok: true, message: '已导入并校验本地离线模型目录（${status.formattedSizeMb}）');
+    } catch (err) {
+      return (ok: false, message: '导入目录失败：$err');
+    }
   }
 
   /// 远程轮换 Mac 桥接 Bearer Token，并自动落盘到本机安全存储后无缝重连

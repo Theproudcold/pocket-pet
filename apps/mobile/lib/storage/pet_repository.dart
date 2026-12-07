@@ -18,6 +18,7 @@ import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
 import '../services/secure_secret_store.dart';
 import '../services/sound_models.dart';
+import '../services/stt/stt_config.dart';
 import '../services/voice_timeline.dart';
 import '../widgets/pet_rive_contract.dart';
 import 'pet_backup_codec.dart';
@@ -65,6 +66,7 @@ class PetRepository {
   static const String desktopPetPreferencesKey = 'desktop_pet_preferences';
   static const String randomActionsEnabledKey = 'pet_random_actions_enabled';
   static const String aiModelConfigKey = 'ai_model_config';
+  static const String sttConfigKey = 'stt_config';
   static const String clientDeviceIdKey = 'client_device_id';
   static const String debugLogEnabledKey = 'debug_log_enabled';
   final bool useMemoryOnly;
@@ -75,6 +77,8 @@ class PetRepository {
   bool _bridgeTokenNeedsScrub = false;
   bool _aiApiKeySecured = false;
   bool _aiApiKeyNeedsScrub = false;
+  bool _sttApiKeySecured = false;
+  bool _sttApiKeyNeedsScrub = false;
 
   Database? _db;
   Future<Database?>? _openingDb;
@@ -92,6 +96,7 @@ class PetRepository {
   bool? _memoryRandomActionsEnabled;
   MacBridgeConfig? _memoryMacBridgeConfig;
   AiModelConfig? _memoryAiModelConfig;
+  SttConfig? _memorySttConfig;
   String? _memoryClientDeviceId;
   bool? _memoryDebugLogEnabled;
   bool _appPreferencesEnsured = false;
@@ -254,6 +259,19 @@ class PetRepository {
       } catch (_) {}
     }
 
+    final rawStt = data[sttConfigKey];
+    if (rawStt is Map) {
+      try {
+        final sttMap = rawStt.map((k, v) => MapEntry(k.toString(), v));
+        final parsed = SttConfig.fromJson(sttMap);
+        final hasInlineKey = parsed.trimmedApiKey.isNotEmpty;
+        _sttApiKeyNeedsScrub = hasInlineKey;
+        _sttApiKeySecured =
+            sttMap['apiKeyStoredSecurely'] == true && !hasInlineKey;
+        _memorySttConfig = parsed;
+      } catch (_) {}
+    }
+
     final rawDeviceId = data[clientDeviceIdKey];
     if (rawDeviceId is String && rawDeviceId.trim().isNotEmpty) {
       _memoryClientDeviceId = rawDeviceId.trim();
@@ -309,6 +327,11 @@ class PetRepository {
         aiModelConfigKey: _serializeAiModelConfigForDisk(
           _memoryAiModelConfig!,
           secured: _aiApiKeySecured,
+        ),
+      if (_memorySttConfig != null)
+        sttConfigKey: _serializeSttConfigForDisk(
+          _memorySttConfig!,
+          secured: _sttApiKeySecured,
         ),
       if (_memoryClientDeviceId != null && _memoryClientDeviceId!.isNotEmpty)
         clientDeviceIdKey: _memoryClientDeviceId,
@@ -784,6 +807,142 @@ class PetRepository {
         'pref_key': aiModelConfigKey,
         'pref_value': jsonEncode(
           _serializeAiModelConfigForDisk(config, secured: secured),
+        ),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Map<String, dynamic> _serializeSttConfigForDisk(
+    SttConfig config, {
+    required bool secured,
+  }) {
+    final json = config.toJson();
+    if (secured) {
+      json['customApiKey'] = '';
+      json['apiKeyStoredSecurely'] = true;
+    }
+    return json;
+  }
+
+  Future<void> _writeScrubbedSttConfig(
+    Database? db,
+    SttConfig config,
+  ) async {
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': sttConfigKey,
+        'pref_value': jsonEncode(
+          _serializeSttConfigForDisk(config, secured: true),
+        ),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 读取本机保存的语音识别（STT）配置（敏感密钥优先从原生加密仓回填并自动迁移历史明文）
+  Future<SttConfig> loadSttConfig() async {
+    final db = await _openDb();
+    SttConfig? loaded;
+    var diskMarkedSecured = false;
+    var needsScrubOnDisk = false;
+    if (db == null) {
+      await _ensureFileStoreLoaded();
+      loaded = _memorySttConfig;
+      diskMarkedSecured = _sttApiKeySecured;
+      needsScrubOnDisk = _sttApiKeyNeedsScrub;
+    } else {
+      final rows = await db.query(
+        'app_preferences',
+        columns: ['pref_value'],
+        where: 'pref_key = ?',
+        whereArgs: [sttConfigKey],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final raw = rows.first['pref_value'] as String?;
+        if (raw != null && raw.isNotEmpty) {
+          try {
+            final map = jsonDecode(raw) as Map<String, dynamic>;
+            loaded = SttConfig.fromJson(map);
+            needsScrubOnDisk = loaded.trimmedApiKey.isNotEmpty;
+            diskMarkedSecured =
+                map['apiKeyStoredSecurely'] == true && !needsScrubOnDisk;
+          } catch (_) {
+            loaded = null;
+          }
+        }
+      }
+    }
+    if (loaded == null) return const SttConfig();
+
+    final inlineKey = loaded.trimmedApiKey;
+    if (inlineKey.isNotEmpty) {
+      if (db == null && diskMarkedSecured && !needsScrubOnDisk) {
+        return loaded;
+      }
+      final migrated = await _secretStore.write(
+        SecureSecretKeys.sttApiKey,
+        inlineKey,
+      );
+      _sttApiKeySecured = migrated;
+      _sttApiKeyNeedsScrub = !migrated;
+      _memorySttConfig = loaded;
+      if (migrated) {
+        await _writeScrubbedSttConfig(db, loaded);
+      }
+      return loaded;
+    }
+
+    final secret = await _secretStore.read(SecureSecretKeys.sttApiKey);
+    if (secret != null && secret.trim().isNotEmpty) {
+      _sttApiKeySecured = true;
+      _sttApiKeyNeedsScrub = false;
+      final hydrated = loaded.copyWith(customApiKey: secret.trim());
+      _memorySttConfig = hydrated;
+      return hydrated;
+    }
+
+    _sttApiKeySecured = diskMarkedSecured;
+    _sttApiKeyNeedsScrub = false;
+    _memorySttConfig = loaded;
+    return loaded;
+  }
+
+  /// 持久化本机语音识别（STT）配置（customApiKey 优先写入原生加密仓，磁盘仅保留脱敏配置）
+  Future<void> saveSttConfig(SttConfig config) async {
+    await _ensureFileStoreLoaded();
+    final apiKey = config.trimmedApiKey;
+    var secured = false;
+    if (apiKey.isEmpty) {
+      await _secretStore.delete(SecureSecretKeys.sttApiKey);
+    } else {
+      secured = await _secretStore.write(
+        SecureSecretKeys.sttApiKey,
+        apiKey,
+      );
+    }
+    _sttApiKeySecured = secured;
+    _sttApiKeyNeedsScrub = false;
+    _memorySttConfig = config;
+    final db = await _openDb();
+    if (db == null) {
+      await _flushFileStore();
+      return;
+    }
+    await db.insert(
+      'app_preferences',
+      {
+        'pref_key': sttConfigKey,
+        'pref_value': jsonEncode(
+          _serializeSttConfigForDisk(config, secured: secured),
         ),
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       },

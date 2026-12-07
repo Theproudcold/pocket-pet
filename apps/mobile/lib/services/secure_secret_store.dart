@@ -4,6 +4,7 @@ import 'native_bridge.dart';
 abstract final class SecureSecretKeys {
   static const String bridgeBearerToken = 'bridge_bearer_token';
   static const String aiModelApiKey = 'ai_model_api_key';
+  static const String sttApiKey = 'stt_api_key';
 
   static final RegExp _safeKeyPattern = RegExp(r'^[a-z0-9_.-]{1,64}$');
 

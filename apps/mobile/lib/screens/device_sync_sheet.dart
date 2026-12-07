@@ -9,6 +9,7 @@ import '../services/haptic_director.dart';
 import '../services/mac_bridge_client.dart';
 import '../services/native_bridge.dart';
 import '../services/notification_models.dart';
+import '../services/stt/stt_config.dart';
 import '../theme/direction_a_theme.dart';
 import '../widgets/quick_setup_sheet.dart';
 import 'settings/about_update_page.dart';
@@ -20,6 +21,7 @@ import 'settings/rear_screen_settings_page.dart';
 import 'settings/settings_dialogs.dart';
 import 'settings/settings_widgets.dart';
 import 'settings/sound_settings_page.dart';
+import 'settings/stt_settings_page.dart';
 import 'settings/xiaomi_band_settings_page.dart';
 
 // 精简设置页（方向 A · 温润极简）
@@ -232,6 +234,36 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
     );
   }
 
+  ({String text, Color? dotColor, Color? textColor}) _sttSummary(
+    SettingsViewData data,
+  ) {
+    final cfg = data.sttConfig;
+    final label = cfg.summaryLabel(localModelReady: data.sttModelStatus.ready);
+    final active =
+        (cfg.mode == SttMode.localSherpa && data.sttModelStatus.ready) ||
+            (cfg.mode == SttMode.customOpenAi && cfg.hasValidCustomCredentials);
+    return (
+      text: label,
+      dotColor: active ? DirectionATokens.warmAmber : null,
+      textColor: active ? DirectionATokens.warmAmber : null,
+    );
+  }
+
+  Widget _buildSttNavRow(SettingsViewData data) {
+    final summary = _sttSummary(data);
+    return SettingsNavRow(
+      key: const ValueKey('settings_stt_entry'),
+      title: '语音识别',
+      subtitle: '内置离线 SenseVoice 模型或自定义 OpenAI 兼容语音转文字',
+      trailingText: summary.text,
+      trailingColor: summary.textColor,
+      dotColor: summary.dotColor,
+      onTap: () => _pushSubpage(
+        SttSettingsPage(dataListenable: _viewDataNotifier),
+      ),
+    );
+  }
+
   Widget _buildRootPage(BuildContext rootContext) {
     return ValueListenableBuilder<SettingsViewData>(
       valueListenable: _viewDataNotifier,
@@ -340,6 +372,8 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           ),
                           const SettingsDivider(),
                           _buildAiModelNavRow(data),
+                          const SettingsDivider(),
+                          _buildSttNavRow(data),
                         ],
                       ),
                     ),
@@ -694,6 +728,8 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           ),
                           const SettingsDivider(),
                           _buildAiModelNavRow(data),
+                          const SettingsDivider(),
+                          _buildSttNavRow(data),
                         ] else ...[
                           SettingsNavRow(
                             key: const ValueKey('settings_rear_screen_entry'),
@@ -741,6 +777,8 @@ class _DeviceSyncSheetState extends State<DeviceSyncSheet> {
                           ),
                           const SettingsDivider(),
                           _buildAiModelNavRow(data),
+                          const SettingsDivider(),
+                          _buildSttNavRow(data),
                         ],
                       ],
                     ),

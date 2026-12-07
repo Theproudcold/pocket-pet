@@ -14,6 +14,22 @@ import '../../theme/direction_a_theme.dart';
 import '../../widgets/pet_stage_view.dart';
 import 'settings_widgets.dart';
 
+/// 将毫秒时间戳格式化为可读的更新日期标签（按本地自然日区分今天/昨天/同年/跨年）
+String formatRearSlotTimestamp(int lastModifiedMs, {DateTime? now}) {
+  if (lastModifiedMs <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(lastModifiedMs);
+  final ref = now ?? DateTime.now();
+  final todayUtc = DateTime.utc(ref.year, ref.month, ref.day);
+  final targetUtc = DateTime.utc(dt.year, dt.month, dt.day);
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  final diffDays = todayUtc.difference(targetUtc).inDays;
+  if (diffDays == 0) return '今天 $hh:$mm';
+  if (diffDays == 1) return '昨天 $hh:$mm';
+  if (dt.year == ref.year) return '${dt.month}月${dt.day}日 $hh:$mm';
+  return '${dt.year}/${dt.month}/${dt.day}';
+}
+
 // 二级设置页：小米妙享背屏（1:1 预览、机型校准、位置微调与一步应用流程）
 class RearScreenSettingsPage extends StatefulWidget {
   const RearScreenSettingsPage({
@@ -32,6 +48,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
   bool _offsetExpanded = false;
   bool _busy = false;
   bool _loadingStatus = false;
+  int _statusLoadSeq = 0;
   bool _justAppliedViaShizuku = false;
   RearScreenDeployStatus _status = RearScreenDeployStatus.fallbackManual;
   String? _selectedSlotId;
@@ -75,8 +92,9 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     return loader();
   }
 
-  Future<void> _loadDeployStatus({bool silent = false}) async {
-    if (_loadingStatus) return;
+  Future<void> _loadDeployStatus({bool silent = false, bool force = false}) async {
+    if (_loadingStatus && !force) return;
+    final seq = ++_statusLoadSeq;
     if (!silent && mounted) {
       setState(() => _loadingStatus = true);
     } else {
@@ -84,14 +102,14 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     }
     try {
       final status = await _fetchStatus(widget.dataListenable.value);
-      if (!mounted) return;
+      if (!mounted || seq != _statusLoadSeq) return;
       setState(() {
         _loadingStatus = false;
         _status = status;
         _selectedSlotId = _resolveSlotId(status, _selectedSlotId);
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _statusLoadSeq) return;
       setState(() => _loadingStatus = false);
     }
   }
@@ -208,29 +226,81 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     }
   }
 
+  /// 还原指定背屏槽位并强制刷新槽位列表（供主卡片与底部抽屉复用）
+  Future<({
+    bool ok,
+    String message,
+    List<RearScreenSlotInfo> slots,
+    String? selectedSlotId,
+  })> _restoreSlotById(SettingsViewData data, String slotId) async {
+    if (_busy) {
+      return (
+        ok: false,
+        message: '操作进行中，请稍候',
+        slots: _status.slots,
+        selectedSlotId: _selectedSlotId,
+      );
+    }
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _lastExport = null;
+        _restoreFeedback = null;
+      });
+    } else {
+      _busy = true;
+    }
+    try {
+      final restorer = data.onRestoreRearScreenSlot ??
+          NativeBridge.instance.restoreRearScreenSlot;
+      final res = await restorer(slotId);
+      HapticDirector.instance.play(
+        res.ok ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
+      );
+      if (mounted) {
+        setState(() {
+          _lastExport = null;
+          _justAppliedViaShizuku = false;
+          _restoreFeedback = (ok: res.ok, message: res.message);
+        });
+      }
+      if (res.ok) {
+        await _loadDeployStatus(silent: true, force: true);
+      }
+      return (
+        ok: res.ok,
+        message: res.message,
+        slots: _status.slots,
+        selectedSlotId: _selectedSlotId,
+      );
+    } catch (_) {
+      HapticDirector.instance.play(PetHapticPattern.decisionDeny);
+      const fallbackMsg = '还原原壁纸失败，请重试。';
+      if (mounted) {
+        setState(() {
+          _justAppliedViaShizuku = false;
+          _restoreFeedback = (ok: false, message: fallbackMsg);
+        });
+      }
+      return (
+        ok: false,
+        message: fallbackMsg,
+        slots: _status.slots,
+        selectedSlotId: _selectedSlotId,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      } else {
+        _busy = false;
+      }
+    }
+  }
+
   Future<void> _restoreBackup(SettingsViewData data) async {
     final slot = _selectedSlot;
-    if (_busy || slot == null || !slot.hasBackup) return;
-    setState(() {
-      _busy = true;
-      _lastExport = null;
-      _restoreFeedback = null;
-    });
-    final restorer =
-        data.onRestoreRearScreenSlot ?? NativeBridge.instance.restoreRearScreenSlot;
-    final res = await restorer(slot.slotId);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _justAppliedViaShizuku = false;
-      _restoreFeedback = (ok: res.ok, message: res.message);
-    });
-    HapticDirector.instance.play(
-      res.ok ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
-    );
-    if (res.ok) {
-      unawaited(_loadDeployStatus(silent: true));
-    }
+    if (_busy || slot == null || !slot.canRestore) return;
+    await _restoreSlotById(data, slot.slotId);
   }
 
   Future<void> _copyTargetPath() async {
@@ -244,35 +314,72 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     );
   }
 
-  ({String text, Color dotColor}) _statusLine() {
+  ({String text, String? countText, Color dotColor}) _statusLine() {
     switch (_status.shizukuState) {
       case 'ready':
         if (_status.slots.isEmpty) {
           return (
-            text: 'Shizuku 已就绪 · 需先生成 1 张系统 AI 壁纸',
+            text: 'Shizuku 已就绪 · 需先生成系统壁纸',
+            countText: null,
             dotColor: DirectionATokens.warmAmber,
           );
         }
         return (
-          text: 'Shizuku 已就绪 · 检测到 ${_status.slots.length} 个 AI 壁纸槽位',
+          text: 'Shizuku 已就绪',
+          countText: '共 ${_status.slots.length} 个',
           dotColor: DirectionATokens.warmAmber,
         );
       case 'unauthorized':
         return (
           text: 'Shizuku 运行中 · 待授权',
+          countText: null,
           dotColor: DirectionATokens.warmAmber,
         );
       case 'not_running':
         return (
           text: 'Shizuku 已安装 · 未启动',
+          countText: null,
           dotColor: DirectionATokens.mutedStone,
         );
       default:
         return (
-          text: '免 Root 导出模式（支持 Shizuku 一键写入）',
+          text: '手动导出模式',
+          countText: null,
           dotColor: DirectionATokens.mutedStone,
         );
     }
+  }
+
+  String _slotSummaryLabel(RearScreenSlotInfo slot) {
+    if (slot.needsRepair) return '需修复 · #${slot.shortLabel}';
+    if (slot.hasPocketPet) return '已写入 · #${slot.shortLabel}';
+    return '未写入 · #${slot.shortLabel}';
+  }
+
+  Future<void> _openSlotPickerSheet(SettingsViewData data) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Align(
+        alignment: Alignment.bottomCenter,
+        child: _SlotPickerSheet(
+          initialSlots: _status.slots,
+          initialSelectedSlotId: _selectedSlotId,
+          onSelectSlot: (slotId) {
+            if (mounted) {
+              setState(() {
+                _selectedSlotId = slotId;
+                _justAppliedViaShizuku = false;
+                _restoreFeedback = null;
+              });
+            }
+            Navigator.of(sheetContext).pop();
+          },
+          onRestoreSlot: (slotId) => _restoreSlotById(data, slotId),
+        ),
+      ),
+    );
   }
 
   Widget _buildPrimaryActionButton(SettingsViewData data) {
@@ -389,7 +496,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
           ),
           child: const Text('系统背屏设置', style: TextStyle(fontSize: 12)),
         ),
-        if (isShizukuMode && slot != null && slot.hasBackup)
+        if (isShizukuMode && slot != null && slot.canRestore)
           TextButton(
             key: const ValueKey('rear_restore_backup_button'),
             onPressed: _busy ? null : () => _restoreBackup(data),
@@ -771,6 +878,18 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                             ),
                           ),
                         ),
+                        if (statusLine.countText != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            statusLine.countText!,
+                            key: const ValueKey('rear_slot_count_badge'),
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: DirectionATokens.mutedStone,
+                            ),
+                          ),
+                        ],
                         IconButton(
                           key: const ValueKey('rear_status_refresh_button'),
                           onPressed:
@@ -791,28 +910,54 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                         ),
                       ],
                     ),
-                    if (_status.slots.length > 1) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
+                    if (_status.slots.length > 1 && activeSlot != null) ...[
+                      const SettingsDivider(height: 16),
+                      InkWell(
                         key: const ValueKey('rear_slot_selector'),
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          for (var i = 0; i < _status.slots.length; i++)
-                            _SlotChip(
-                              index: i + 1,
-                              slot: _status.slots[i],
-                              selected: activeSlot?.slotId ==
-                                  _status.slots[i].slotId,
-                              onTap: () {
-                                setState(() {
-                                  _selectedSlotId = _status.slots[i].slotId;
-                                  _justAppliedViaShizuku = false;
-                                  _restoreFeedback = null;
-                                });
-                              },
-                            ),
-                        ],
+                        borderRadius: BorderRadius.circular(12),
+                        onTap:
+                            _busy ? null : () => _openSlotPickerSheet(data),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              const Text(
+                                '写入位置',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: DirectionATokens.graphiteInk,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  _slotSummaryLabel(activeSlot),
+                                  textAlign: TextAlign.end,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: activeSlot.needsRepair
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: activeSlot.needsRepair
+                                        ? DirectionATokens.dangerCrimson
+                                        : (activeSlot.hasPocketPet
+                                            ? DirectionATokens.charcoalSub
+                                            : DirectionATokens.mutedStone),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 18,
+                                color: DirectionATokens.mutedStone,
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                     const SizedBox(height: 12),
@@ -834,47 +979,432 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
   }
 }
 
-class _SlotChip extends StatelessWidget {
-  const _SlotChip({
-    required this.index,
-    required this.slot,
-    required this.selected,
-    required this.onTap,
+/// 背屏壁纸槽位选择与旧槽位原地还原底部抽屉
+class _SlotPickerSheet extends StatefulWidget {
+  const _SlotPickerSheet({
+    required this.initialSlots,
+    required this.initialSelectedSlotId,
+    required this.onSelectSlot,
+    required this.onRestoreSlot,
   });
 
-  final int index;
-  final RearScreenSlotInfo slot;
-  final bool selected;
-  final VoidCallback onTap;
+  final List<RearScreenSlotInfo> initialSlots;
+  final String? initialSelectedSlotId;
+  final ValueChanged<String> onSelectSlot;
+  final Future<({
+    bool ok,
+    String message,
+    List<RearScreenSlotInfo> slots,
+    String? selectedSlotId,
+  })> Function(String slotId) onRestoreSlot;
+
+  @override
+  State<_SlotPickerSheet> createState() => _SlotPickerSheetState();
+}
+
+class _SlotPickerSheetState extends State<_SlotPickerSheet> {
+  late List<RearScreenSlotInfo> _slots;
+  String? _selectedSlotId;
+  String? _restoringSlotId;
+  ({bool ok, String message})? _feedback;
+  late bool _otherExpanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _slots = widget.initialSlots;
+    _selectedSlotId = _resolveSelected(_slots, widget.initialSelectedSlotId);
+    final patchedCount = _slots.where((s) => s.hasPocketPet).length;
+    final otherSlots = _slots.where((s) => !s.hasPocketPet);
+    _otherExpanded = patchedCount == 0 ||
+        otherSlots.length <= 3 ||
+        otherSlots.any((s) => s.slotId == _selectedSlotId);
+  }
+
+  String? _resolveSelected(
+    List<RearScreenSlotInfo> slots,
+    String? preferredId,
+  ) {
+    if (slots.isEmpty) return null;
+    if (preferredId != null && slots.any((s) => s.slotId == preferredId)) {
+      return preferredId;
+    }
+    for (final slot in slots) {
+      if (slot.hasPocketPet) return slot.slotId;
+    }
+    return slots.first.slotId;
+  }
+
+  Future<void> _handleRestore(String slotId) async {
+    if (_restoringSlotId != null) return;
+    setState(() {
+      _restoringSlotId = slotId;
+      _feedback = null;
+    });
+    try {
+      final res = await widget.onRestoreSlot(slotId);
+      if (!mounted) return;
+      final nextSlots = res.slots.isNotEmpty ? res.slots : _slots;
+      final nextSelected = _resolveSelected(
+        nextSlots,
+        res.selectedSlotId ?? _selectedSlotId,
+      );
+      final hasAnyPatched = nextSlots.any((s) => s.hasPocketPet);
+      setState(() {
+        _slots = nextSlots;
+        _selectedSlotId = nextSelected;
+        _feedback = (ok: res.ok, message: res.message);
+        if (!hasAnyPatched) {
+          _otherExpanded = true;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _feedback = (ok: false, message: '还原原壁纸失败，请重试。');
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _restoringSlotId = null);
+      }
+    }
+  }
+
+  Widget _buildSlotGroupCard(List<RearScreenSlotInfo> slots) {
+    return SettingsCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: Column(
+        children: [
+          for (var i = 0; i < slots.length; i++) ...[
+            if (i > 0) const SettingsDivider(height: 1),
+            _SlotPickerRow(
+              slot: slots[i],
+              selected: _selectedSlotId == slots[i].slotId,
+              isRestoring: _restoringSlotId == slots[i].slotId,
+              isAnyRestoring: _restoringSlotId != null,
+              onTap: () => widget.onSelectSlot(slots[i].slotId),
+              onRestore: () => _handleRestore(slots[i].slotId),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final suffix = slot.needsRepair
-        ? ' · 需修复'
-        : (slot.hasPocketPet ? ' · 当前' : '');
-    final label = '槽位$index (${slot.shortLabel})$suffix';
-    return ChoiceChip(
-      key: ValueKey('rear_slot_chip_${slot.slotId}'),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-          color: selected
-              ? Colors.white
-              : (slot.needsRepair
-                  ? DirectionATokens.dangerCrimson
-                  : DirectionATokens.charcoalSub),
+    final patchedSlots =
+        _slots.where((s) => s.hasPocketPet).toList(growable: false);
+    final otherSlots =
+        _slots.where((s) => !s.hasPocketPet).toList(growable: false);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.75;
+
+    return Container(
+      key: const ValueKey('rear_slot_picker_sheet'),
+      constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
+      decoration: const BoxDecoration(
+        color: DirectionATokens.canvasPorcelain,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: DirectionATokens.subtleLine,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '选择写入位置',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: DirectionATokens.graphiteInk,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          '将覆盖所选系统 AI 壁纸，首次写入前自动备份原壁纸',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: DirectionATokens.mutedStone,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('rear_slot_picker_close_button'),
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: DirectionATokens.mutedStone,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_feedback != null) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _feedback!.ok
+                              ? DirectionATokens.warmAmberSoft
+                              : DirectionATokens.dangerSoft,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          _feedback!.message,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _feedback!.ok
+                                ? DirectionATokens.graphiteInk
+                                : DirectionATokens.dangerCrimson,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (patchedSlots.isNotEmpty) ...[
+                      SettingsGroupHeader(
+                        '已写入 Pocket Pet（${patchedSlots.length}）',
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSlotGroupCard(patchedSlots),
+                    ],
+                    if (otherSlots.isNotEmpty) ...[
+                      if (patchedSlots.isNotEmpty) const SizedBox(height: 14),
+                      InkWell(
+                        key: const ValueKey('rear_other_slots_toggle'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () =>
+                            setState(() => _otherExpanded = !_otherExpanded),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SettingsGroupHeader(
+                                  '其他系统 AI 壁纸（${otherSlots.length}）',
+                                ),
+                              ),
+                              Icon(
+                                _otherExpanded
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                size: 18,
+                                color: DirectionATokens.mutedStone,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_otherExpanded) ...[
+                        const SizedBox(height: 6),
+                        _buildSlotGroupCard(otherSlots),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      selected: selected,
-      onSelected: (_) => onTap(),
-      selectedColor: DirectionATokens.graphiteInk,
-      backgroundColor: DirectionATokens.warmMist.withValues(alpha: 0.6),
-      side: BorderSide.none,
-      shape: const StadiumBorder(),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+}
+
+class _SlotPickerRow extends StatelessWidget {
+  const _SlotPickerRow({
+    required this.slot,
+    required this.selected,
+    required this.isRestoring,
+    required this.isAnyRestoring,
+    required this.onTap,
+    required this.onRestore,
+  });
+
+  final RearScreenSlotInfo slot;
+  final bool selected;
+  final bool isRestoring;
+  final bool isAnyRestoring;
+  final VoidCallback onTap;
+  final VoidCallback onRestore;
+
+  @override
+  Widget build(BuildContext context) {
+    final timeText = formatRearSlotTimestamp(slot.lastModifiedMs);
+    final details = <String>[
+      if (timeText.isNotEmpty) timeText,
+      if (slot.canRestore) '可还原',
+    ];
+    final subtitle = details.isNotEmpty
+        ? details.join(' · ')
+        : (slot.hasPocketPet ? '已写入' : '系统 AI 壁纸');
+
+    return InkWell(
+      key: ValueKey('rear_slot_item_${slot.slotId}'),
+      borderRadius: BorderRadius.circular(12),
+      onTap: isAnyRestoring ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected
+                    ? DirectionATokens.graphiteInk
+                    : Colors.transparent,
+                border: selected
+                    ? null
+                    : Border.all(
+                        color: DirectionATokens.subtleLine,
+                        width: 1.5,
+                      ),
+              ),
+              child: selected
+                  ? const Icon(
+                      Icons.check_rounded,
+                      size: 13,
+                      color: Colors.white,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '#${slot.shortLabel}',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: DirectionATokens.graphiteInk,
+                        ),
+                      ),
+                      if (slot.needsRepair)
+                        const _SlotBadge(
+                          label: '需修复',
+                          bgColor: DirectionATokens.dangerSoft,
+                          textColor: DirectionATokens.dangerCrimson,
+                        )
+                      else if (selected)
+                        const _SlotBadge(
+                          label: '当前目标',
+                          bgColor: DirectionATokens.warmAmberSoft,
+                          textColor: DirectionATokens.warmAmber,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: DirectionATokens.mutedStone,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (slot.canRestore) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                key: ValueKey('rear_slot_restore_${slot.slotId}'),
+                onPressed: isAnyRestoring ? null : onRestore,
+                style: TextButton.styleFrom(
+                  foregroundColor: DirectionATokens.charcoalSub,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  isRestoring ? '还原中…' : '还原',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SlotBadge extends StatelessWidget {
+  const _SlotBadge({
+    required this.label,
+    required this.bgColor,
+    required this.textColor,
+  });
+
+  final String label;
+  final Color bgColor;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: textColor,
+        ),
+      ),
     );
   }
 }

@@ -108,7 +108,7 @@ void main() {
           },
         ),
       );
-      expect(find.text('免 Root 导出模式（支持 Shizuku 一键写入）'), findsOneWidget);
+      expect(find.text('手动导出模式'), findsOneWidget);
       expect(find.text('导出背屏安装包'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('rear_export_bundle_button')),
@@ -206,7 +206,7 @@ void main() {
           },
         ),
       );
-      expect(find.text('Shizuku 已就绪 · 需先生成 1 张系统 AI 壁纸'), findsOneWidget);
+      expect(find.text('Shizuku 已就绪 · 需先生成系统壁纸'), findsOneWidget);
       expect(find.text('前往生成 AI 壁纸'), findsOneWidget);
       await tester.ensureVisible(
         find.byKey(const ValueKey('rear_primary_action_button')),
@@ -249,7 +249,10 @@ void main() {
           },
         ),
       );
-      expect(find.text('Shizuku 已就绪 · 检测到 1 个 AI 壁纸槽位'), findsOneWidget);
+      expect(find.text('Shizuku 已就绪'), findsOneWidget);
+      final countBadge = find.byKey(const ValueKey('rear_slot_count_badge'));
+      expect(countBadge, findsOneWidget);
+      expect(tester.widget<Text>(countBadge).data, '共 1 个');
       expect(find.text('一键写入背屏'), findsOneWidget);
       // 单槽位不显示多余选择器
       expect(find.byKey(const ValueKey('rear_slot_selector')), findsNothing);
@@ -366,21 +369,33 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(find.byKey(const ValueKey('rear_slot_selector')), findsOneWidget);
+      expect(find.text('未写入 · #slot1111'), findsOneWidget);
       // 初始选中 slot1111aaaa（无备份，不应出现还原按钮）
       expect(
         find.byKey(const ValueKey('rear_restore_backup_button')),
         findsNothing,
       );
 
-      // 切换到损坏但有备份的 slot2222bbbb
+      // 点击「写入位置」打开底部抽屉，再切换到损坏但有备份的 slot2222bbbb
       await tester.ensureVisible(
-        find.byKey(const ValueKey('rear_slot_chip_slot2222bbbb')),
+        find.byKey(const ValueKey('rear_slot_selector')),
       );
       await tester.tap(
-        find.byKey(const ValueKey('rear_slot_chip_slot2222bbbb')),
+        find.byKey(const ValueKey('rear_slot_selector')),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rear_slot_picker_sheet')), findsOneWidget);
 
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rear_slot_item_slot2222bbbb')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('rear_slot_item_slot2222bbbb')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('rear_slot_picker_sheet')), findsNothing);
+      expect(find.text('需修复 · #slot2222'), findsOneWidget);
       expect(find.text('修复并写入背屏'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('rear_restore_backup_button')),
@@ -598,6 +613,227 @@ void main() {
         );
         expect(tester.takeException(), isNull, reason: 'mode=${mode.wireValue}');
       }
+    });
+
+    testWidgets(
+        '11 槽位在 360dp 与 1.25x 大字号下主卡片保持单行收束，抽屉分组、折叠与原地还原正常',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 3.0; // 360 x 740 dp
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final slots = <RearScreenSlotInfo>[
+        RearScreenSlotInfo(
+          slotId: 'e007fd7c1111',
+          hasPocketPet: true,
+          healthy: true,
+          hasBackup: true,
+          lastModifiedMs: nowMs - 10 * 60 * 1000,
+        ),
+        RearScreenSlotInfo(
+          slotId: 'aefc0bb22222',
+          hasPocketPet: true,
+          healthy: true,
+          hasBackup: true,
+          lastModifiedMs: nowMs - 24 * 60 * 60 * 1000,
+        ),
+        RearScreenSlotInfo(
+          slotId: '7cfed53a3333',
+          hasPocketPet: true,
+          healthy: true,
+          hasBackup: false,
+          lastModifiedMs: nowMs - 3 * 24 * 60 * 60 * 1000,
+        ),
+        for (var i = 1; i <= 8; i++)
+          RearScreenSlotInfo(
+            slotId: 'other0${i}_123456',
+            hasPocketPet: false,
+            healthy: true,
+            hasBackup: false,
+            lastModifiedMs: nowMs - (i + 3) * 24 * 60 * 60 * 1000,
+          ),
+      ];
+
+      var currentStatus = RearScreenDeployStatus(
+        shizukuState: 'ready',
+        slots: slots,
+        defaultSlotId: 'e007fd7c1111',
+      );
+      String? restoredSlotId;
+
+      final baseData = buildViewData(
+        deployStatus: currentStatus,
+        onRestoreRearScreenSlot: (slotId) async {
+          restoredSlotId = slotId;
+          final updatedSlots = currentStatus.slots.map((s) {
+            if (s.slotId == slotId) {
+              // 模拟 Android 真机行为：还原后 .orig.zip 备份文件仍在，但包体已恢复健康原生壁纸
+              return RearScreenSlotInfo(
+                slotId: s.slotId,
+                hasPocketPet: false,
+                healthy: true,
+                hasBackup: true,
+                lastModifiedMs: nowMs,
+              );
+            }
+            return s;
+          }).toList(growable: false);
+          currentStatus = RearScreenDeployStatus(
+            shizukuState: 'ready',
+            slots: updatedSlots,
+            defaultSlotId: 'e007fd7c1111',
+          );
+          return (ok: true, message: '已还原原壁纸', errorCode: null);
+        },
+      );
+
+      final notifier = ValueNotifier<SettingsViewData>(
+        SettingsViewData(
+          snapshot: baseData.snapshot,
+          iosLiveActivityEnabled: false,
+          hapticsEnabled: false,
+          capabilities: baseData.capabilities,
+          notificationPreferences: baseData.notificationPreferences,
+          notificationPermission: baseData.notificationPermission,
+          scheduledNotifications: baseData.scheduledNotifications,
+          onUpdateNotificationPreferences:
+              baseData.onUpdateNotificationPreferences,
+          onUpdateCalibration: baseData.onUpdateCalibration,
+          onToggleIosLiveActivity: baseData.onToggleIosLiveActivity,
+          onToggleHaptics: baseData.onToggleHaptics,
+          onToggleMacBridge: baseData.onToggleMacBridge,
+          isActive: false,
+          onExportRearScreen: baseData.onExportRearScreen,
+          onLoadRearScreenStatus: () async => currentStatus,
+          onRestoreRearScreenSlot: baseData.onRestoreRearScreenSlot,
+        ),
+      );
+      addTearDown(notifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildDirectionATheme(),
+          home: Scaffold(
+            body: RearScreenSettingsPage(dataListenable: notifier),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+
+      // 主卡片顶部计数、单行写入位置与主按钮同在，无多余平铺胶囊
+      expect(find.text('Shizuku 已就绪'), findsOneWidget);
+      expect(find.text('共 11 个'), findsOneWidget);
+      expect(find.text('写入位置'), findsOneWidget);
+      expect(find.text('已写入 · #e007fd7c'), findsOneWidget);
+      expect(find.text('一键写入背屏'), findsOneWidget);
+      expect(find.textContaining('槽位1'), findsNothing);
+
+      // 打开底部抽屉
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rear_slot_selector')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('rear_slot_selector')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.byKey(const ValueKey('rear_slot_picker_sheet')), findsOneWidget);
+      expect(find.text('已写入 Pocket Pet（3）'), findsOneWidget);
+      expect(find.text('其他系统 AI 壁纸（8）'), findsOneWidget);
+      // 严禁多个槽位同时出现「当前」或「当前目标」
+      expect(find.text('当前目标'), findsOneWidget);
+      expect(find.textContaining('· 当前'), findsNothing);
+
+      // 其余 8 个系统壁纸默认折叠，点击后可展开
+      expect(
+        find.byKey(const ValueKey('rear_slot_item_other01_123456')),
+        findsNothing,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rear_other_slots_toggle')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('rear_other_slots_toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('rear_slot_item_other01_123456')),
+        findsOneWidget,
+      );
+
+      // 在抽屉内直接还原第 2 个已写入槽位
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rear_slot_restore_aefc0bb22222')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('rear_slot_restore_aefc0bb22222')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(restoredSlotId, 'aefc0bb22222');
+      expect(find.text('已写入 Pocket Pet（2）'), findsOneWidget);
+      expect(find.text('其他系统 AI 壁纸（9）'), findsOneWidget);
+      expect(find.text('已还原原壁纸'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('rear_slot_restore_aefc0bb22222')),
+        findsNothing,
+      );
+
+      // 选中一个未写入系统壁纸后自动关闭抽屉并同步主卡片摘要
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rear_slot_item_other01_123456')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('rear_slot_item_other01_123456')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('rear_slot_picker_sheet')), findsNothing);
+      expect(find.text('未写入 · #other01_'), findsOneWidget);
+    });
+  });
+
+  group('formatRearSlotTimestamp 时间格式化测试', () {
+    test('区分无效值、今天、昨天、同年与跨年日期', () {
+      final now = DateTime(2026, 12, 7, 11, 40);
+      expect(formatRearSlotTimestamp(0, now: now), '');
+      expect(formatRearSlotTimestamp(-100, now: now), '');
+      expect(
+        formatRearSlotTimestamp(
+          DateTime(2026, 12, 7, 9, 5).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '今天 09:05',
+      );
+      expect(
+        formatRearSlotTimestamp(
+          DateTime(2026, 12, 6, 21, 30).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '昨天 21:30',
+      );
+      expect(
+        formatRearSlotTimestamp(
+          DateTime(2026, 12, 4, 8, 9).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '12月4日 08:09',
+      );
+      expect(
+        formatRearSlotTimestamp(
+          DateTime(2025, 11, 28, 15, 20).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '2025/11/28',
+      );
     });
   });
 }

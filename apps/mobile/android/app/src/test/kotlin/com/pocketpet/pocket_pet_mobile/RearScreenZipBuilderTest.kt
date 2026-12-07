@@ -305,4 +305,48 @@ class RearScreenZipBuilderTest {
         assertFalse(RearScreenZipBuilder.isHealthyBaseZip(maliciousBytes))
         assertFalse(RearScreenZipBuilder.verifyPackagedZip(maliciousBytes).ok)
     }
+
+    @Test
+    fun hasPocketPetPayloadRejectsThirdPartyWebViewZipAndMatchesDevHotManifest() {
+        val baseEntries = unzipToMap(buildSimulatedOriginalSlotZip())
+        val thirdPartyOut = ByteArrayOutputStream()
+        ZipOutputStream(thirdPartyOut).use { zos ->
+            for ((name, bytes) in baseEntries) {
+                if (name == "manifest.xml" || name == "web/index.html") continue
+                zos.putNextEntry(ZipEntry(name))
+                if (bytes.isNotEmpty()) zos.write(bytes)
+                zos.closeEntry()
+            }
+            zos.putNextEntry(ZipEntry("manifest.xml"))
+            zos.write(
+                """<Widget version="2" frameRate="30"><WebView name="wv" uri="web/index.html"/></Widget>"""
+                    .toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("web/index.html"))
+            zos.write(
+                "<!doctype html><html><body>Third Party Clock</body></html>"
+                    .toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+        }
+        assertFalse(RearScreenZipBuilder.hasPocketPetPayload(thirdPartyOut.toByteArray()))
+
+        val devHotOut = ByteArrayOutputStream()
+        ZipOutputStream(devHotOut).use { zos ->
+            for ((name, bytes) in baseEntries) {
+                if (name == "manifest.xml") continue
+                zos.putNextEntry(ZipEntry(name))
+                if (bytes.isNotEmpty()) zos.write(bytes)
+                zos.closeEntry()
+            }
+            zos.putNextEntry(ZipEntry("manifest.xml"))
+            zos.write(
+                """<Widget version="2"><ContentProviderBinder uri="content://com.pocketpet.provider/state" /></Widget>"""
+                    .toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+        }
+        assertTrue(RearScreenZipBuilder.hasPocketPetPayload(devHotOut.toByteArray()))
+    }
 }

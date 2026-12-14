@@ -1,3 +1,4 @@
+import { DecisionGuard } from './stage/decisionGuard.js';
 import {
   DEFAULT_REAR_SCREEN_STYLE_MODE,
   REAR_SCREEN_PRESETS,
@@ -31,6 +32,7 @@ export {
 
 /** 桌面 1:1 调试模拟器桥接器：支持时间快进、机型切换、模拟事件注入与直连真实 Mac 桥接联调 */
 export class SimulatorBridge implements RearScreenBridge {
+  readonly confirmation = new DecisionGuard();
   readonly isMamlRuntime = false;
   private simulatedNowMs: number;
   private snapshot: PocketPetSnapshot;
@@ -118,25 +120,34 @@ export class SimulatorBridge implements RearScreenBridge {
   }
 
   getSnapshot(): PocketPetSnapshot {
-    return this.snapshot;
+    return settleState(this.snapshot, this.getNowMs());
   }
 
   getNowMs(): number {
-    return this.simulatedNowMs;
+    // 连接真实协同桥时，决策有效期随墙钟推进，离线演示仍使用手动时钟。
+    return this.liveClient.isConnected() ? Math.max(Date.now(), this.simulatedNowMs) : this.simulatedNowMs;
   }
 
   subscribe(listener: SnapshotListener): () => void {
     this.listeners.add(listener);
-    listener(this.snapshot, this.simulatedNowMs);
+    listener(this.getSnapshot(), this.getNowMs());
     return () => this.listeners.delete(listener);
   }
 
-  dispatch(action: PetAction): void {
+  dispatch(action: PetAction): boolean {
+    const now = this.getNowMs();
+    if (action.type === 'resolve_decision' &&
+        !this.confirmation.accept(this.getSnapshot().pendingDecisions[0], action.resolution, now)) {
+      this.emit();
+      return false;
+    }
     if (action.type === 'resolve_decision' && this.liveClient.isConnected()) {
       this.liveClient.sendResolution(action.resolution);
     }
-    this.snapshot = applyAction(this.snapshot, action, this.simulatedNowMs);
+    this.simulatedNowMs = now;
+    this.snapshot = applyAction(this.snapshot, action, now);
     this.emit();
+    return true;
   }
 
   triggerVoice(): void {
@@ -300,8 +311,10 @@ export class SimulatorBridge implements RearScreenBridge {
   }
 
   private emit(meta?: SnapshotMeta): void {
+    const projected = this.getSnapshot();
+    this.confirmation.secondsLeft(projected.pendingDecisions[0], this.getNowMs());
     for (const listener of this.listeners) {
-      listener(this.snapshot, this.simulatedNowMs, meta);
+      listener(projected, this.getNowMs(), meta);
     }
   }
 }

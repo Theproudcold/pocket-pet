@@ -65,9 +65,6 @@ export interface MountRearScreenOptions {
   onDismissVoice?: () => void;
 }
 
-/** 高危决策背屏两段错位二次确认有效窗口（秒，完全避开小米背屏长按切壁纸冲突） */
-const HIGH_RISK_ARM_WINDOW_SEC = 4;
-
 const STAGE_LABELS: Record<PetStage, string> = {
   egg: '暖釉瓷蛋',
   baby: '初生雏雀',
@@ -277,6 +274,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       window.clearInterval(highRiskArmTimer);
       highRiskArmTimer = null;
     }
+    bridge.confirmation.clear();
     ui.armedDecisionId = null;
     ui.armedSecondsLeft = 0;
     if (playCancelHaptic && wasArmed) {
@@ -284,20 +282,16 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     }
   }
 
-  function armHighRiskDecision(decisionId: string): void {
+  function armHighRiskDecision(decision: PendingDecision): void {
     clearHighRiskArmState(false);
-    ui.armedDecisionId = decisionId;
-    ui.armedSecondsLeft = HIGH_RISK_ARM_WINDOW_SEC;
+    bridge.confirmation.arm(decision, bridge.getNowMs());
+    ui.armedDecisionId = decision.decisionId;
     emitRearFx('hold_50');
-    render(bridge.getSnapshot(), bridge.getNowMs());
-
+    // 回调只负责刷新文案，休眠或卡顿均不会延长窗口。
     highRiskArmTimer = window.setInterval(() => {
-      ui.armedSecondsLeft -= 1;
-      if (ui.armedSecondsLeft <= 0) {
-        clearHighRiskArmState(false);
-      }
       render(bridge.getSnapshot(), bridge.getNowMs());
     }, 1000);
+    render(bridge.getSnapshot(), bridge.getNowMs());
   }
 
   /** 统一 AOD 息屏切换入口（真机 __setAod 与桌面模拟器共用，保证清理高危态与 ±6px 烧屏偏移行为一致） */
@@ -682,8 +676,9 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     if (!activeDecision) {
       ui.decisionOpen = false;
       clearHighRiskArmState(false);
-    } else if (ui.armedDecisionId && ui.armedDecisionId !== activeDecision.decisionId) {
-      clearHighRiskArmState(false);
+    } else if (ui.armedDecisionId) {
+      ui.armedSecondsLeft = bridge.confirmation.secondsLeft(activeDecision, nowMs);
+      if (!ui.armedSecondsLeft) clearHighRiskArmState();
     }
     latestRenderedSnapshot = snapshot;
     latestActiveDecision = activeDecision;
@@ -1258,36 +1253,61 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     activeDecision?: PendingDecision,
   ): void {
     const act = btn.dataset.act;
+    if (document.hidden || ui.editMode || ui.aodMode) {
+      clearHighRiskArmState();
+      return;
+    }
     switch (act) {
-      case 'arm-high-risk':
-        if (activeDecision && activeDecision.riskLevel === 'high') {
-          armHighRiskDecision(activeDecision.decisionId);
-        }
-        break;
       case 'disarm-high-risk':
         clearHighRiskArmState(true);
         render(bridge.getSnapshot(), bridge.getNowMs());
         break;
+      case 'arm-high-risk':
       case 'confirm-high-risk':
-        if (
-          activeDecision &&
-          activeDecision.riskLevel === 'high' &&
-          ui.armedDecisionId === activeDecision.decisionId
-        ) {
-          clearHighRiskArmState(false);
-          ui.decisionOpen = false;
-          bridge.dispatch({
-            type: 'resolve_decision',
-            resolution: {
-              decisionId: activeDecision.decisionId,
-              outcome: 'approved',
-              resolvedFrom: 'rearscreen',
-              resolvedAt: bridge.getNowMs(),
-            },
-          });
-          emitRearFx('hold_confirm', '已锁定批准');
+      case 'approve-decision':
+      case 'deny-decision':
+      case 'defer-decision':
+      case 'select-option': {
+        const current = bridge.getSnapshot().pendingDecisions[0];
+        if (!ui.decisionOpen || !current || !activeDecision ||
+            current.decisionId !== activeDecision.decisionId ||
+            current.riskLevel !== activeDecision.riskLevel ||
+            current.createdAt !== activeDecision.createdAt ||
+            current.expiresAt !== activeDecision.expiresAt ||
+            (act === 'confirm-high-risk' && current.riskLevel !== 'high') ||
+            (act === 'approve-decision' && current.riskLevel === 'high')) {
+          clearHighRiskArmState();
+          render(bridge.getSnapshot(), bridge.getNowMs());
+          break;
+        }
+        if (act === 'arm-high-risk') {
+          armHighRiskDecision(current);
+          break;
+        }
+        const outcome = act === 'deny-decision' ? 'denied' :
+          act === 'defer-decision' ? 'deferred' : act === 'select-option' ? 'selected' : 'approved';
+        ui.decisionOpen = false;
+        const sent = bridge.dispatch({
+          type: 'resolve_decision',
+          resolution: {
+            decisionId: current.decisionId, outcome,
+            ...(outcome === 'selected' ? { selectedOptionId: btn.dataset.optionId } : {}),
+            resolvedFrom: 'rearscreen', resolvedAt: bridge.getNowMs(),
+          },
+        });
+        clearHighRiskArmState();
+        if (!sent) {
+          ui.decisionOpen = true;
+          render(bridge.getSnapshot(), bridge.getNowMs());
+        } else if (act === 'confirm-high-risk') {
+          emitRearFx('hold_confirm', '批准已提交');
+        } else if (act === 'approve-decision') {
+          emitRearFx('coin_drop', '+20 金币');
+        } else if (act === 'deny-decision') {
+          emitRearFx('decision_deny');
         }
         break;
+      }
       case 'feed':
         setTemporaryFace('chomp', 1100);
         bridge.dispatch({ type: 'feed' });
@@ -1340,65 +1360,6 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         ui.decisionOpen = true;
         ui.dockOpen = false;
         render(bridge.getSnapshot(), bridge.getNowMs());
-        break;
-      case 'approve-decision':
-        if (activeDecision) {
-          ui.decisionOpen = false;
-          bridge.dispatch({
-            type: 'resolve_decision',
-            resolution: {
-              decisionId: activeDecision.decisionId,
-              outcome: 'approved',
-              resolvedFrom: 'rearscreen',
-              resolvedAt: bridge.getNowMs(),
-            },
-          });
-          emitRearFx('coin_drop', '+20 金币');
-        }
-        break;
-      case 'deny-decision':
-        if (activeDecision) {
-          ui.decisionOpen = false;
-          bridge.dispatch({
-            type: 'resolve_decision',
-            resolution: {
-              decisionId: activeDecision.decisionId,
-              outcome: 'denied',
-              resolvedFrom: 'rearscreen',
-              resolvedAt: bridge.getNowMs(),
-            },
-          });
-          emitRearFx('decision_deny');
-        }
-        break;
-      case 'defer-decision':
-        if (activeDecision) {
-          ui.decisionOpen = false;
-          bridge.dispatch({
-            type: 'resolve_decision',
-            resolution: {
-              decisionId: activeDecision.decisionId,
-              outcome: 'deferred',
-              resolvedFrom: 'rearscreen',
-              resolvedAt: bridge.getNowMs(),
-            },
-          });
-        }
-        break;
-      case 'select-option':
-        if (activeDecision) {
-          ui.decisionOpen = false;
-          bridge.dispatch({
-            type: 'resolve_decision',
-            resolution: {
-              decisionId: activeDecision.decisionId,
-              outcome: 'selected',
-              selectedOptionId: btn.dataset.optionId,
-              resolvedFrom: 'rearscreen',
-              resolvedAt: bridge.getNowMs(),
-            },
-          });
-        }
         break;
     }
   }
@@ -1534,6 +1495,11 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       );
     }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearHighRiskArmState();
+    else render(bridge.getSnapshot(), bridge.getNowMs());
+  });
 
   bridge.subscribe((snapshot, nowMs, meta) => {
     const prev = prevRenderedSnapshot;

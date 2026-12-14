@@ -9,6 +9,7 @@ interface GoldenCase {
   nowMs: number;
   initialState: PocketPetSnapshot;
   actions?: PetAction[];
+  steps?: { deltaMs: number; repeat?: number; action?: PetAction; checkpoint?: boolean }[];
   expected: {
     stats?: Partial<PocketPetSnapshot['stats']>;
     pet?: Partial<PocketPetSnapshot['pet']>;
@@ -32,6 +33,26 @@ describe('packages/engine 离线时间戳状态机（Golden Tests）', () => {
         for (const action of testCase.actions) {
           current = applyAction(current, action, testCase.nowMs);
         }
+      }
+
+      if (testCase.steps) {
+        // 仅在真实互动时结算的时间线，与每次查看都存档再加载的时间线须完全相等。
+        let whole = current;
+        let clock = testCase.nowMs;
+        for (const step of testCase.steps) {
+          for (let i = 0; i < (step.repeat ?? 1); i++) {
+            clock += step.deltaMs;
+            current = settleState(current, clock);
+            if (step.action) {
+              current = applyAction(current, step.action, clock);
+              whole = applyAction(whole, step.action, clock);
+            } else if (step.checkpoint) {
+              whole = settleState(whole, clock);
+            }
+            current = JSON.parse(JSON.stringify(current)) as PocketPetSnapshot;
+          }
+        }
+        expect(current).toEqual(JSON.parse(JSON.stringify(settleState(whole, clock))));
       }
 
       if (testCase.expected.stats) {

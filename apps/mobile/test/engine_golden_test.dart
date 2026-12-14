@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocket_pet_mobile/engine/pet_engine.dart';
 import 'package:pocket_pet_mobile/protocol/models.dart';
+import 'package:pocket_pet_mobile/storage/pet_backup_codec.dart';
 
 void main() {
   group('Dart 离线时间戳状态机与 packages/protocol Golden Tests 跨语言一致校验', () {
@@ -29,6 +30,33 @@ void main() {
             final action = PetAction.fromJson(rawAction as Map<String, dynamic>);
             current = applyAction(current, action, nowMs);
           }
+        }
+
+        final steps = testCase['steps'] as List<dynamic>?;
+        if (steps != null) {
+          // 每次读档都经历 JSON 往返，整段对照只在互动和指定检查点结算。
+          var whole = current;
+          var clock = nowMs;
+          for (final step in steps.cast<Map<String, dynamic>>()) {
+            for (var i = 0; i < (step['repeat'] as int? ?? 1); i++) {
+              clock += step['deltaMs'] as int;
+              current = settleState(current, clock);
+              if (step['action'] != null) {
+                final action = PetAction.fromJson(
+                  step['action'] as Map<String, dynamic>,
+                );
+                current = applyAction(current, action, clock);
+                whole = applyAction(whole, action, clock);
+              } else if (step['checkpoint'] == true) {
+                whole = settleState(whole, clock);
+              }
+              current = PocketPetSnapshot.fromJson(
+                jsonDecode(jsonEncode(current.toJson()))
+                    as Map<String, dynamic>,
+              );
+            }
+          }
+          expect(current.toJson(), settleState(whole, clock).toJson());
         }
 
         final expected = testCase['expected'] as Map<String, dynamic>;
@@ -186,6 +214,28 @@ void main() {
         }
       });
     }
+
+    test('备份及合并只继承主时间线的结算进度，余量单独变化也影响同步键', () {
+      const t = 1700000000000;
+      final base = createInitialSnapshot(t);
+      final earlier = settleState(base, t + 120000);
+      final latest = settleState(base, t + 300000);
+      final backup = PetBackupCodec.encode(
+        snapshot: latest,
+        exportedAtMs: t + 300000,
+      );
+      final restored = PetBackupCodec.decode(
+        backup,
+        settleAtMs: t + 300000,
+      ).snapshot;
+      final merged = mergeRemoteSnapshot(earlier, restored);
+      expect(merged.events.toJson(), latest.events.toJson());
+      final reset = latest.copyWith(
+        events: base.events.copyWith(lastTickAt: t + 300000),
+      );
+      expect(canonicalPetSyncKey(reset), isNot(canonicalPetSyncKey(latest)));
+      expect(settleState(merged, t + 14400000).stats.hunger, 66);
+    });
 
     test('canonicalPetSyncKey 忽略本地设备态字段且保持稳定', () {
       final base = createInitialSnapshot(1700000000000);

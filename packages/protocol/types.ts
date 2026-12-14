@@ -532,6 +532,8 @@ export interface PetActivity {
   label?: string;
   startedAt: number;
   endsAt: number;
+  /** 日程开始时的元气倍率，旧档在首次推进时补齐。 */
+  expPercent?: number;
 }
 
 /** 随机微事件与离线结算游标 */
@@ -539,6 +541,13 @@ export interface PetEvents {
   poopCount: number;
   coinDrop: number;
   lastTickAt: number;
+  /** 四小时掉落周期内已过的整毫秒，兼作整小时计数游标。 */
+  cycleMs?: number;
+  /** 各维度已累计但未体现在整数读数中的衰减，单位为 1/7,200,000 点。旧档缺省为零。 */
+  hungerRemainder?: number;
+  hygieneRemainder?: number;
+  moodRemainder?: number;
+  healthRemainder?: number;
 }
 
 /** 道具背包 */

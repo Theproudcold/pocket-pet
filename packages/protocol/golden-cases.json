@@ -1678,7 +1678,7 @@
         },
         "stats": {
           "hunger": 55,
-          "hygiene": 72,
+          "hygiene": 70,
           "mood": 76,
           "health": 95,
           "isSick": false
@@ -2645,6 +2645,791 @@
           "travelStamps": 0,
           "ownedCoasters": ["celadon_mat", "kintsugi_disc"],
           "equippedCoaster": "celadon_mat"
+        }
+      }
+    },
+    {
+      "name": "offline_four_hours_frequent_reads",
+      "description": "旧档每五分钟存取一次，四小时与整段结算一致",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "repeat": 48
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 66,
+          "hygiene": 80,
+          "mood": 80,
+          "health": 96,
+          "isSick": false
+        },
+        "events": {
+          "poopCount": 1,
+          "coinDrop": 10,
+          "lastTickAt": 1700014400000
+        },
+        "pet": {
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "offline_drop_last_ms",
+      "description": "四小时最后一毫秒同时结算便便、金币和整小时",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 14399999,
+          "repeat": 1
+        },
+        {
+          "deltaMs": 1,
+          "repeat": 1
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 66,
+          "hygiene": 80,
+          "mood": 80,
+          "health": 96,
+          "isSick": false
+        },
+        "events": {
+          "poopCount": 1,
+          "coinDrop": 10,
+          "lastTickAt": 1700014400000
+        },
+        "pet": {
+          "growthTraits": {
+            "careCount": 0,
+            "workCount": 0,
+            "idleHours": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "offline_fractional_carry",
+      "description": "四舍五入保留正负余量，回拨不移动游标",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 120000,
+          "repeat": 3
+        },
+        {
+          "deltaMs": 1,
+          "checkpoint": true
+        },
+        {
+          "deltaMs": -60000,
+          "repeat": 1
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 85,
+          "hygiene": 92
+        },
+        "events": {
+          "lastTickAt": 1700000360001,
+          "cycleMs": 360001,
+          "hungerRemainder": -3599990,
+          "hygieneRemainder": 2160006,
+          "moodRemainder": 1440004
+        }
+      }
+    },
+    {
+      "name": "offline_interrupted_by_feed",
+      "description": "途中喂食达到上限，保留微事件进度和其他属性余量",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "repeat": 23
+        },
+        {
+          "deltaMs": 300000,
+          "repeat": 1,
+          "action": {
+            "type": "feed"
+          }
+        },
+        {
+          "deltaMs": 300000,
+          "repeat": 24
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 90,
+          "hygiene": 80,
+          "mood": 85
+        },
+        "inventory": {
+          "food": 5
+        },
+        "events": {
+          "poopCount": 1,
+          "coinDrop": 10,
+          "lastTickAt": 1700014400000
+        }
+      }
+    },
+    {
+      "name": "offline_interrupted_by_clean",
+      "description": "第 4 小时起加速，第 5 小时清理后恢复基础速率",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "repeat": 59
+        },
+        {
+          "deltaMs": 300000,
+          "repeat": 1,
+          "action": {
+            "type": "clean"
+          }
+        },
+        {
+          "deltaMs": 300000,
+          "repeat": 12
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 56,
+          "hygiene": 97,
+          "mood": 84
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 10,
+          "cycleMs": 7200000
+        }
+      }
+    },
+    {
+      "name": "offline_neglect_boundary",
+      "description": "只在饱食度降至 25 之后累计虚弱时长",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 30,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "repeat": 24
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 20,
+          "hygiene": 86,
+          "health": 93
+        },
+        "events": {
+          "healthRemainder": -1800005
+        }
+      }
+    },
+    {
+      "name": "offline_activity_across_week",
+      "description": "周日完成日程，跨周读取不挪动奖励归属或改变元气倍率",
+      "nowMs": 1797166800000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "working",
+          "startedAt": 1797166800000,
+          "endsAt": 1797174000000
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1797166800000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "repeat": 60
+        }
+      ],
+      "expected": {
+        "activityType": "idle",
+        "pet": {
+          "weeklyWorkCount": 1
+        },
+        "stats": {
+          "hunger": 61,
+          "hygiene": 76
+        }
+      }
+    },
+    {
+      "name": "offline_caps",
+      "description": "连续掉落封顶与超长离线保护，后续查看无额外收益",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 86,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 3600000,
+          "repeat": 96
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 0,
+          "hygiene": 0,
+          "mood": 10,
+          "health": 15,
+          "isSick": true
+        },
+        "events": {
+          "poopCount": 3,
+          "coinDrop": 50
+        }
+      }
+    },
+    {
+      "name": "offline_refill_at_cap",
+      "description": "饱食读数仍是 100 时喂食也会补满余量，不重置清洁进度",
+      "nowMs": 1700000000000,
+      "initialState": {
+        "schemaVersion": 1,
+        "pet": {
+          "name": "糯米",
+          "species": "origin",
+          "stage": "baby",
+          "level": 2,
+          "exp": 140,
+          "coins": 120,
+          "skinId": "default"
+        },
+        "stats": {
+          "hunger": 100,
+          "hygiene": 92,
+          "mood": 88,
+          "health": 96,
+          "isSick": false
+        },
+        "expression": "happy",
+        "activity": {
+          "type": "idle",
+          "startedAt": 0,
+          "endsAt": 0
+        },
+        "events": {
+          "poopCount": 0,
+          "coinDrop": 0,
+          "lastTickAt": 1700000000000
+        },
+        "inventory": {
+          "food": 6,
+          "snack": 3,
+          "medicine": 2
+        },
+        "agentBridge": {
+          "connected": false,
+          "activeCount": 0,
+          "earnedCoinsThisSession": 0,
+          "updatedAt": 1700000000000
+        },
+        "pendingDecisions": [],
+        "voice": {
+          "status": "idle",
+          "route": "phone_mic",
+          "silentSubtitleOnly": true,
+          "updatedAt": 1700000000000
+        },
+        "calibration": {
+          "preset": "mi17pro",
+          "canvasWidth": 904,
+          "canvasHeight": 572,
+          "cutoutWidth": 282,
+          "cornerRadius": 92,
+          "offsetX": 0,
+          "offsetY": 0,
+          "aodEnabled": true
+        }
+      },
+      "steps": [
+        {
+          "deltaMs": 300000,
+          "action": {
+            "type": "feed"
+          }
+        },
+        {
+          "deltaMs": 300000
+        }
+      ],
+      "expected": {
+        "stats": {
+          "hunger": 100,
+          "hygiene": 92
+        },
+        "events": {
+          "hungerRemainder": 3000000,
+          "hygieneRemainder": 3600000
         }
       }
     }

@@ -5,6 +5,7 @@ import {
   canonicalPetSyncKey,
   createInitialSnapshot,
   mergeRemoteSnapshot,
+  settleState,
 } from '../src/index.js';
 
 interface MergeGoldenCase {
@@ -75,6 +76,17 @@ describe('packages/engine 跨端快照语义合并（Golden Tests）', () => {
       }
     });
   }
+
+  it('离线进度只继承主时间线，单独变化也影响同步键', () => {
+    const base = createInitialSnapshot(1_700_000_000_000);
+    const earlier = settleState(base, base.events.lastTickAt + 120000);
+    const latest = settleState(base, base.events.lastTickAt + 300000);
+    const merged = mergeRemoteSnapshot(earlier, latest);
+    expect(merged.events).toEqual(latest.events);
+    const reset = { ...latest, events: { ...base.events, lastTickAt: latest.events.lastTickAt } };
+    expect(canonicalPetSyncKey(reset)).not.toEqual(canonicalPetSyncKey(latest));
+    expect(settleState(merged, base.events.lastTickAt + 14400000).stats.hunger).toBe(66);
+  });
 
   it('canonicalPetSyncKey 仅追踪宠物存档语义，忽略设备本地字段变化', () => {
     const base = createInitialSnapshot(1_700_000_000_000);

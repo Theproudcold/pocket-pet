@@ -228,17 +228,9 @@ PocketPetSnapshot mergeRemoteSnapshot(
       isSick: primary.stats.isSick,
     ),
     expression: primary.expression,
-    activity: PetActivity(
-      type: primary.activity.type,
-      label: primary.activity.label,
-      startedAt: primary.activity.startedAt,
-      endsAt: primary.activity.endsAt,
-    ),
-    events: PetEvents(
-      poopCount: primary.events.poopCount,
-      coinDrop: primary.events.coinDrop,
-      lastTickAt: primary.events.lastTickAt,
-    ),
+    // 不可变日程和结算余量必须整体沿用同一条主时间线。
+    activity: primary.activity,
+    events: primary.events,
     inventory: PetInventory(
       food: primary.inventory.food,
       snack: primary.inventory.snack,
@@ -312,12 +304,9 @@ String canonicalPetSyncKey(PocketPetSnapshot snapshot) {
       'label': snapshot.activity.label,
       'startedAt': snapshot.activity.startedAt,
       'endsAt': snapshot.activity.endsAt,
+      'expPercent': ?snapshot.activity.expPercent,
     },
-    'events': {
-      'poopCount': snapshot.events.poopCount,
-      'coinDrop': snapshot.events.coinDrop,
-      'lastTickAt': snapshot.events.lastTickAt,
-    },
+    'events': snapshot.events.toJson(),
     'inventory': {
       'food': snapshot.inventory.food,
       'snack': snapshot.inventory.snack,

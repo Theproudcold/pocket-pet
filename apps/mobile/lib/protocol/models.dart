@@ -805,26 +805,31 @@ class PetActivity {
     this.label,
     required this.startedAt,
     required this.endsAt,
+    this.expPercent,
   });
 
   final PetActivityType type;
   final String? label;
   final int startedAt;
   final int endsAt;
+  /// 日程开始时锁定的元气倍率，兼容旧档缺省值。
+  final int? expPercent;
 
   factory PetActivity.fromJson(Map<String, dynamic> json) => PetActivity(
-        type: PetActivityType.fromWire(json['type'] as String),
-        label: json['label'] as String?,
-        startedAt: (json['startedAt'] as num).toInt(),
-        endsAt: (json['endsAt'] as num).toInt(),
-      );
+    type: PetActivityType.fromWire(json['type'] as String),
+    label: json['label'] as String?,
+    startedAt: (json['startedAt'] as num).toInt(),
+    endsAt: (json['endsAt'] as num).toInt(),
+    expPercent: (json['expPercent'] as num?)?.toInt(),
+  );
 
   Map<String, dynamic> toJson() => {
-        'type': type.wireValue,
-        if (label != null) 'label': label,
-        'startedAt': startedAt,
-        'endsAt': endsAt,
-      };
+    'type': type.wireValue,
+    if (label != null) 'label': label,
+    'startedAt': startedAt,
+    'endsAt': endsAt,
+    'expPercent': ?expPercent,
+  };
 }
 
 class PetEvents {
@@ -832,30 +837,65 @@ class PetEvents {
     required this.poopCount,
     required this.coinDrop,
     required this.lastTickAt,
+    this.cycleMs = 0,
+    this.hungerRemainder = 0,
+    this.hygieneRemainder = 0,
+    this.moodRemainder = 0,
+    this.healthRemainder = 0,
   });
 
   final int poopCount;
   final int coinDrop;
   final int lastTickAt;
 
-  PetEvents copyWith({int? poopCount, int? coinDrop, int? lastTickAt}) =>
-      PetEvents(
-        poopCount: poopCount ?? this.poopCount,
-        coinDrop: coinDrop ?? this.coinDrop,
-        lastTickAt: lastTickAt ?? this.lastTickAt,
-      );
+  /// 周期内毫秒数和四维有符号衰减余量，后者单位为 1/7,200,000 点。
+  final int cycleMs;
+  final int hungerRemainder;
+  final int hygieneRemainder;
+  final int moodRemainder;
+  final int healthRemainder;
+
+  PetEvents copyWith({
+    int? poopCount,
+    int? coinDrop,
+    int? lastTickAt,
+    int? cycleMs,
+    int? hungerRemainder,
+    int? hygieneRemainder,
+    int? moodRemainder,
+    int? healthRemainder,
+  }) => PetEvents(
+    poopCount: poopCount ?? this.poopCount,
+    coinDrop: coinDrop ?? this.coinDrop,
+    lastTickAt: lastTickAt ?? this.lastTickAt,
+    cycleMs: cycleMs ?? this.cycleMs,
+    hungerRemainder: hungerRemainder ?? this.hungerRemainder,
+    hygieneRemainder: hygieneRemainder ?? this.hygieneRemainder,
+    moodRemainder: moodRemainder ?? this.moodRemainder,
+    healthRemainder: healthRemainder ?? this.healthRemainder,
+  );
 
   factory PetEvents.fromJson(Map<String, dynamic> json) => PetEvents(
-        poopCount: (json['poopCount'] as num).toInt(),
-        coinDrop: (json['coinDrop'] as num).toInt(),
-        lastTickAt: (json['lastTickAt'] as num).toInt(),
-      );
+    poopCount: (json['poopCount'] as num).toInt(),
+    coinDrop: (json['coinDrop'] as num).toInt(),
+    lastTickAt: (json['lastTickAt'] as num).toInt(),
+    cycleMs: (json['cycleMs'] as num?)?.toInt() ?? 0,
+    hungerRemainder: (json['hungerRemainder'] as num?)?.toInt() ?? 0,
+    hygieneRemainder: (json['hygieneRemainder'] as num?)?.toInt() ?? 0,
+    moodRemainder: (json['moodRemainder'] as num?)?.toInt() ?? 0,
+    healthRemainder: (json['healthRemainder'] as num?)?.toInt() ?? 0,
+  );
 
   Map<String, dynamic> toJson() => {
-        'poopCount': poopCount,
-        'coinDrop': coinDrop,
-        'lastTickAt': lastTickAt,
-      };
+    'poopCount': poopCount,
+    'coinDrop': coinDrop,
+    'lastTickAt': lastTickAt,
+    if (cycleMs != 0) 'cycleMs': cycleMs,
+    if (hungerRemainder != 0) 'hungerRemainder': hungerRemainder,
+    if (hygieneRemainder != 0) 'hygieneRemainder': hygieneRemainder,
+    if (moodRemainder != 0) 'moodRemainder': moodRemainder,
+    if (healthRemainder != 0) 'healthRemainder': healthRemainder,
+  };
 }
 
 class PetInventory {

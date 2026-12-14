@@ -54,28 +54,27 @@ class PetFileStore {
 
   Future<Map<String, dynamic>?> readJsonMap() async {
     final targetPath = resolveFilePath();
-    if (targetPath == null) return null;
-    final file = File(targetPath);
+    if (targetPath == null) throw const FileSystemException('无法定位存档');
     try {
-      if (!await file.exists()) return null;
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return null;
+      final raw = await File(targetPath).readAsString();
       final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) {
-        return decoded.map((k, v) => MapEntry(k.toString(), v));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('桌面存档根节点无效');
       }
-      return null;
-    } catch (err) {
-      // 文件损坏或不可读时不阻断启动，上层回落默认状态
-      AppLogger.instance.warn('storage', '读取桌面存档 JSON 失败', error: err);
-      return null;
+      return decoded;
+    } on PathNotFoundException {
+      // 仅真正缺失时允许建档，损坏的符号链接也要保留。
+      if (await FileSystemEntity.type(targetPath, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        return null;
+      }
+      rethrow;
     }
   }
 
   Future<void> writeJsonMap(Map<String, dynamic> data) async {
     final targetPath = resolveFilePath();
-    if (targetPath == null) return;
+    if (targetPath == null) throw const FileSystemException('无法定位存档');
     final targetFile = File(targetPath);
     final tmpFile = File('$targetPath.tmp');
     try {
@@ -93,6 +92,7 @@ class PetFileStore {
       } catch (_) {
         // 忽略清理失败
       }
+      rethrow;
     }
   }
 }

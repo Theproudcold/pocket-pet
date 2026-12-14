@@ -117,38 +117,7 @@ class PocketPetDatabaseHelper(context: Context) :
             put("created_at", createdAt)
             put("consumed", 0)
         }
-        return db.insert("pending_rearscreen_actions", null, values)
-    }
-
-    fun drainPendingActions(): List<Map<String, Any>> {
-        val db = writableDatabase
-        ensureTables(db)
-        val records = mutableListOf<Map<String, Any>>()
-        db.beginTransaction()
-        try {
-            db.rawQuery(
-                "SELECT id, action_type, payload_json, created_at FROM pending_rearscreen_actions WHERE consumed = 0 ORDER BY id ASC",
-                null
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    records.add(
-                        mapOf(
-                            "id" to cursor.getLong(0),
-                            "actionType" to cursor.getString(1),
-                            "payloadJson" to cursor.getString(2),
-                            "createdAt" to cursor.getLong(3)
-                        )
-                    )
-                }
-            }
-            if (records.isNotEmpty()) {
-                db.execSQL("UPDATE pending_rearscreen_actions SET consumed = 1 WHERE consumed = 0")
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        return records
+        return db.insertOrThrow("pending_rearscreen_actions", null, values)
     }
 
     /** 零 Flutter Engine 唤醒直读小米手环精简快照 JSON（≤ 1.2 KB） */

@@ -17,6 +17,9 @@ part 'mac_bridge/mac_bridge_runtime_api.dart';
 part 'mac_bridge/mac_bridge_setup_api.dart';
 part 'mac_bridge/mac_bridge_ws_protocol.dart';
 
+/// 副屏回执只有收到服务端确认才可从待回传队列移除。
+enum RearDelivery { confirmed, invalid, retry }
+
 /// 协同桥接客户端基础状态与公共传输辅助基类（供各协议域 mixin 共享访问）
 abstract class _MacBridgeClientBase {
   _MacBridgeClientBase({

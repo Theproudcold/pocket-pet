@@ -128,9 +128,21 @@ class BandPacketProcessor(
             return handleResolveDecision(actionObj, msgId)
         }
 
-        val normalizedPayload = normalizeCareOrVoiceAction(actionType, actionObj)
+        return dispatchAndAcknowledge(msgId, actionType, normalizeCareOrVoiceAction(actionType, actionObj))
+    }
+
+    /** 入队成功后才记录去重标记，临时存储故障允许用原消息 ID 重试。 */
+    private fun dispatchAndAcknowledge(msgId: String, type: String, payload: JSONObject): Boolean {
+        val rowId = try {
+            dispatchAction(type, payload.toString())
+        } catch (_: Exception) {
+            -1L
+        }
+        if (rowId < 0) {
+            sendAck(refId = msgId, ok = false, code = "ENQUEUE_FAILED", msg = "写入失败，请重试")
+            return false
+        }
         recordSeenMessage(msgId)
-        dispatchAction(actionType, normalizedPayload.toString())
         sendAck(refId = msgId, ok = true, code = "ACCEPTED")
         return true
     }
@@ -161,7 +173,7 @@ class BandPacketProcessor(
                 return false
             }
             // 客户端硬防线：极高危任务禁止手环直接批准
-            if (decisionMeta.riskLevel == "critical" && outcome == "approved") {
+            if (decisionMeta.riskLevel == "critical" && (outcome == "approved" || outcome == "selected")) {
                 sendAck(
                     refId = msgId,
                     ok = false,
@@ -186,10 +198,7 @@ class BandPacketProcessor(
             put("resolution", sanitizedResolution)
         }
 
-        recordSeenMessage(msgId)
-        dispatchAction("resolve_decision", sanitizedAction.toString())
-        sendAck(refId = msgId, ok = true, code = "ACCEPTED")
-        return true
+        return dispatchAndAcknowledge(msgId, "resolve_decision", sanitizedAction)
     }
 
     private fun normalizeCareOrVoiceAction(actionType: String, actionObj: JSONObject): JSONObject {

@@ -42,13 +42,13 @@ import {
 import {
   ACTION_EFFECTS,
   ACTIVITY_REWARDS,
-  DECAY_RATES_PER_HOUR,
-  EVENT_RULES,
   EVOLUTION_RULES,
   STAGE_LEVEL_THRESHOLDS,
   STAT_THRESHOLDS,
   TAP_COMBO_MILESTONE_COINS,
 } from './constants.js';
+
+import { advanceOffline, afterCare } from './offlineProgress.js';
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
@@ -312,8 +312,11 @@ export function resolveExpMultiplierPercent(stats: PetStats): number {
 
 /** 按元气状态倍率换算实际经验（纯整数四舍五入，TS 与 Dart 100% 数值一致） */
 export function scaleExpByStats(baseExp: number, stats: PetStats): number {
+  return scaleExp(baseExp, resolveExpMultiplierPercent(stats));
+}
+
+function scaleExp(baseExp: number, pct: number): number {
   if (baseExp <= 0) return 0;
-  const pct = resolveExpMultiplierPercent(stats);
   return Math.max(1, Math.floor((baseExp * pct + 50) / 100));
 }
 
@@ -626,7 +629,10 @@ function settleCompletedActivity(
   if (snapshot.activity.type === 'idle' || nowMs < snapshot.activity.endsAt) {
     return {
       pet: { ...snapshot.pet },
-      activity: { ...snapshot.activity },
+      activity: snapshot.activity.type === 'idle' ? { ...snapshot.activity } : {
+        ...snapshot.activity,
+        expPercent: snapshot.activity.expPercent ?? resolveExpMultiplierPercent(snapshot.stats),
+      },
       postcards: currentPostcards,
     };
   }
@@ -642,11 +648,12 @@ function settleCompletedActivity(
   const isTravelActivity = snapshot.activity.type === 'traveling';
   let rewardedBasePet = growTraits(snapshot.pet, { workCount: isWorkActivity ? 1 : 0 });
   if (isWorkActivity) {
-    rewardedBasePet = bumpWeeklyJournal(rewardedBasePet, nowMs, { work: 1 });
+    rewardedBasePet = bumpWeeklyJournal(rewardedBasePet, snapshot.activity.endsAt, { work: 1 });
   } else if (isTravelActivity) {
-    rewardedBasePet = bumpWeeklyJournal(rewardedBasePet, nowMs, { travel: 1 });
+    rewardedBasePet = bumpWeeklyJournal(rewardedBasePet, snapshot.activity.endsAt, { travel: 1 });
   }
-  const expGain = scaleExpByStats(durationHours * rewardConfig.expPerHour, snapshot.stats);
+  const expGain = scaleExp(durationHours * rewardConfig.expPerHour,
+    snapshot.activity.expPercent ?? resolveExpMultiplierPercent(snapshot.stats));
   const coinsGain = durationHours * rewardConfig.coinsPerHour;
 
   let nextPostcards = currentPostcards;
@@ -713,72 +720,22 @@ export function settleState(snapshot: PocketPetSnapshot, nowMs: number): PocketP
     return { ...untouched, expression: deriveExpression(untouched) };
   }
 
-  const elapsedHours = deltaMs / MS_PER_HOUR;
-
-  // 1. 计算基础衰减
-  const poopPenalty = snapshot.events.poopCount * DECAY_RATES_PER_HOUR.hygienePenaltyPerPoop;
-  const nextHunger = clampInt(
-    snapshot.stats.hunger - elapsedHours * DECAY_RATES_PER_HOUR.hunger,
-    0,
-    100,
-  );
-  const nextHygiene = clampInt(
-    snapshot.stats.hygiene - elapsedHours * (DECAY_RATES_PER_HOUR.hygiene + poopPenalty),
-    0,
-    100,
-  );
-  const nextMood = clampInt(
-    snapshot.stats.mood - elapsedHours * DECAY_RATES_PER_HOUR.mood,
-    STAT_THRESHOLDS.minMoodFloor,
-    100,
-  );
-
-  // 2. 长期未照料时的虚弱保护（最低保留 health = 15，不设永久死亡）
-  const isNeglected =
-    nextHunger <= STAT_THRESHOLDS.neglectThreshold ||
-    nextHygiene <= STAT_THRESHOLDS.neglectThreshold;
-  const healthDecay = isNeglected
-    ? elapsedHours * DECAY_RATES_PER_HOUR.healthPenaltyWhenNeglected
-    : 0;
-  const nextHealth = clampInt(
-    snapshot.stats.health - healthDecay,
-    STAT_THRESHOLDS.minHealthFloor,
-    100,
-  );
-  const nextIsSick = snapshot.stats.isSick || nextHealth <= STAT_THRESHOLDS.sickHealthThreshold;
-
-  // 3. 离散离线事件（便便与随机金币掉落）
-  const poopSteps = Math.floor(elapsedHours / EVENT_RULES.poopIntervalHours);
-  const nextPoopCount = Math.min(EVENT_RULES.maxPoopCount, snapshot.events.poopCount + poopSteps);
-
-  const coinSteps = Math.floor(elapsedHours / EVENT_RULES.coinDropIntervalHours);
-  const nextCoinDrop = Math.min(
-    EVENT_RULES.maxCoinDrop,
-    snapshot.events.coinDrop + coinSteps * EVENT_RULES.coinDropPerInterval,
-  );
-
-  // 4. 结算到期日程与清理过期决策
+  // 日程结束时立即结算成长和周计数，最多分割一次。
+  const { endsAt, type } = snapshot.activity;
+  if (type !== 'idle' && endsAt > snapshot.events.lastTickAt && endsAt < nowMs) {
+    return settleState(settleState(snapshot, endsAt), nowMs);
+  }
+  const { stats, events, idleHours } = advanceOffline(snapshot, nowMs);
   const { pet, activity, postcards } = settleCompletedActivity(snapshot, nowMs);
-  // 离线挂机推进按整小时累计，用于云团静眠雀的佛系挂机判定
-  const petWithIdle = growTraits(pet, { idleHours: Math.floor(elapsedHours) });
+  const petWithIdle = growTraits(pet, { idleHours });
   const activeDecisions = snapshot.pendingDecisions.filter((d) => d.expiresAt > nowMs);
 
   const nextSnapshot: PocketPetSnapshot = {
     ...snapshot,
     pet: normalizeGrowth(petWithIdle),
     activity,
-    stats: {
-      hunger: nextHunger,
-      hygiene: nextHygiene,
-      mood: nextMood,
-      health: nextHealth,
-      isSick: nextIsSick,
-    },
-    events: {
-      poopCount: nextPoopCount,
-      coinDrop: nextCoinDrop,
-      lastTickAt: nowMs,
-    },
+    stats,
+    events,
     pendingDecisions: activeDecisions,
     postcards,
   };
@@ -980,6 +937,7 @@ export function applyAction(
           label: action.label,
           startedAt: nowMs,
           endsAt: nowMs + hours * MS_PER_HOUR,
+          expPercent: resolveExpMultiplierPercent(settled.stats),
         },
       };
       break;
@@ -1350,6 +1308,7 @@ export function applyAction(
   const normalized: PocketPetSnapshot = {
     ...next,
     pet: normalizeGrowth(next.pet),
+    events: afterCare(next.events, settled.stats, next.stats, action),
   };
   return {
     ...normalized,

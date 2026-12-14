@@ -1,5 +1,6 @@
+import { DecisionGuard } from './stage/decisionGuard.js';
 import type { PetAction, PocketPetSnapshot } from '@pocket-pet/protocol';
-import { applyAction, createInitialSnapshot, deriveExpression } from '@pocket-pet/engine';
+import { applyAction, createInitialSnapshot, deriveExpression, settleState } from '@pocket-pet/engine';
 
 declare global {
   interface Window {
@@ -41,7 +42,8 @@ export interface RearScreenBridge {
   getSnapshot(): PocketPetSnapshot;
   getNowMs(): number;
   subscribe(listener: SnapshotListener): () => void;
-  dispatch(action: PetAction): void;
+  readonly confirmation: DecisionGuard;
+  dispatch(action: PetAction): boolean;
   /** 单击触发语音收音（真机经 ContentProvider 异步触发 Mac 麦，严禁背屏调浏览器麦克风） */
   triggerVoice(): void;
   /** 通知桥接当前是否处于 AOD 息屏低功耗态，便于暂停低频同步轮询 */
@@ -50,6 +52,7 @@ export interface RearScreenBridge {
 
 /** 真机 MAML 环境桥接器：通过自有 ContentProvider 读写，零外部中间件 */
 export class MamlBridge implements RearScreenBridge {
+  readonly confirmation = new DecisionGuard();
   readonly isMamlRuntime = true;
   private snapshot: PocketPetSnapshot;
   private lastSnapshotJson = '';
@@ -101,6 +104,7 @@ export class MamlBridge implements RearScreenBridge {
     };
 
     const requestSync = () => {
+      this.emit();
       window.maml?.doAction('rear_sync');
       window.__POCKET_PET_PULL_MAML__?.();
       // ContentProviderBinder 异步查询完成后再拉取一次，确保拿到最新快照
@@ -113,6 +117,7 @@ export class MamlBridge implements RearScreenBridge {
     window.setTimeout(requestSync, 100);
     window.setTimeout(requestSync, 700);
     document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.confirmation.clear();
       if (!document.hidden && !this.aodActive) {
         requestSync();
       }
@@ -133,13 +138,14 @@ export class MamlBridge implements RearScreenBridge {
   setAodActive(active: boolean): void {
     const wasAod = this.aodActive;
     this.aodActive = active;
+    if (active) this.confirmation.clear();
     if (wasAod && !active) {
       this.requestSyncFn();
     }
   }
 
   getSnapshot(): PocketPetSnapshot {
-    return this.snapshot;
+    return settleState(this.snapshot, this.getNowMs());
   }
 
   getNowMs(): number {
@@ -148,16 +154,23 @@ export class MamlBridge implements RearScreenBridge {
 
   subscribe(listener: SnapshotListener): () => void {
     this.listeners.add(listener);
-    listener(this.snapshot, this.getNowMs());
+    listener(this.getSnapshot(), this.getNowMs());
     return () => this.listeners.delete(listener);
   }
 
-  dispatch(action: PetAction): void {
-    this.lastLocalDispatchAt = Date.now();
+  dispatch(action: PetAction): boolean {
+    const now = this.getNowMs();
+    if (action.type === 'resolve_decision' &&
+        !this.confirmation.accept(this.getSnapshot().pendingDecisions[0], action.resolution, now)) {
+      this.emit();
+      return false;
+    }
+    this.lastLocalDispatchAt = now;
     this.sendMamlAction(action.type, action);
     // 同步做本地乐观反馈，待宿主 ContentProvider 回推权威快照对齐
-    this.snapshot = applyAction(this.snapshot, action, Date.now());
+    this.snapshot = applyAction(this.snapshot, action, now);
     this.emit(false);
+    return true;
   }
 
   triggerVoice(): void {
@@ -210,8 +223,10 @@ export class MamlBridge implements RearScreenBridge {
 
   private emit(fromRemote = false): void {
     const now = this.getNowMs();
+    const projected = this.getSnapshot();
+    this.confirmation.secondsLeft(projected.pendingDecisions[0], this.getNowMs());
     for (const listener of this.listeners) {
-      listener(this.snapshot, now, { fromRemote });
+      listener(projected, now, { fromRemote });
     }
   }
 }

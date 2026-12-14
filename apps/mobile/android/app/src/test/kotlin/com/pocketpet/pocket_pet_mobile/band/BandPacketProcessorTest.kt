@@ -56,6 +56,25 @@ class BandPacketProcessorTest {
     """.trimIndent()
 
     @Test
+    fun aFailedEnqueueDoesNotAcknowledgeOrSuppressTheRetry() {
+        val sent = mutableListOf<String>()
+        var attempts = 0
+        val processor = BandPacketProcessor(
+            readBandSnapshotLite = { sampleLiteJson },
+            readFullSnapshot = { sampleFullJson },
+            dispatchAction = { _, _ -> if (++attempts == 1) -1L else 1L },
+            sendPacket = { sent.add(it); true }
+        )
+        val packet = """{"t":"action","id":"retry","action":{"type":"feed"}}"""
+        assertFalse(processor.handleInboundPacket(packet))
+        assertEquals("ENQUEUE_FAILED", JSONObject(sent.last()).getString("code"))
+        assertTrue(processor.handleInboundPacket(packet))
+        assertEquals("ACCEPTED", JSONObject(sent.last()).getString("code"))
+        assertTrue(processor.handleInboundPacket(packet))
+        assertEquals(2, attempts)
+    }
+
+    @Test
     fun syncReqReturnsUpToDateAckWhenRevMatches() {
         val sent = mutableListOf<String>()
         val processor = BandPacketProcessor(

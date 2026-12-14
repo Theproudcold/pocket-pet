@@ -15,13 +15,13 @@ export function renderDecisionOverlayMarkup(params: {
   const riskLabelMap: Record<PendingDecision['riskLevel'], string> = {
     low: '常规确认',
     medium: '中风险',
-    high: isHighRiskArmed ? `二次确认 · ${armedSecondsLeft}s` : '高危 · 需二次确认',
+    high: decision.kind === 'choice' ? '高危 · 回主屏审阅' : isHighRiskArmed ? `二次确认 · ${armedSecondsLeft}s` : '高危 · 需二次确认',
     critical: '极高危 · 仅限主屏',
   };
 
   let controlsHtml = '';
   let armedTipHtml = '';
-  if (decision.riskLevel === 'critical') {
+  if (decision.riskLevel === 'critical' || (decision.kind === 'choice' && decision.riskLevel === 'high')) {
     controlsHtml = `
       <div class="decision-actions">
         <button class="decision-btn" data-act="defer-decision"><span class="btn-label">回主屏查看</span></button>

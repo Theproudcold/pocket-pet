@@ -187,15 +187,9 @@ abstract final class NotificationPlanner {
       title = '$petName有点没精神，轻声照料一下吧';
       body = '它需要一点药和安静的陪伴';
     } else {
-      final hungerHours =
-          (stats.hunger - careStatThreshold) / petHungerDecayPerHour;
-      final hygieneDecayPerHour =
-          petHygieneDecayPerHour + settled.events.poopCount * petHygienePenaltyPerPoop;
-      final hygieneHours = (stats.hygiene - careStatThreshold) /
-          hygieneDecayPerHour;
-
-      final hungerDueMs = _dueTimeMs(hungerHours, nowMs);
-      final hygieneDueMs = _dueTimeMs(hygieneHours, nowMs);
+      final delays = careThresholdDelays(settled, careStatThreshold);
+      final hungerDueMs = _dueTimeMs(delays.hungerMs, nowMs);
+      final hygieneDueMs = _dueTimeMs(delays.hygieneMs, nowMs);
       final hungerFirst = hungerDueMs <= hygieneDueMs;
       // 取较早维度，合并为单一 care_reminder 槽位
       candidateMs = hungerFirst ? hungerDueMs : hygieneDueMs;
@@ -268,9 +262,9 @@ abstract final class NotificationPlanner {
   }
 
   /// 维度高于阈值时按衰减率反推跌破时刻；已低于或等于阈值时给予 2 小时克制等待期。
-  static int _dueTimeMs(double hoursToThreshold, int nowMs) {
-    if (hoursToThreshold <= 0) return nowMs + lowStatGraceMs;
-    return nowMs + (hoursToThreshold * _msPerHour).round();
+  static int _dueTimeMs(int delayMs, int nowMs) {
+    if (delayMs <= 0) return nowMs + lowStatGraceMs;
+    return nowMs + delayMs;
   }
 
   /// 按 Unicode 码点温和截断超长文本（复用 band_projection 跨端单源实现）

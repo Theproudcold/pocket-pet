@@ -307,11 +307,17 @@ export function canonicalPetSyncKey(snapshot: PocketPetSnapshot): string {
       label: snapshot.activity.label ?? null,
       startedAt: snapshot.activity.startedAt,
       endsAt: snapshot.activity.endsAt,
+      expPercent: snapshot.activity.expPercent,
     },
     events: {
       poopCount: snapshot.events.poopCount,
       coinDrop: snapshot.events.coinDrop,
       lastTickAt: snapshot.events.lastTickAt,
+      cycleMs: snapshot.events.cycleMs || undefined,
+      hungerRemainder: snapshot.events.hungerRemainder || undefined,
+      hygieneRemainder: snapshot.events.hygieneRemainder || undefined,
+      moodRemainder: snapshot.events.moodRemainder || undefined,
+      healthRemainder: snapshot.events.healthRemainder || undefined,
     },
     inventory: {
       food: snapshot.inventory.food,

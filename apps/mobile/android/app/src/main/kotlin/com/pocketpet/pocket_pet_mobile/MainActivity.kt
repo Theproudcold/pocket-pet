@@ -147,13 +147,6 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
-                "drainPendingRearActions" -> {
-                    ioExecutor.execute {
-                        val drained = dbHelper.drainPendingActions()
-                        runOnUiThread { result.success(drained) }
-                    }
-                }
-
                 "playLinearHaptic" -> {
                     val timeline = call.argument<List<Int>>("timelineMs")
                     val patternKey = call.argument<String>("patternKey") ?: "pet_tap"

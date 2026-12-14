@@ -4,6 +4,8 @@ import '../protocol/models.dart';
 
 export 'snapshot_merge.dart';
 
+part 'offline_progress.dart';
+
 // 离线养宠纯函数状态机引擎（Dart 实现）
 // 与 packages/engine/src/stateMachine.ts 保持 100% 数值一致，由 Golden Tests 交叉验证。
 
@@ -293,8 +295,11 @@ int resolveExpMultiplierPercent(PetStats stats) {
 
 /// 按元气状态倍率换算实际经验（纯整数四舍五入，零浮点偏差）
 int scaleExpByStats(int baseExp, PetStats stats) {
+  return _scaleExp(baseExp, resolveExpMultiplierPercent(stats));
+}
+
+int _scaleExp(int baseExp, int pct) {
   if (baseExp <= 0) return 0;
-  final pct = resolveExpMultiplierPercent(stats);
   return math.max(1, (baseExp * pct + 50) ~/ 100);
 }
 
@@ -656,53 +661,14 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
     return untouched.copyWith(expression: deriveExpression(untouched));
   }
 
-  final elapsedHours = deltaMs / _msPerHour;
-
-  // 1. 基础四维衰减
-  final poopPenalty = snapshot.events.poopCount * petHygienePenaltyPerPoop;
-  final nextHunger = _clampInt(
-    snapshot.stats.hunger - elapsedHours * petHungerDecayPerHour,
-    0,
-    100,
-  );
-  final nextHygiene = _clampInt(
-    snapshot.stats.hygiene -
-        elapsedHours * (petHygieneDecayPerHour + poopPenalty),
-    0,
-    100,
-  );
-  final nextMood = _clampInt(
-    snapshot.stats.mood - elapsedHours * _moodDecayPerHour,
-    _minMoodFloor,
-    100,
-  );
-
-  // 2. 虚弱保护（不永久死亡）
-  final isNeglected =
-      nextHunger <= _neglectThreshold || nextHygiene <= _neglectThreshold;
-  final healthDecay = isNeglected ? elapsedHours * _healthPenaltyPerHour : 0.0;
-  final nextHealth = _clampInt(
-    snapshot.stats.health - healthDecay,
-    _minHealthFloor,
-    100,
-  );
-  final nextIsSick =
-      snapshot.stats.isSick || nextHealth <= _sickHealthThreshold;
-
-  // 3. 离散离线事件
-  final poopSteps = elapsedHours ~/ _poopIntervalHours;
-  final nextPoopCount = math.min(
-    _maxPoopCount,
-    snapshot.events.poopCount + poopSteps,
-  );
-
-  final coinSteps = elapsedHours ~/ _coinDropIntervalHours;
-  final nextCoinDrop = math.min(
-    _maxCoinDrop,
-    snapshot.events.coinDrop + coinSteps * _coinDropPerInterval,
-  );
-
-  // 4. 结算到期挂机日程（享元气倍率 + 升级即时回馈；出游必得邮戳，新目的地首登双邮戳 + 青釉窑晶）
+  // 日程结束时即结算成长、周计数及奖励，最多分割一次。
+  final activity = snapshot.activity;
+  if (activity.type != PetActivityType.idle &&
+      activity.endsAt > snapshot.events.lastTickAt &&
+      activity.endsAt < nowMs) {
+    return settleState(settleState(snapshot, activity.endsAt), nowMs);
+  }
+  final progress = _advanceOffline(snapshot, nowMs);
   var nextPet = snapshot.pet;
   var nextActivity = snapshot.activity;
   var nextPostcards = snapshot.postcards;
@@ -718,9 +684,9 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
     final isWorkActivity = snapshot.activity.type == PetActivityType.working ||
         snapshot.activity.type == PetActivityType.studying;
     final isTravelActivity = snapshot.activity.type == PetActivityType.traveling;
-    final expGain = scaleExpByStats(
+    final expGain = _scaleExp(
       durationHours * reward.expPerHour,
-      snapshot.stats,
+      activity.expPercent ?? resolveExpMultiplierPercent(snapshot.stats),
     );
     var stampsGain = 0;
     var shardsGain = 0;
@@ -758,9 +724,17 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
     var baseRewardPet =
         isWorkActivity ? _growTraits(snapshot.pet, work: 1) : snapshot.pet;
     if (isWorkActivity) {
-      baseRewardPet = _bumpWeeklyJournal(baseRewardPet, nowMs, work: 1);
+      baseRewardPet = _bumpWeeklyJournal(
+        baseRewardPet,
+        activity.endsAt,
+        work: 1,
+      );
     } else if (isTravelActivity) {
-      baseRewardPet = _bumpWeeklyJournal(baseRewardPet, nowMs, travel: 1);
+      baseRewardPet = _bumpWeeklyJournal(
+        baseRewardPet,
+        activity.endsAt,
+        travel: 1,
+      );
     }
     nextPet = _addPetRewards(
       baseRewardPet,
@@ -774,11 +748,19 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
       startedAt: 0,
       endsAt: 0,
     );
+  } else if (activity.type != PetActivityType.idle &&
+      activity.expPercent == null) {
+    // 正在进行的旧日程按首次读到的元气倍率补齐。
+    nextActivity = PetActivity(
+      type: activity.type,
+      label: activity.label,
+      startedAt: activity.startedAt,
+      endsAt: activity.endsAt,
+      expPercent: resolveExpMultiplierPercent(snapshot.stats),
+    );
   }
   // 离线挂机推进按整小时累计，用于云团静眠雀的佛系挂机判定
-  nextPet = normalizeGrowth(
-    _growTraits(nextPet, idle: elapsedHours.floor()),
-  );
+  nextPet = normalizeGrowth(_growTraits(nextPet, idle: progress.idleHours));
 
   final activeDecisions = snapshot.pendingDecisions
       .where((d) => d.expiresAt > nowMs)
@@ -787,18 +769,8 @@ PocketPetSnapshot settleState(PocketPetSnapshot snapshot, int nowMs) {
   final next = snapshot.copyWith(
     pet: nextPet,
     activity: nextActivity,
-    stats: PetStats(
-      hunger: nextHunger,
-      hygiene: nextHygiene,
-      mood: nextMood,
-      health: nextHealth,
-      isSick: nextIsSick,
-    ),
-    events: PetEvents(
-      poopCount: nextPoopCount,
-      coinDrop: nextCoinDrop,
-      lastTickAt: nowMs,
-    ),
+    stats: progress.stats,
+    events: progress.events,
     pendingDecisions: activeDecisions,
     postcards: nextPostcards,
   );
@@ -925,6 +897,7 @@ PocketPetSnapshot applyAction(
           label: action.label,
           startedAt: nowMs,
           endsAt: nowMs + hours * _msPerHour,
+          expPercent: resolveExpMultiplierPercent(settled.stats),
         ),
       );
     case CancelActivityAction():
@@ -1230,7 +1203,10 @@ PocketPetSnapshot applyAction(
   }
 
   // 统一收口：补齐缺省字段、钳位配饰，并在跨入成年时结算窑变分支
-  final normalized = next.copyWith(pet: normalizeGrowth(next.pet));
+  final normalized = next.copyWith(
+    pet: normalizeGrowth(next.pet),
+    events: _afterCare(next.events, settled.stats, next.stats, action),
+  );
   return normalized.copyWith(expression: deriveExpression(normalized));
 }
 

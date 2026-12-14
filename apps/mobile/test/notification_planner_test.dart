@@ -67,6 +67,24 @@ void main() {
       expect(settled.stats.hunger, 35);
     });
 
+    test('查看不会推迟提醒，清洁度计入第 4 小时起的额外衰减', () {
+      final start = _local(10, 0).millisecondsSinceEpoch;
+      final base = createInitialSnapshot(start);
+      final dirty = base.copyWith(stats: base.stats.copyWith(hygiene: 51));
+      int due(PocketPetSnapshot pet, int at) =>
+          NotificationPlanner.buildScheduledNotifications(
+            snapshot: pet,
+            prefs: const NotificationPreferences(),
+            nowMs: at,
+          ).single.triggerAtMs;
+      expect(due(base, start + 300000), due(base, start));
+      // 前四小时 51 - 12 = 39，再过一小时 39 - 4 = 35。
+      final expected = start + 5 * 3600000;
+      expect(due(dirty, start), expected);
+      expect(due(dirty, start + 300000), expected);
+      expect(settleState(dirty, expected).stats.hygiene, 35);
+    });
+
     test('多个照料维度需提醒时只合并输出 1 条最早的 care_reminder', () {
       final nowMs = _local(10, 0).millisecondsSinceEpoch;
       final base = createInitialSnapshot(nowMs);

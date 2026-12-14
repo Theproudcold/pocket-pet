@@ -287,6 +287,7 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
       }
     });
     if (state == MacBridgeConnectionState.connected) {
+      unawaited(_deliverRearDecisions());
       _updateState(() => _emitFx(PetFxKind.syncPulse, caption: '已连线 Mac'));
       SoundDirector.instance.play(PetSoundCue.syncPulse);
       _showWhisper(

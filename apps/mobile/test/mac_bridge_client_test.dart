@@ -75,6 +75,42 @@ class _FakeBridgeTransport implements MacBridgeTransport {
 }
 
 void main() {
+  test('硬件 HTTP 补发核对 409 的实际决策内容，区分过期和断网', () async {
+    final transport = _FakeBridgeTransport();
+    final client = MacBridgeClient(transport: transport);
+    addTearDown(client.dispose);
+    await client.connect(
+      const MacBridgeConfig(
+        baseUrl: 'http://127.0.0.1:18765',
+        bearerToken: 'test-only',
+      ),
+    );
+    const res = DecisionResolution(
+      decisionId: 'test',
+      outcome: 'denied',
+      resolvedFrom: 'band',
+      resolvedAt: 1,
+    );
+    for (final (code, body, expected) in [
+      (200, '{"ok":true}', RearDelivery.confirmed),
+      (
+        409,
+        '{"error":"ALREADY_RESOLVED","existingResolution":{"decisionId":"test","outcome":"denied"}}',
+        RearDelivery.confirmed,
+      ),
+      (
+        409,
+        '{"error":"ALREADY_RESOLVED","existingResolution":{"decisionId":"test","outcome":"approved"}}',
+        RearDelivery.invalid,
+      ),
+      (410, '{}', RearDelivery.invalid),
+      (503, '{}', RearDelivery.retry),
+    ]) {
+      transport.onRequest = (_, _, _) =>
+          BridgeHttpResponse(statusCode: code, body: body);
+      expect(await client.deliverRearDecision(res), expected);
+    }
+  });
   group('M3 Mac 协同桥接客户端与双路语音安全分流', () {
     test('支持解析 pocketpet://pair 深度链接与 JSON 配对负载', () {
       const uriStr =

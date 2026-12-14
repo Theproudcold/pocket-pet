@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseException;
 
 import '../../engine/achievements.dart';
 import '../../engine/pet_demo_factory.dart';
@@ -52,6 +53,7 @@ import '../../widgets/promotion_ceremony_overlay.dart';
 import '../../widgets/whisper_toast.dart';
 import '../decision_inbox_sheet.dart';
 import '../device_sync_sheet.dart';
+import '../settings/settings_dialogs.dart' show showPetBackupRestoreDialog;
 import '../settings/settings_widgets.dart';
 import '../settings/stt_settings_page.dart';
 import '../shop_sheet.dart';
@@ -74,6 +76,9 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   // 核心服务与持久化依赖
   final PetRepository _repository = PetRepository();
+  Future<void> _hydrationQueue = Future.value();
+  PetStoreFailure? _storageFailure;
+  bool _retrySnapshotWrite = false;
   final FeedbackChoreographer _choreographer = FeedbackChoreographer();
   late final NotificationCoordinator _notificationCoordinator;
   late final MacBridgeClient _bridgeClient;
@@ -423,6 +428,39 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
 
   @override
   Widget build(BuildContext context) {
+    final failure = _storageFailure;
+    if (failure != null) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(switch (failure) {
+                  PetStoreFailure.invalid => '存档格式异常，已保留原文件。可修复后重试，或用备份替换。',
+                  PetStoreFailure.read => '无法读取存档，请检查文件位置和读取权限后重试。',
+                  PetStoreFailure.write => '存档未保存，请检查可用空间和写入权限后重试。',
+                }),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => _hydrateFromStorage(retry: true),
+                  child: const Text('重试'),
+                ),
+                if (failure == PetStoreFailure.invalid)
+                  TextButton(
+                    onPressed: () => showPetBackupRestoreDialog(
+                      context,
+                      onRestoreBackupJson: _handleRestoreBackupJson,
+                    ),
+                    child: const Text('从备份恢复'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     // 若侧栏打开着「一键开箱向导」或从语音弹窗跳入「语音识别设置」，实时把最新状态同步给弹窗
     if (_quickSetupNotifier != null) {
       _quickSetupNotifier!.value = _buildSettingsViewData(isActive: true);

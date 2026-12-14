@@ -25,6 +25,21 @@ import 'pet_backup_codec.dart';
 import 'pet_file_store_stub.dart'
     if (dart.library.io) 'pet_file_store_io.dart';
 
+part 'rear_action_batch.dart';
+
+/// 只有内容损坏允许用户用备份覆盖，临时读写故障应原地重试。
+enum PetStoreFailure implements Exception { invalid, read, write }
+
+/// 每个调用者接收自己的错误，队尾只记录完成顺序。
+class _SerialQueue {
+  Future<void> _tail = Future.value();
+  Future<T> run<T>(Future<T> Function() task) {
+    final result = _tail.then((_) => task());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+}
+
 // 持久化层返回结果（已自动合并离线背屏/手环动作并完成时间戳结算）
 class HydratedPetState {
   const HydratedPetState({
@@ -83,8 +98,11 @@ class PetRepository {
   Database? _db;
   Future<Database?>? _openingDb;
   bool _fileStoreLoaded = false;
+  PetStoreFailure? _loadFailure;
   Future<void>? _loadingFileStore;
-  Future<void> _fileWriteQueue = Future<void>.value();
+  final _fileWriteQueue = _SerialQueue();
+  final _stateQueue = _SerialQueue();
+  final _deliveryQueue = _SerialQueue();
   PocketPetSnapshot? _memorySnapshot;
   String? _lastSavedSnapshotJson;
   String? _memoryBandSnapshotLiteJson;
@@ -117,8 +135,10 @@ class PetRepository {
           defaultTargetPlatform == TargetPlatform.macOS);
 
   /// 懒加载 Windows / Linux 原子 JSON 状态文件，幂等合并至内存缓存
-  Future<void> _ensureFileStoreLoaded() async {
+  Future<void> _ensureFileStoreLoaded({bool retry = false}) async {
     if (!_shouldUseFileStore || _fileStoreLoaded) return;
+    // 文件暂时消失或权限恢复时，也不能让自动保存把内存默认值覆盖到原位置。
+    if (!retry && _loadFailure != null) throw _loadFailure!;
     final inFlight = _loadingFileStore;
     if (inFlight != null) {
       await inFlight;
@@ -128,6 +148,10 @@ class PetRepository {
     _loadingFileStore = future;
     try {
       await future;
+      _loadFailure = null;
+    } on PetStoreFailure catch (error) {
+      _loadFailure = error;
+      rethrow;
     } finally {
       if (identical(_loadingFileStore, future)) {
         _loadingFileStore = null;
@@ -136,210 +160,213 @@ class PetRepository {
   }
 
   Future<void> _loadFileStoreInternal() async {
-    final data = await _fileStore.readJsonMap();
+    Map<String, dynamic>? data;
+    try {
+      data = await _fileStore.readJsonMap();
+    } on FormatException {
+      throw PetStoreFailure.invalid;
+    } on Exception {
+      throw PetStoreFailure.read;
+    }
+    if (data != null) {
+      try {
+        _decodeFileStore(data);
+      } catch (_) {
+        // 不把可能含密钥的 JSON 或解析异常原文写入日志。
+        throw PetStoreFailure.invalid;
+      }
+    }
     _fileStoreLoaded = true;
-    if (data == null) return;
+  }
 
-    final rawSnap = data['snapshot'];
-    if (rawSnap is Map) {
-      try {
-        _memorySnapshot = PocketPetSnapshot.fromJson(
-          rawSnap.map((k, v) => MapEntry(k.toString(), v)),
-        );
-        _lastSavedSnapshotJson = jsonEncode(_memorySnapshot!.toJson());
-      } catch (err) {
-        AppLogger.instance.warn('storage', '桌面存档快照解析失败', error: err);
-      }
+  void _decodeFileStore(Map<String, dynamic> data) {
+    // 允许首次保存偏好时尚未创建宠物的旧档。
+    const knownKeys = {
+      'snapshot',
+      'history',
+      voiceTimelineKey,
+      notificationPreferencesKey,
+      soundPreferencesKey,
+      desktopPetPreferencesKey,
+      randomActionsEnabledKey,
+      macBridgeConfigKey,
+      aiModelConfigKey,
+      sttConfigKey,
+      clientDeviceIdKey,
+      debugLogEnabledKey,
+    };
+    if (data['schemaVersion'] != 1 ||
+        !data.keys.any(knownKeys.contains) ||
+        (data.containsKey('history') && data['history'] is! List) ||
+        (data.containsKey(voiceTimelineKey) &&
+            data[voiceTimelineKey] is! List)) {
+      throw const FormatException('桌面存档结构无效');
+    }
+    // 先完整解析再发布缓存，任意结构错误都保留原文件。
+    Map<String, dynamic>? readMap(String key) =>
+        data.containsKey(key) ? data[key] as Map<String, dynamic> : null;
+    final raw = readMap('snapshot');
+    if (raw != null && raw['schemaVersion'] != 1) {
+      throw const FormatException('快照版本不支持');
+    }
+    final snapshot = raw == null ? null : PocketPetSnapshot.fromJson(raw);
+    final band = data[bandSnapshotLiteKey] as String?;
+    final history = (data['history'] as List? ?? const []).take(50).map((item) {
+      final entry = item as Map<String, dynamic>;
+      return DecisionHistoryEntry(
+        decision: PendingDecision.fromJson(
+          entry['decision'] as Map<String, dynamic>,
+        ),
+        outcome: entry['outcome'] as String,
+        resolvedAt: (entry['resolvedAt'] as num).toInt(),
+        selectedOptionLabel: entry['selectedOptionLabel'] as String?,
+        resolvedFrom: entry['resolvedFrom'] as String?,
+        voiceNote: entry['voiceNote'] as String?,
+      );
+    }).toList();
+    final timeline = (data[voiceTimelineKey] as List? ?? const [])
+        .take(kMaxVoiceTimelineEntries)
+        .map(
+          (item) => VoiceTimelineEntry.fromJson(item as Map<String, dynamic>),
+        )
+        .toList();
+
+    T? pref<T>(String key, T Function(Map<String, dynamic>) parse) {
+      final map = readMap(key);
+      return map == null ? null : parse(map);
     }
 
-    final rawBandLite = data[bandSnapshotLiteKey];
-    if (rawBandLite is String && rawBandLite.isNotEmpty) {
-      _memoryBandSnapshotLiteJson = rawBandLite;
-    }
+    final notification = pref(
+      notificationPreferencesKey,
+      NotificationPreferences.fromJson,
+    );
+    final sound = pref(soundPreferencesKey, SoundPreferences.fromJson);
+    final desktop = pref(
+      desktopPetPreferencesKey,
+      DesktopPetPreferences.fromJson,
+    );
+    final random = data[randomActionsEnabledKey] as bool?;
+    final bridge = pref(macBridgeConfigKey, MacBridgeConfig.fromJson);
+    final ai = pref(aiModelConfigKey, AiModelConfig.fromJson);
+    final stt = pref(sttConfigKey, SttConfig.fromJson);
+    final deviceId = data[clientDeviceIdKey] as String?;
+    final debug = data[debugLogEnabledKey] as bool?;
 
-    final rawHistory = data['history'];
-    if (rawHistory is List) {
-      _memoryHistory.clear();
-      for (final item in rawHistory.take(50)) {
-        if (item is Map) {
-          try {
-            final map = item.map((k, v) => MapEntry(k.toString(), v));
-            final dec = map['decision'];
-            if (dec is Map) {
-              _memoryHistory.add(
-                DecisionHistoryEntry(
-                  decision: PendingDecision.fromJson(
-                    dec.map((k, v) => MapEntry(k.toString(), v)),
-                  ),
-                  outcome: (map['outcome'] as String?) ?? 'approved',
-                  resolvedAt: (map['resolvedAt'] as num?)?.toInt() ?? 0,
-                  selectedOptionLabel: map['selectedOptionLabel'] as String?,
-                  resolvedFrom: map['resolvedFrom'] as String?,
-                  voiceNote: map['voiceNote'] as String?,
-                ),
-              );
-            }
-          } catch (_) {}
-        }
-      }
-    }
-
-    final rawVoice = data[voiceTimelineKey];
-    if (rawVoice is List) {
-      final parsed = <VoiceTimelineEntry>[];
-      for (final item in rawVoice.take(kMaxVoiceTimelineEntries)) {
-        if (item is Map) {
-          try {
-            parsed.add(
-              VoiceTimelineEntry.fromJson(
-                item.map((k, v) => MapEntry(k.toString(), v)),
-              ),
-            );
-          } catch (_) {}
-        }
-      }
-      _memoryVoiceTimeline = parsed;
-    }
-
-    final rawNotif = data[notificationPreferencesKey];
-    if (rawNotif is Map) {
-      try {
-        _memoryNotificationPrefs = NotificationPreferences.fromJson(
-          rawNotif.map((k, v) => MapEntry(k.toString(), v)),
-        );
-      } catch (_) {}
-    }
-
-    final rawSound = data[soundPreferencesKey];
-    if (rawSound is Map) {
-      try {
-        _memorySoundPrefs = SoundPreferences.fromJson(
-          rawSound.map((k, v) => MapEntry(k.toString(), v)),
-        );
-      } catch (_) {}
-    }
-
-    final rawDesktop = data[desktopPetPreferencesKey];
-    if (rawDesktop is Map) {
-      try {
-        _memoryDesktopPetPrefs = DesktopPetPreferences.fromJson(
-          rawDesktop.map((k, v) => MapEntry(k.toString(), v)),
-        );
-      } catch (_) {}
-    }
-
-    final rawRandom = data[randomActionsEnabledKey];
-    if (rawRandom is bool) {
-      _memoryRandomActionsEnabled = rawRandom;
-    }
-
-    final rawBridge = data[macBridgeConfigKey];
-    if (rawBridge is Map) {
-      try {
-        final bridgeMap = rawBridge.map((k, v) => MapEntry(k.toString(), v));
-        final parsed = MacBridgeConfig.fromJson(bridgeMap);
-        final hasInlineToken = parsed.bearerToken.trim().isNotEmpty;
-        _bridgeTokenNeedsScrub = hasInlineToken;
-        _bridgeTokenSecured =
-            bridgeMap['tokenStoredSecurely'] == true && !hasInlineToken;
-        _memoryMacBridgeConfig = parsed;
-      } catch (_) {}
-    }
-
-    final rawAi = data[aiModelConfigKey];
-    if (rawAi is Map) {
-      try {
-        final aiMap = rawAi.map((k, v) => MapEntry(k.toString(), v));
-        final parsed = AiModelConfig.fromJson(aiMap);
-        final hasInlineKey = parsed.trimmedApiKey.isNotEmpty;
-        _aiApiKeyNeedsScrub = hasInlineKey;
-        _aiApiKeySecured =
-            aiMap['apiKeyStoredSecurely'] == true && !hasInlineKey;
-        _memoryAiModelConfig = parsed;
-      } catch (_) {}
-    }
-
-    final rawStt = data[sttConfigKey];
-    if (rawStt is Map) {
-      try {
-        final sttMap = rawStt.map((k, v) => MapEntry(k.toString(), v));
-        final parsed = SttConfig.fromJson(sttMap);
-        final hasInlineKey = parsed.trimmedApiKey.isNotEmpty;
-        _sttApiKeyNeedsScrub = hasInlineKey;
-        _sttApiKeySecured =
-            sttMap['apiKeyStoredSecurely'] == true && !hasInlineKey;
-        _memorySttConfig = parsed;
-      } catch (_) {}
-    }
-
-    final rawDeviceId = data[clientDeviceIdKey];
-    if (rawDeviceId is String && rawDeviceId.trim().isNotEmpty) {
-      _memoryClientDeviceId = rawDeviceId.trim();
-    }
-
-    final rawDebugLog = data[debugLogEnabledKey];
-    if (rawDebugLog is bool) {
-      _memoryDebugLogEnabled = rawDebugLog;
-    }
+    _memorySnapshot = snapshot;
+    _lastSavedSnapshotJson = snapshot == null
+        ? null
+        : jsonEncode(snapshot.toJson());
+    _memoryBandSnapshotLiteJson = band;
+    _memoryHistory
+      ..clear()
+      ..addAll(history);
+    _memoryVoiceTimeline = timeline;
+    _memoryNotificationPrefs = notification;
+    _memorySoundPrefs = sound;
+    _memoryDesktopPetPrefs = desktop;
+    _memoryRandomActionsEnabled = random;
+    _memoryMacBridgeConfig = bridge;
+    _memoryAiModelConfig = ai;
+    _memorySttConfig = stt;
+    _memoryClientDeviceId = deviceId?.trim().isNotEmpty == true
+        ? deviceId!.trim()
+        : null;
+    _memoryDebugLogEnabled = debug;
+    _bridgeTokenNeedsScrub = bridge?.bearerToken.trim().isNotEmpty == true;
+    _bridgeTokenSecured =
+        readMap(macBridgeConfigKey)?['tokenStoredSecurely'] == true &&
+        !_bridgeTokenNeedsScrub;
+    _aiApiKeyNeedsScrub = ai?.trimmedApiKey.isNotEmpty == true;
+    _aiApiKeySecured =
+        readMap(aiModelConfigKey)?['apiKeyStoredSecurely'] == true &&
+        !_aiApiKeyNeedsScrub;
+    _sttApiKeyNeedsScrub = stt?.trimmedApiKey.isNotEmpty == true;
+    _sttApiKeySecured =
+        readMap(sttConfigKey)?['apiKeyStoredSecurely'] == true &&
+        !_sttApiKeyNeedsScrub;
   }
 
   /// 串行原子落盘 Windows / Linux 完整状态文件，防止高频写操作产生 `.tmp` 竞争
-  Future<void> _flushFileStore() async {
+  Future<void> _flushFileStore({
+    PocketPetSnapshot? snapshot,
+    String? bandJson,
+    List<DecisionHistoryEntry>? history,
+    List<VoiceTimelineEntry>? timeline,
+    bool restoring = false,
+  }) async {
     if (!_shouldUseFileStore) return;
-    final payload = <String, dynamic>{
-      'schemaVersion': 1,
-      'updatedAt': DateTime.now().millisecondsSinceEpoch,
-      if (_memorySnapshot != null) 'snapshot': _memorySnapshot!.toJson(),
-      if (_memoryBandSnapshotLiteJson != null)
-        bandSnapshotLiteKey: _memoryBandSnapshotLiteJson,
-      'history': _memoryHistory
-          .take(50)
-          .map(
-            (e) => {
-              'decision': e.decision.toJson(),
-              'outcome': e.outcome,
-              'resolvedAt': e.resolvedAt,
-              if (e.selectedOptionLabel != null)
-                'selectedOptionLabel': e.selectedOptionLabel,
-              if (e.resolvedFrom != null) 'resolvedFrom': e.resolvedFrom,
-              if (e.voiceNote != null) 'voiceNote': e.voiceNote,
-            },
-          )
-          .toList(growable: false),
-      voiceTimelineKey: _memoryVoiceTimeline
-          .take(kMaxVoiceTimelineEntries)
-          .map((e) => e.toJson())
-          .toList(growable: false),
-      if (_memoryNotificationPrefs != null)
-        notificationPreferencesKey: _memoryNotificationPrefs!.toJson(),
-      if (_memorySoundPrefs != null)
-        soundPreferencesKey: _memorySoundPrefs!.toJson(),
-      if (_memoryDesktopPetPrefs != null)
-        desktopPetPreferencesKey: _memoryDesktopPetPrefs!.toJson(),
-      if (_memoryRandomActionsEnabled != null)
-        randomActionsEnabledKey: _memoryRandomActionsEnabled,
-      if (_memoryMacBridgeConfig != null)
-        macBridgeConfigKey: _serializeMacBridgeConfigForDisk(
-          _memoryMacBridgeConfig!,
-          secured: _bridgeTokenSecured,
-        ),
-      if (_memoryAiModelConfig != null)
-        aiModelConfigKey: _serializeAiModelConfigForDisk(
-          _memoryAiModelConfig!,
-          secured: _aiApiKeySecured,
-        ),
-      if (_memorySttConfig != null)
-        sttConfigKey: _serializeSttConfigForDisk(
-          _memorySttConfig!,
-          secured: _sttApiKeySecured,
-        ),
-      if (_memoryClientDeviceId != null && _memoryClientDeviceId!.isNotEmpty)
-        clientDeviceIdKey: _memoryClientDeviceId,
-      if (_memoryDebugLogEnabled != null)
-        debugLogEnabledKey: _memoryDebugLogEnabled,
-    };
-    _fileWriteQueue = _fileWriteQueue.then((_) => _fileStore.writeJsonMap(payload));
-    await _fileWriteQueue;
+    if (!_fileStoreLoaded && !restoring) throw PetStoreFailure.read;
+    await _fileWriteQueue.run(() async {
+      final current = snapshot ?? _memorySnapshot;
+      final band = bandJson ?? _memoryBandSnapshotLiteJson;
+      final payload = <String, dynamic>{
+        'schemaVersion': 1,
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        if (current != null) 'snapshot': current.toJson(),
+        bandSnapshotLiteKey: ?band,
+        'history': (history ?? _memoryHistory)
+            .take(50)
+            .map(
+              (e) => {
+                'decision': e.decision.toJson(),
+                'outcome': e.outcome,
+                'resolvedAt': e.resolvedAt,
+                if (e.selectedOptionLabel != null)
+                  'selectedOptionLabel': e.selectedOptionLabel,
+                if (e.resolvedFrom != null) 'resolvedFrom': e.resolvedFrom,
+                if (e.voiceNote != null) 'voiceNote': e.voiceNote,
+              },
+            )
+            .toList(growable: false),
+        voiceTimelineKey: (timeline ?? _memoryVoiceTimeline)
+            .take(kMaxVoiceTimelineEntries)
+            .map((e) => e.toJson())
+            .toList(growable: false),
+        if (_memoryNotificationPrefs != null)
+          notificationPreferencesKey: _memoryNotificationPrefs!.toJson(),
+        if (_memorySoundPrefs != null)
+          soundPreferencesKey: _memorySoundPrefs!.toJson(),
+        if (_memoryDesktopPetPrefs != null)
+          desktopPetPreferencesKey: _memoryDesktopPetPrefs!.toJson(),
+        if (_memoryRandomActionsEnabled != null)
+          randomActionsEnabledKey: _memoryRandomActionsEnabled,
+        if (_memoryMacBridgeConfig != null)
+          macBridgeConfigKey: _serializeMacBridgeConfigForDisk(
+            _memoryMacBridgeConfig!,
+            secured: _bridgeTokenSecured,
+          ),
+        if (_memoryAiModelConfig != null)
+          aiModelConfigKey: _serializeAiModelConfigForDisk(
+            _memoryAiModelConfig!,
+            secured: _aiApiKeySecured,
+          ),
+        if (_memorySttConfig != null)
+          sttConfigKey: _serializeSttConfigForDisk(
+            _memorySttConfig!,
+            secured: _sttApiKeySecured,
+          ),
+        if (_memoryClientDeviceId != null && _memoryClientDeviceId!.isNotEmpty)
+          clientDeviceIdKey: _memoryClientDeviceId,
+        if (_memoryDebugLogEnabled != null)
+          debugLogEnabledKey: _memoryDebugLogEnabled,
+      };
+      try {
+        await _fileStore.writeJsonMap(payload);
+      } on Exception {
+        throw PetStoreFailure.write;
+      }
+      // 下一次偏好写入必须从刚落盘的快照组装完整文件。
+      if (snapshot != null) _memorySnapshot = snapshot;
+      if (bandJson != null) _memoryBandSnapshotLiteJson = bandJson;
+      if (history != null) {
+        _memoryHistory
+          ..clear()
+          ..addAll(history);
+      }
+      if (timeline != null) _memoryVoiceTimeline = timeline;
+      _fileStoreLoaded = true;
+      _loadFailure = null;
+    });
   }
 
   Future<Database?> _openDb() async {
@@ -364,7 +391,7 @@ class PetRepository {
     try {
       final dbDir = await getDatabasesPath();
       final dbPath = p.join(dbDir, dbFileName);
-      _db = await openDatabase(
+      final db = await openDatabase(
         dbPath,
         version: 1,
         onConfigure: (db) async {
@@ -409,8 +436,9 @@ class PetRepository {
         },
       );
       // 保持 DB_VERSION = 1 的向后兼容：旧安装升级后以幂等建表补齐偏好表
-      await _ensureAppPreferencesTable(_db!);
-      return _db;
+      await _ensureAppPreferencesTable(db);
+      _db = db;
+      return db;
     } on MissingPluginException {
       return null;
     } on StateError {
@@ -419,11 +447,12 @@ class PetRepository {
     } catch (err, st) {
       AppLogger.instance.error(
         'storage',
-        '打开本地 SQLite 数据库失败，降级为内存状态',
+        '打开本地 SQLite 数据库失败',
         error: err,
         stackTrace: st,
       );
-      return null;
+      _db = null;
+      rethrow;
     }
   }
 
@@ -1209,255 +1238,270 @@ class PetRepository {
     );
   }
 
-  /// 从已校验的存档备份全量恢复宠物快照、决策历史与语音时间轴
-  Future<void> replaceAllFromBackup(PetBackupPayload backup) async {
-    await _ensureFileStoreLoaded();
-    final encodedSnapshotJson = jsonEncode(backup.snapshot.toJson());
-    final bandLiteJson = jsonEncode(
-      projectBandSnapshot(backup.snapshot, backup.snapshot.events.lastTickAt)
-          .toJson(),
-    );
-    _memorySnapshot = backup.snapshot;
-    // 同步刷新去重缓存与手环精简快照，防止后续保存同旧状态被误跳过
-    _lastSavedSnapshotJson = encodedSnapshotJson;
-    _memoryBandSnapshotLiteJson = bandLiteJson;
-    _memoryHistory
-      ..clear()
-      ..addAll(backup.history);
-    _memoryVoiceTimeline = List<VoiceTimelineEntry>.from(backup.voiceTimeline);
-
-    final db = await _openDb();
-    if (db != null) {
-      await db.transaction((txn) async {
-        await txn.insert(
-          'rearscreen_snapshot',
-          {
-            'id': 1,
-            'snapshot_json': encodedSnapshotJson,
-            'updated_at': backup.snapshot.events.lastTickAt,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.insert(
-          'app_preferences',
-          {
-            'pref_key': bandSnapshotLiteKey,
-            'pref_value': bandLiteJson,
-            'updated_at': backup.snapshot.events.lastTickAt,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.delete('decision_history');
-        for (final entry in backup.history.reversed) {
-          await txn.insert('decision_history', {
-            'decision_json': jsonEncode(entry.decision.toJson()),
-            'outcome': entry.outcome,
-            'selected_option_label': entry.selectedOptionLabel,
-            'resolved_at': entry.resolvedAt,
-            'resolved_from': entry.resolvedFrom,
-            'voice_note': entry.voiceNote,
-          });
+  /// 恢复只允许显式替换格式损坏的文件，读权限异常时继续保护原件。
+  Future<void> replaceAllFromBackup(PetBackupPayload backup) =>
+      _stateQueue.run(() async {
+        try {
+          await _ensureFileStoreLoaded(retry: true);
+        } on PetStoreFailure catch (error) {
+          if (error != PetStoreFailure.invalid) rethrow;
         }
-        await txn.insert(
-          'app_preferences',
-          {
-            'pref_key': voiceTimelineKey,
-            'pref_value': jsonEncode(
-              backup.voiceTimeline.map((e) => e.toJson()).toList(),
-            ),
-            'updated_at': DateTime.now().millisecondsSinceEpoch,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        final db = await _openDb();
+        final saved = _SnapshotWrite(backup.snapshot);
+        if (db != null) {
+          await db.transaction((txn) async {
+            await saved.write(txn);
+            await txn.delete('decision_history');
+            for (final entry in backup.history.reversed) {
+              await _insertHistory(txn, entry);
+            }
+            await txn.insert('app_preferences', {
+              'pref_key': voiceTimelineKey,
+              'pref_value': jsonEncode(
+                backup.voiceTimeline.map((e) => e.toJson()).toList(),
+              ),
+              'updated_at': DateTime.now().millisecondsSinceEpoch,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
+          });
+        } else {
+          await _flushFileStore(
+            snapshot: saved.snapshot,
+            bandJson: saved.band,
+            history: backup.history,
+            timeline: backup.voiceTimeline,
+            restoring: true,
+          );
+          _memoryHistory
+            ..clear()
+            ..addAll(backup.history);
+          _memoryVoiceTimeline = List.of(backup.voiceTimeline);
+        }
+        await _publish(saved, db);
       });
-    } else {
-      await _flushFileStore();
-    }
-    await NativeBridge.instance.notifySnapshotChanged(
-      backup.snapshot,
-      preEncodedJson: encodedSnapshotJson,
-      alreadyPersistedInDb: db != null,
-    );
-  }
 
-  /// 读取最新快照、合并小米背屏/小米手环离线动作队列并按 nowMs 执行纯函数结算
+  /// SQLite 同一事务读档、合并、落盘、确认本批。失败时缓存和通知均不前进。
   Future<HydratedPetState> hydrate(
     int nowMs, {
     required PocketPetSnapshot Function(int nowMs) fallbackBuilder,
     List<PendingRearActionRecord>? queuedRearActionsOverride,
-  }) async {
-    PocketPetSnapshot? loaded;
-    List<DecisionHistoryEntry> history = const [];
-
+  }) => _stateQueue.run(() async {
+    await _ensureFileStoreLoaded(retry: true);
     final db = await _openDb();
-    if (db != null) {
-      final snapRows = await db.query(
-        'rearscreen_snapshot',
-        where: 'id = 1',
-        limit: 1,
+    late _SnapshotWrite saved;
+    final invalid = <int>[];
+    Future<HydratedPetState> restore(Transaction? txn) async {
+      final loaded = txn == null ? _memorySnapshot : await _readSnapshot(txn);
+      final history = txn == null
+          ? List.of(_memoryHistory)
+          : await _readHistory(txn);
+      final actions =
+          queuedRearActionsOverride ??
+          (txn == null
+              ? const <PendingRearActionRecord>[]
+              : await _readActions(txn, 0));
+      final batch = _mergeActions(
+        loaded ?? fallbackBuilder(nowMs),
+        history,
+        actions,
+        nowMs,
+        trackDelivery: txn != null && queuedRearActionsOverride == null,
       );
-      if (snapRows.isNotEmpty) {
-        final rawJson = snapRows.first['snapshot_json'] as String;
-        loaded = PocketPetSnapshot.fromJson(
-          jsonDecode(rawJson) as Map<String, dynamic>,
-        );
-      }
-
-      final histRows = await db.query(
-        'decision_history',
-        orderBy: 'resolved_at DESC',
-        limit: 50,
-      );
-      history = histRows.map((row) {
-        final decMap =
-            jsonDecode(row['decision_json'] as String) as Map<String, dynamic>;
-        return DecisionHistoryEntry(
-          decision: PendingDecision.fromJson(decMap),
-          outcome: row['outcome'] as String,
-          resolvedAt: (row['resolved_at'] as num).toInt(),
-          selectedOptionLabel: row['selected_option_label'] as String?,
-          resolvedFrom: row['resolved_from'] as String?,
-          voiceNote: row['voice_note'] as String?,
-        );
-      }).toList();
-    } else {
-      await _ensureFileStoreLoaded();
-      loaded = _memorySnapshot;
-      history = List<DecisionHistoryEntry>.from(_memoryHistory);
-    }
-
-    var snapshot = loaded ?? fallbackBuilder(nowMs);
-
-    // 拉取并合并背屏/手环在 App 后台/息屏期间提交的动作
-    final queuedRearActions = queuedRearActionsOverride ??
-        await NativeBridge.instance.drainPendingRearActions();
-    final mergedHistory = List<DecisionHistoryEntry>.from(history);
-    var mergedCount = 0;
-    var hasBandResolved = false;
-    final resolvedRearDecisions = <DecisionResolution>[];
-    for (final item in queuedRearActions) {
-      final action = item.tryParseAction();
-      if (action != null) {
-        if (action is ResolveDecisionAction) {
-          final res = action.resolution;
-          if (res.resolvedFrom == 'band') {
-            hasBandResolved = true;
-          }
-          PendingDecision? target;
-          for (final d in snapshot.pendingDecisions) {
-            if (d.decisionId == res.decisionId) {
-              target = d;
-              break;
-            }
-          }
-          // 安全红线双保险：极高危决策严禁接受来自背屏或小米手环的 approved 回执
-          final isSecondaryHardware =
-              res.resolvedFrom == 'rearscreen' || res.resolvedFrom == 'band';
-          if (target != null &&
-              target.riskLevel == DecisionRiskLevel.critical &&
-              isSecondaryHardware &&
-              res.outcome == 'approved') {
-            continue;
-          }
-          resolvedRearDecisions.add(res);
-
-          // 背屏或手环选择「稍后回主屏审阅（deferred）」：保留主屏待办，绝不从待办队列误删
-          if (isSecondaryHardware && res.outcome == 'deferred') {
-            mergedCount++;
-            continue;
-          }
-
-          // 非 deferred 拍板同步补记到本地决策归档，确保离线/断网拍板在信箱归档可见
-          if (target != null && res.outcome != 'deferred') {
-            final alreadyArchived = mergedHistory.any(
-              (entry) => entry.decision.decisionId == target!.decisionId,
-            );
-            if (!alreadyArchived) {
-              String? optionLabel;
-              if (res.selectedOptionId != null && target.options != null) {
-                for (final opt in target.options!) {
-                  if (opt.id == res.selectedOptionId) {
-                    optionLabel = opt.label;
-                    break;
-                  }
-                }
-              }
-              final archivedEntry = DecisionHistoryEntry(
-                decision: target,
-                outcome: res.outcome,
-                resolvedAt: res.resolvedAt > 0 ? res.resolvedAt : item.createdAt,
-                selectedOptionLabel: optionLabel,
-                resolvedFrom: res.resolvedFrom,
-                voiceNote: res.voiceNote,
-              );
-              await appendDecisionHistory(archivedEntry);
-              mergedHistory.insert(0, archivedEntry);
-            }
-          }
+      saved = _SnapshotWrite(batch.state.snapshot);
+      if (txn != null) {
+        for (final entry in batch.added) {
+          await _insertHistory(txn, entry);
         }
-        snapshot = applyAction(snapshot, action, item.createdAt);
-        mergedCount++;
+        await saved.write(txn);
+        if (queuedRearActionsOverride == null) {
+          for (final row in batch.status.entries) {
+            if (row.value == _malformed) invalid.add(row.key);
+            await txn.update(
+              'pending_rearscreen_actions',
+              {'consumed': row.value},
+              where: 'id = ? AND consumed = 0',
+              whereArgs: [row.key],
+            );
+          }
+          // 兼容旧版已消费记录。隔离行和待回传行不会被当作普通历史清除。
+          await txn.execute(
+            'DELETE FROM pending_rearscreen_actions WHERE id IN '
+            '(SELECT id FROM pending_rearscreen_actions WHERE consumed = 1 ORDER BY id LIMIT 100)',
+          );
+        }
+      } else if (saved.json != _lastSavedSnapshotJson ||
+          batch.added.isNotEmpty) {
+        await _flushFileStore(
+          snapshot: saved.snapshot,
+          bandJson: saved.band,
+          history: batch.state.history,
+        );
+        _memoryHistory
+          ..clear()
+          ..addAll(batch.state.history);
       }
+      return batch.state;
     }
 
-    // 最终推进至当前时间戳结算
-    snapshot = settleState(snapshot, nowMs);
-    await saveSnapshot(snapshot);
+    final result = db == null
+        ? await restore(null)
+        : await db.transaction(restore);
+    if (invalid.isNotEmpty) {
+      AppLogger.instance.warn(
+        'storage',
+        '已隔离无法解析的硬件动作',
+        fields: {'rowIds': invalid.take(20).toList(), 'count': invalid.length},
+      );
+    }
+    if (saved.json != _lastSavedSnapshotJson ||
+        result.mergedRearActionCount > 0) {
+      await _publish(saved, db);
+    }
+    return result;
+  });
 
-    return HydratedPetState(
-      snapshot: snapshot,
-      history: mergedHistory,
-      mergedRearActionCount: mergedCount,
-      resolvedRearDecisions: resolvedRearDecisions,
-      hasBandResolvedDecision: hasBandResolved,
+  Future<PocketPetSnapshot?> _readSnapshot(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'rearscreen_snapshot',
+      where: 'id = 1',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return PocketPetSnapshot.fromJson(
+      jsonDecode(rows.single['snapshot_json'] as String)
+          as Map<String, dynamic>,
     );
   }
 
-  /// 持久化权威快照并即时广播通知小米背屏 ContentProvider 与 iOS App Group
-  Future<void> saveSnapshot(PocketPetSnapshot snapshot) async {
-    await _ensureFileStoreLoaded();
-    _memorySnapshot = snapshot;
-    final encodedJson = jsonEncode(snapshot.toJson());
-    if (encodedJson == _lastSavedSnapshotJson) {
-      return;
-    }
-    _lastSavedSnapshotJson = encodedJson;
-    final bandLiteJson = jsonEncode(
-      projectBandSnapshot(snapshot, snapshot.events.lastTickAt).toJson(),
+  Future<List<DecisionHistoryEntry>> _readHistory(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'decision_history',
+      orderBy: 'resolved_at DESC, id DESC',
+      limit: 50,
     );
-    _memoryBandSnapshotLiteJson = bandLiteJson;
-    final db = await _openDb();
-    var persistedInDb = false;
-    if (db != null) {
-      await db.insert(
-        'rearscreen_snapshot',
-        {
-          'id': 1,
-          'snapshot_json': encodedJson,
-          'updated_at': snapshot.events.lastTickAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+    return rows.map(_decodeHistory).toList();
+  }
+
+  DecisionHistoryEntry _decodeHistory(Map<String, Object?> row) =>
+      DecisionHistoryEntry(
+        decision: PendingDecision.fromJson(
+          jsonDecode(row['decision_json'] as String) as Map<String, dynamic>,
+        ),
+        outcome: row['outcome'] as String,
+        resolvedAt: row['resolved_at'] as int,
+        selectedOptionLabel: row['selected_option_label'] as String?,
+        resolvedFrom: row['resolved_from'] as String?,
+        voiceNote: row['voice_note'] as String?,
       );
-      // 同步落盘小米手环精简快照投影（≤ 1.2 KB），供 Android 原生 Interconnect 零引擎唤醒直读
-      await db.insert(
-        'app_preferences',
-        {
-          'pref_key': bandSnapshotLiteKey,
-          'pref_value': bandLiteJson,
-          'updated_at': snapshot.events.lastTickAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      persistedInDb = true;
-    } else {
-      await _flushFileStore();
-    }
+
+  Future<List<PendingRearActionRecord>> _readActions(
+    DatabaseExecutor db,
+    int status,
+  ) async {
+    final rows = await db.query(
+      'pending_rearscreen_actions',
+      where: 'consumed = ?',
+      whereArgs: [status],
+      orderBy: 'id ASC',
+    );
+    return rows
+        .map(
+          (row) => PendingRearActionRecord(
+            id: row['id'] as int,
+            actionType: row['action_type'] as String,
+            payloadJson: row['payload_json'] as String,
+            createdAt: row['created_at'] as int,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> _insertHistory(
+    DatabaseExecutor db,
+    DecisionHistoryEntry entry,
+  ) async {
+    await db.insert('decision_history', {
+      'decision_json': jsonEncode(entry.decision.toJson()),
+      'outcome': entry.outcome,
+      'selected_option_label': entry.selectedOptionLabel,
+      'resolved_at': entry.resolvedAt,
+      'resolved_from': entry.resolvedFrom,
+      'voice_note': entry.voiceNote,
+    });
+  }
+
+  /// 快照与手环投影共同提交成功后，才允许去重和通知宿主。
+  Future<void> saveSnapshot(PocketPetSnapshot snapshot) =>
+      _stateQueue.run(() async {
+        await _ensureFileStoreLoaded();
+        final saved = _SnapshotWrite(snapshot);
+        if (saved.json == _lastSavedSnapshotJson) return;
+        final db = await _openDb();
+        if (db == null) {
+          await _flushFileStore(snapshot: snapshot, bandJson: saved.band);
+        } else {
+          await db.transaction(saved.write);
+        }
+        await _publish(saved, db);
+      });
+
+  Future<void> _publish(_SnapshotWrite saved, Database? db) async {
+    _memorySnapshot = saved.snapshot;
+    _lastSavedSnapshotJson = saved.json;
+    _memoryBandSnapshotLiteJson = saved.band;
     await NativeBridge.instance.notifySnapshotChanged(
-      snapshot,
-      preEncodedJson: encodedJson,
-      alreadyPersistedInDb: persistedInDb,
+      saved.snapshot,
+      preEncodedJson: saved.json,
+      alreadyPersistedInDb: db != null,
     );
   }
+
+  /// 冷启动或重新连线时只补发已结算回执。网络等待不会持有数据库锁。
+  Future<List<DecisionHistoryEntry>> deliverRearDecisions(
+    Future<RearDelivery> Function(DecisionResolution) send,
+  ) => _deliveryQueue.run(() async {
+    final db = await _openDb();
+    final changes = <DecisionHistoryEntry>[];
+    if (db == null) return changes;
+    for (final row in await _readActions(db, _awaitingBridge)) {
+      final action = row.tryParseAction();
+      if (action is! ResolveDecisionAction) continue;
+      final res = action.resolution;
+      final status = await send(res);
+      if (status == RearDelivery.retry) continue;
+      final entry = await db.transaction((txn) async {
+        final n = await txn.update(
+          'pending_rearscreen_actions',
+          {'consumed': _done},
+          where: 'id = ? AND consumed = ?',
+          whereArgs: [row.id, _awaitingBridge],
+        );
+        if (n != 1 || res.outcome == 'deferred') return null;
+        final candidates = await txn.query(
+          'decision_history',
+          where: 'resolved_at = ? AND outcome = ?',
+          whereArgs: [res.resolvedAt, 'pending'],
+        );
+        for (final item in candidates) {
+          if (_decodeHistory(item).decision.decisionId != res.decisionId) {
+            continue;
+          }
+          final outcome = status == RearDelivery.confirmed
+              ? res.outcome
+              : 'invalid';
+          await txn.update(
+            'decision_history',
+            {'outcome': outcome},
+            where: 'id = ?',
+            whereArgs: [item['id']],
+          );
+          return _decodeHistory({...item, 'outcome': outcome});
+        }
+        return null;
+      });
+      if (entry != null) changes.add(entry);
+    }
+    return changes;
+  });
 
   /// 读取最新预序列化的小米手环精简快照 JSON（供调试或原生同步兜底）
   Future<String?> loadLatestBandSnapshotLiteJson() async {
@@ -1483,14 +1527,7 @@ class PetRepository {
     _memoryHistory.insert(0, entry);
     final db = await _openDb();
     if (db != null) {
-      await db.insert('decision_history', {
-        'decision_json': jsonEncode(entry.decision.toJson()),
-        'outcome': entry.outcome,
-        'selected_option_label': entry.selectedOptionLabel,
-        'resolved_at': entry.resolvedAt,
-        'resolved_from': entry.resolvedFrom,
-        'voice_note': entry.voiceNote,
-      });
+      await _insertHistory(db, entry);
     } else {
       await _flushFileStore();
     }

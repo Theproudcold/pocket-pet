@@ -1029,6 +1029,8 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
         else
           ...filtered.map((item) {
         final outcomeText = switch (item.outcome) {
+          'pending' => '待回传',
+          'invalid' => '回执失效',
           'approved' => '已批准',
           'denied' => '已拒绝',
           'selected' => '已选：${item.selectedOptionLabel ?? ''}',

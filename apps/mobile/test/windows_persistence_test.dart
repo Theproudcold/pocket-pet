@@ -147,7 +147,92 @@ void main() {
       expect(devId2, devId1);
     });
 
-    test('存档恢复落盘与损坏 JSON 优雅兜底不崩溃', () async {
+    test('读取失败不会建新档，偏好和快照写入也不会覆盖原件', () async {
+      final dir = await Directory.systemTemp.createTemp('pet_read_guard_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File(p.join(dir.path, 'pet.json'));
+      for (final raw in [
+        '',
+        '{bad',
+        '[]',
+        '{}',
+        '{"schemaVersion":1,"snapshot":{}}',
+        '{"schemaVersion":2}',
+        '{"schemaVersion":1,"history":[{}]}',
+        '{"schemaVersion":1,"sound_preferences":42}',
+      ]) {
+        await file.writeAsString(raw);
+        final repo = PetRepository(fileStorePath: file.path);
+        await expectLater(
+          repo.hydrate(1, fallbackBuilder: createInitialSnapshot),
+          throwsA(PetStoreFailure.invalid),
+        );
+        await expectLater(
+          repo.saveRandomActionsEnabled(false),
+          throwsA(PetStoreFailure.invalid),
+        );
+        await expectLater(
+          repo.saveSnapshot(createInitialSnapshot(2)),
+          throwsA(PetStoreFailure.invalid),
+        );
+        expect(await file.readAsString(), raw);
+      }
+    });
+
+    test('读取失败后只有显式重试才能解除写保护', () async {
+      final dir = await Directory.systemTemp.createTemp('pet_repair_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File(p.join(dir.path, 'pet.json'));
+      final repo = PetRepository(fileStorePath: file.path);
+      await file.writeAsString('{');
+      await expectLater(
+        repo.hydrate(1, fallbackBuilder: createInitialSnapshot),
+        throwsA(PetStoreFailure.invalid),
+      );
+      await file.delete();
+      await expectLater(
+        repo.saveSnapshot(createInitialSnapshot(2)),
+        throwsA(PetStoreFailure.invalid),
+      );
+      expect(await file.exists(), isFalse);
+      await repo.hydrate(3, fallbackBuilder: createInitialSnapshot);
+      expect(await file.exists(), isTrue);
+    });
+
+    test('读错误可重试，写错误后相同快照仍能保存并重启读取', () async {
+      final dir = await Directory.systemTemp.createTemp('pet_io_retry_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File(p.join(dir.path, 'pet.json'));
+      final repo = PetRepository(fileStorePath: file.path);
+      await Directory(file.path).create();
+      await expectLater(
+        repo.hydrate(1, fallbackBuilder: createInitialSnapshot),
+        throwsA(PetStoreFailure.read),
+      );
+      await Directory(file.path).delete();
+      final first = await repo.hydrate(
+        1,
+        fallbackBuilder: createInitialSnapshot,
+      );
+      final old = await file.readAsBytes();
+      final next = first.snapshot.copyWith(
+        pet: first.snapshot.pet.copyWith(name: '重试成功'),
+      );
+      final block = await Directory('${file.path}.tmp').create();
+      await expectLater(
+        repo.saveSnapshot(next),
+        throwsA(PetStoreFailure.write),
+      );
+      expect(await file.readAsBytes(), old);
+      await block.delete();
+      await repo.saveSnapshot(next);
+      final restored = await PetRepository(
+        fileStorePath: file.path,
+      ).hydrate(2, fallbackBuilder: createInitialSnapshot);
+      expect(restored.snapshot.pet.name, '重试成功');
+    });
+
+    test('损坏存档仅在显式恢复后替换', () async {
       final dir = await Directory.systemTemp.createTemp('pocket_pet_win_bak_');
       addTearDown(() async {
         if (await dir.exists()) {
@@ -157,15 +242,13 @@ void main() {
       final statePath = p.join(dir.path, 'pocket_pet_state.json');
       const nowMs = 1764205000000;
 
-      // 先写入损坏 JSON，验证重启读取优雅回落默认快照
       await File(statePath).writeAsString('{broken_json');
       final brokenRepo = PetRepository(fileStorePath: statePath);
-      final recovered = await brokenRepo.hydrate(
-        nowMs,
-        fallbackBuilder: createInitialSnapshot,
-        queuedRearActionsOverride: const [],
+      await expectLater(
+        brokenRepo.hydrate(nowMs, fallbackBuilder: createInitialSnapshot),
+        throwsA(PetStoreFailure.invalid),
       );
-      expect(recovered.snapshot.pet.name, isNotEmpty);
+      expect(await File(statePath).readAsString(), '{broken_json');
 
       // 备份恢复后重新加载应持久化新名字
       final base = createInitialSnapshot(nowMs);

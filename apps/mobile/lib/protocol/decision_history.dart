@@ -15,6 +15,7 @@ class DecisionHistoryEntry {
   factory DecisionHistoryEntry.fromResolution({
     required PendingDecision decision,
     required DecisionResolution resolution,
+    bool pendingDelivery = false,
   }) {
     String? optionLabel;
     final selectedId = resolution.selectedOptionId;
@@ -28,7 +29,7 @@ class DecisionHistoryEntry {
     }
     return DecisionHistoryEntry(
       decision: decision,
-      outcome: resolution.outcome,
+      outcome: pendingDelivery ? 'pending' : resolution.outcome,
       resolvedAt: resolution.resolvedAt,
       selectedOptionLabel: optionLabel,
       resolvedFrom: resolution.resolvedFrom,

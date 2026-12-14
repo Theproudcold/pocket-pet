@@ -232,6 +232,7 @@ class PendingRearActionRecord {
   PetAction? tryParseAction() {
     try {
       final map = jsonDecode(payloadJson) as Map<String, dynamic>;
+      if (map['type'] != actionType) return null;
       return PetAction.fromJson(map);
     } catch (_) {
       return null;

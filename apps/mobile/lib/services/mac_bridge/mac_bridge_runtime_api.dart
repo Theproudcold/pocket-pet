@@ -103,6 +103,54 @@ mixin _MacBridgeRuntimeApiMixin on _MacBridgeClientBase {
     }
   }
 
+  /// WebSocket 写入成功不代表服务端已消费。硬件补发使用有明确答复的 HTTP 接口。
+  Future<RearDelivery> deliverRearDecision(
+    DecisionResolution resolution,
+  ) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null ||
+        !cfg.enabled ||
+        !cfg.isConfigured ||
+        base == null ||
+        base.isEmpty) {
+      return RearDelivery.retry;
+    }
+    try {
+      final reply = await _transport.request(
+        method: 'POST',
+        uri: Uri.parse('$base/v1/decisions/resolve'),
+        headers: {
+          'Authorization': 'Bearer ${cfg.bearerToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(resolution.toJson()),
+      );
+      if (reply.statusCode == 410 || reply.statusCode == 404) {
+        return RearDelivery.invalid;
+      }
+      final body = jsonDecode(reply.body) as Map<String, dynamic>;
+      if (reply.statusCode == 200 && body['ok'] == true) {
+        return RearDelivery.confirmed;
+      }
+      if (reply.statusCode == 409 && body['error'] == 'ALREADY_RESOLVED') {
+        final existing = body['existingResolution'] as Map<String, dynamic>;
+        final matches =
+            existing['decisionId'] == resolution.decisionId &&
+            existing['outcome'] == resolution.outcome &&
+            existing['selectedOptionId'] == resolution.selectedOptionId;
+        return matches ? RearDelivery.confirmed : RearDelivery.invalid;
+      }
+      if (reply.statusCode == 400 ||
+          body['error'] == 'CRITICAL_REQUIRES_MAIN_SCREEN') {
+        return RearDelivery.invalid;
+      }
+    } catch (_) {
+      AppLogger.instance.warn('bridge', '硬件回执未获确认，保留待回传记录');
+    }
+    return RearDelivery.retry;
+  }
+
   /// 同步切换 Mac 端 STT 引擎（cloud / mlx_whisper）或静音仅字幕配置
   Future<bool> updateVoiceConfig({
     String? sttProvider,

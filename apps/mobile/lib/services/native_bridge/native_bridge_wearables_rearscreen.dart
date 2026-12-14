@@ -61,32 +61,6 @@ mixin _NativeBridgeWearablesRearScreenMixin on _NativeBridgeBase {
     }
   }
 
-  /// 拉取并标记消费小米背屏离线期间通过 ContentProvider 写入的动作队列
-  Future<List<PendingRearActionRecord>> drainPendingRearActions() async {
-    if (!_supportsNative) return const [];
-    try {
-      final raw = await _channel.invokeListMethod<dynamic>(
-        'drainPendingRearActions',
-      );
-      if (raw == null) return const [];
-      return raw
-          .whereType<Map<dynamic, dynamic>>()
-          .map(
-            (e) => PendingRearActionRecord(
-              id: (e['id'] as num).toInt(),
-              actionType: e['actionType'] as String,
-              payloadJson: e['payloadJson'] as String,
-              createdAt: (e['createdAt'] as num).toInt(),
-            ),
-          )
-          .toList(growable: false);
-    } on MissingPluginException {
-      return const [];
-    } on PlatformException {
-      return const [];
-    }
-  }
-
   /// 探测小米背屏 Shizuku 通道就绪态与系统 AI 壁纸槽位
   Future<RearScreenDeployStatus> getRearScreenDeployStatus() async {
     if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) {

@@ -19,6 +19,18 @@ class _SnapshotWrite {
       'snapshot_json': json,
       'updated_at': snapshot.events.lastTickAt,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+    // 不使用 lastTickAt 当版本号。同毫秒校准和时间回拨仍保持提交顺序。
+    await txn.rawInsert('''
+      INSERT OR REPLACE INTO rear_display_snapshot
+        (id, revision, public_json, private_json, updated_at)
+      VALUES (1, COALESCE((SELECT revision FROM rear_display_snapshot WHERE id=1), 0)+1, ?, ?, ?)
+    ''', [
+      jsonEncode(projectRearSnapshot(snapshot)),
+      snapshot.calibration.showTaskDetails
+          ? jsonEncode(projectRearSnapshot(snapshot, unlocked: true))
+          : null,
+      snapshot.events.lastTickAt,
+    ]);
     await txn.insert('app_preferences', {
       'pref_key': PetRepository.bandSnapshotLiteKey,
       'pref_value': band,

@@ -740,6 +740,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17Pro.copyWith(
                                   aodEnabled: cal.aodEnabled,
+                                  showTaskDetails: cal.showTaskDetails,
                                   styleMode: cal.styleMode,
                                 ),
                               );
@@ -758,6 +759,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17ProMax.copyWith(
                                   aodEnabled: cal.aodEnabled,
+                                  showTaskDetails: cal.showTaskDetails,
                                   styleMode: cal.styleMode,
                                 ),
                               );
@@ -767,6 +769,14 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                       ],
                     ),
                     const SizedBox(height: 6),
+                    SettingsSwitchRow(
+                      title: '解锁后显示任务和字幕',
+                      subtitle: '关闭时仅显示待办数量，审批回主屏处理',
+                      value: cal.showTaskDetails,
+                      onChanged: (enabled) => data.onUpdateCalibration(
+                        cal.copyWith(showTaskDetails: enabled),
+                      ),
+                    ),
                     SettingsSwitchRow(
                       title: '息屏显示（AOD）',
                       subtitle: '纯黑极简线稿，亮灭屏自动防烧屏位移',

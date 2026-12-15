@@ -644,6 +644,8 @@ export interface RearScreenCalibration {
   offsetX: number;
   offsetY: number;
   aodEnabled: boolean;
+  /** 仅设备解锁且本机明确开启时显示任务与字幕。 */
+  showTaskDetails?: boolean;
   /** 背屏视觉样式模式（缺省按 editorial 杂志留白处理，保持旧快照兼容） */
   styleMode?: RearScreenStyleMode;
 }
@@ -798,3 +800,17 @@ export type BandOutboundAction =
   | { type: 'medicine' }
   | { type: 'trigger_voice' }
   | { type: 'resolve_decision'; resolution: DecisionResolution };
+
+
+/** 只读展示投影，使用 schemaVersion 兼容早期模板。独立回执列不参与存档去重。 */
+export interface RearScreenSnapshotLite extends Omit<PocketPetSnapshot, 'postcards'> {
+  rearVersion: 1;
+  revision: number;
+  /** 同一存档修订也可能发生锁屏或回执变化，按宿主单调时钟排序。 */
+  delivery: number;
+  redacted: boolean;
+  pendingCount: number;
+  pendingDeadlines: number[];
+  travelDestinationIds: string[];
+  postcards?: never;
+}

@@ -219,6 +219,7 @@ export class SimulatorBridge implements RearScreenBridge {
       calibration: {
         ...REAR_SCREEN_PRESETS[preset],
         aodEnabled: this.snapshot.calibration.aodEnabled,
+        showTaskDetails: this.snapshot.calibration.showTaskDetails ?? false,
         styleMode: this.snapshot.calibration.styleMode ?? DEFAULT_REAR_SCREEN_STYLE_MODE,
       },
     };

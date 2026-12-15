@@ -217,7 +217,8 @@ describe('背屏 3D 棚拍陶瓷主体、12 件微配饰与眼窝 AO 渲染', ()
       expect(container.innerHTML).toContain('viewBox="-96 -108 192 192"');
       expect(container.innerHTML).toContain(`data-aod-form="${item.form}"`);
       expect(container.innerHTML).toContain('aodRimStroke');
-      expect(container.innerHTML).toContain('aodAmberStroke');
+      expect(container.innerHTML).not.toContain('aodAmberStroke');
+      expect(new Set(container.innerHTML.match(/#[0-9a-f]{6}/gi))).toEqual(new Set(['#909090']));
       expect(container.innerHTML).not.toContain('<image');
       expect(container.innerHTML).not.toContain('data:image/webp');
     }
@@ -280,9 +281,9 @@ describe('背屏 3D 棚拍陶瓷主体、12 件微配饰与眼窝 AO 渲染', ()
       }),
       null,
     );
-    expect(container.innerHTML).toContain('class="aod-signal-ring"');
+    expect(container.innerHTML).not.toContain('class="aod-signal-ring"');
 
-    // adultInk 空闲态保留头顶闲置星环，协同态切换为信号环且不叠加 r="8.5" 重叠圆环
+    // adultInk 始终保留形态星环，不能通过线稿推断工作状态
     renderer.update(
       'idle',
       buildRiveInputs({
@@ -308,7 +309,7 @@ describe('背屏 3D 棚拍陶瓷主体、12 件微配饰与眼窝 AO 渲染', ()
       }),
       null,
     );
-    expect(container.innerHTML).toContain('class="aod-signal-ring"');
-    expect(container.innerHTML).not.toContain('r="8.5"');
+    expect(container.innerHTML).not.toContain('class="aod-signal-ring"');
+    expect(container.innerHTML).toContain('r="8.5"');
   });
 });

@@ -1155,6 +1155,7 @@ class RearScreenCalibration {
     required this.offsetX,
     required this.offsetY,
     required this.aodEnabled,
+    this.showTaskDetails = false,
     this.styleMode = RearScreenStyleMode.editorial,
   });
 
@@ -1166,6 +1167,7 @@ class RearScreenCalibration {
   final int offsetX;
   final int offsetY;
   final bool aodEnabled;
+  final bool showTaskDetails;
   final RearScreenStyleMode styleMode;
 
   static const mi17Pro = RearScreenCalibration(
@@ -1201,6 +1203,7 @@ class RearScreenCalibration {
     int? offsetX,
     int? offsetY,
     bool? aodEnabled,
+    bool? showTaskDetails,
     RearScreenStyleMode? styleMode,
   }) =>
       RearScreenCalibration(
@@ -1212,6 +1215,7 @@ class RearScreenCalibration {
         offsetX: offsetX ?? this.offsetX,
         offsetY: offsetY ?? this.offsetY,
         aodEnabled: aodEnabled ?? this.aodEnabled,
+        showTaskDetails: showTaskDetails ?? this.showTaskDetails,
         styleMode: styleMode ?? this.styleMode,
       );
 
@@ -1225,6 +1229,7 @@ class RearScreenCalibration {
         offsetX: (json['offsetX'] as num).toInt(),
         offsetY: (json['offsetY'] as num).toInt(),
         aodEnabled: json['aodEnabled'] as bool,
+        showTaskDetails: json['showTaskDetails'] == true,
         styleMode: RearScreenStyleMode.fromWire(json['styleMode']),
       );
 
@@ -1237,6 +1242,7 @@ class RearScreenCalibration {
         'offsetX': offsetX,
         'offsetY': offsetY,
         'aodEnabled': aodEnabled,
+        if (showTaskDetails) 'showTaskDetails': true,
         'styleMode': styleMode.wireValue,
       };
 }
@@ -1429,8 +1435,11 @@ class PocketPetSnapshot {
         postcards: postcards ?? this.postcards,
       );
 
-  factory PocketPetSnapshot.fromJson(Map<String, dynamic> json) =>
-      PocketPetSnapshot(
+  factory PocketPetSnapshot.fromJson(Map<String, dynamic> json) {
+    if (json.containsKey('rearVersion')) {
+      throw const FormatException('背屏投影不可用作主存档');
+    }
+    return PocketPetSnapshot(
         schemaVersion: (json['schemaVersion'] as num).toInt(),
         pet: PetProfile.fromJson(json['pet'] as Map<String, dynamic>),
         stats: PetStats.fromJson(json['stats'] as Map<String, dynamic>),
@@ -1454,6 +1463,7 @@ class PocketPetSnapshot {
                 .toList(growable: false) ??
             const [],
       );
+  }
 
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
@@ -1662,4 +1672,13 @@ class EquipCoasterAction extends PetAction {
   const EquipCoasterAction(this.coasterId);
 
   final String coasterId;
+}
+
+
+/// 用于 Provider 展示的单向数据，修订号由 SQLite 事务分配。不可作为主屏存档恢复。
+class RearScreenSnapshotLite {
+  const RearScreenSnapshotLite(this._fields);
+  final Map<String, dynamic> _fields;
+
+  Map<String, dynamic> toJson() => Map.unmodifiable(_fields);
 }

@@ -230,6 +230,12 @@ export class CeramicSvgPetRenderer {
   }
 
   /** 触发背屏丰富物理动画（摸头、戳脸、弹肚、撒娇跳、转圈、蹭蹭、抛起、喂食、清洁等） */
+  dispose(): void {
+    if (this.reactionTimeoutId !== null) window.clearTimeout(this.reactionTimeoutId);
+    this.reactionTimeoutId = null;
+    this.cachedSvgEl = null;
+  }
+
   triggerReaction(kind: PetReactionKind): void {
     const svg =
       this.cachedSvgEl ??

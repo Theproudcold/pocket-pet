@@ -72,6 +72,13 @@ void main() {
       expect(xml, contains('screenWidth="904"'));
       expect(xml, contains('screenHeight="572"'));
       expect(xml, contains('content://com.pocketpet.provider/state'));
+      for (final event in ['init', 'pause', 'resume', 'enterAod', 'exitAod']) {
+        expect(xml, contains('action="$event"'));
+      }
+      expect(xml, contains('__setRearPaused'));
+      expect(xml, contains('__setAod'));
+      expect(xml, isNot(contains('<FrameRateCommand rate="0"')));
+      expect('name="pocketPetState" command="refresh"'.allMatches(xml), hasLength(1));
       expect(xml, contains('action="enterEdit"'));
       expect(xml, contains('action="exitEdit"'));
       expect(xml, contains('__setEditMode'));

@@ -1,5 +1,11 @@
 package com.pocketpet.pocket_pet_mobile
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import android.os.SystemClock
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -26,7 +32,25 @@ class PocketPetContentProvider : ContentProvider() {
         val ctx = context ?: return false
         NativeFileLogger.init(ctx.applicationContext)
         dbHelper = PocketPetDatabaseHelper(ctx.applicationContext)
+        // Provider 与应用同寿命，锁屏变化即使没有新存档也需要重新选择公开投影。
+        ctx.applicationContext.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                context.contentResolver.notifyChange(STATE_URI, null)
+            }
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
         return true
+    }
+
+    private fun unlocked(ctx: Context): Boolean = try {
+        val keyguard = ctx.getSystemService(KeyguardManager::class.java)
+        allowRearDetails(ctx.getSystemService(PowerManager::class.java)?.isInteractive,
+            keyguard?.isKeyguardLocked, keyguard?.isDeviceLocked)
+    } catch (_: SecurityException) {
+        false
     }
 
     private fun checkAccess(ctx: Context, stateOnly: Boolean): RearAccess {
@@ -58,10 +82,12 @@ class PocketPetContentProvider : ContentProvider() {
                 val cursor = MatrixCursor(arrayOf("snapshot_json", "updated_at", "receipts_json"))
                 // 壁纸预览使用前端内置的初始宠物，完全不读真实快照和操作记录。
                 if (access == RearAccess.PREVIEW) {
-                    cursor.addRow(arrayOf<Any>("{}", 0L, "[]"))
+                    cursor.addRow(arrayOf<Any>("""{"preview":true}""", 0L, "[]"))
                 } else {
-                    val latest = dbHelper.readLatestSnapshot()
-                    cursor.addRow(arrayOf<Any>(latest?.first ?: "{}", latest?.second ?: 0L, dbHelper.readRearReceipts()))
+                    val delivery = SystemClock.elapsedRealtimeNanos() / 1000
+                    val latest = dbHelper.readDisplay(unlocked(ctx), delivery)
+                    cursor.addRow(arrayOf<Any>(latest?.json ?: "{}", latest?.updatedAt ?: 0L,
+                        dbHelper.readRearReceipts(latest?.details == true)))
                     cursor.setNotificationUri(ctx.contentResolver, STATE_URI)
                 }
                 cursor
@@ -106,6 +132,7 @@ class PocketPetContentProvider : ContentProvider() {
 
     private fun handleRearAction(context: Context, type: String?, payload: String?): Long {
         if (type == null || payload == null) return -1L
+        if ((type == "resolve_decision" || type == "trigger_voice") && !unlocked(context)) return -1L
         return try {
             HardwareActionDispatcher.dispatchAction(context, dbHelper, type, payload, "rearscreen")
         } catch (error: Exception) {

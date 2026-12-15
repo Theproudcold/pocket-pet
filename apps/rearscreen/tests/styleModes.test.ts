@@ -116,7 +116,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
     expect(formatRearDate(ts, 'companion')).toBe('3月8日');
   });
 
-  it('describeRearAodStatus 在息屏常态清零留白，仅在待拍板/虚弱/伴工时显露精简提示', () => {
+  it('describeRearAodStatus 息屏不显示工作、待办、健康提示', () => {
     const base = createInitialSnapshot(1_700_000_000_000);
     expect(describeRearAodStatus(base)).toEqual({ text: '', tone: 'idle' });
 
@@ -130,7 +130,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
       ...base,
       stats: { ...base.stats, isSick: true, health: 22 },
     };
-    expect(describeRearAodStatus(sick)).toEqual({ text: '需要照料', tone: 'danger' });
+    expect(describeRearAodStatus(sick)).toEqual({ text: '', tone: 'idle' });
 
     const working = {
       ...base,
@@ -142,10 +142,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
         updatedAt: 1_700_000_000_000,
       },
     };
-    expect(describeRearAodStatus(working)).toEqual({
-      text: 'Codex 运行测试中',
-      tone: 'accent',
-    });
+    expect(describeRearAodStatus(working)).toEqual({ text: '', tone: 'idle' });
 
     const withDecision = {
       ...working,
@@ -162,9 +159,6 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
         },
       ],
     };
-    expect(describeRearAodStatus(withDecision)).toEqual({
-      text: '有 1 项待确认',
-      tone: 'danger',
-    });
+    expect(describeRearAodStatus(withDecision)).toEqual({ text: '', tone: 'idle' });
   });
 });

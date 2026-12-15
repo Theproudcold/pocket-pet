@@ -64,6 +64,12 @@ mixin _NativeBridgeWearablesRearScreenMixin on _NativeBridgeBase {
       };
       if (!skipPayloadForAndroid) {
         args['snapshotJson'] = preEncodedJson ?? jsonEncode(snapshot.toJson());
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          args['rearPublic'] = jsonEncode(projectRearSnapshot(snapshot));
+          if (snapshot.calibration.showTaskDetails) {
+            args['rearPrivate'] = jsonEncode(projectRearSnapshot(snapshot, unlocked: true));
+          }
+        }
       }
       await _channel.invokeMethod<void>('notifySnapshotChanged', args);
     } on MissingPluginException {

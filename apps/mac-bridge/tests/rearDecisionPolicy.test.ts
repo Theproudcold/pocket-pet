@@ -1,3 +1,5 @@
+import { isValidPetSnapshot } from '../src/storage/storeHelpers.js';
+import { createInitialSnapshot } from '@pocket-pet/engine';
 import { describe, expect, it } from 'vitest';
 import { VoiceIntentRouter } from '../src/voice/intentRouter.js';
 import { BridgeStore } from '../src/store.js';
@@ -47,4 +49,10 @@ describe('背屏决策边界', () => {
       expect(store.listPendingDecisions()).toHaveLength(1);
     },
   );
+});
+
+it('背屏投影不能通过存档接口覆盖主数据', () => {
+  const full = createInitialSnapshot(1700000000000);
+  expect(isValidPetSnapshot(full)).toBe(true);
+  expect(isValidPetSnapshot({ ...full, rearVersion: 1 })).toBe(false);
 });

@@ -22,7 +22,7 @@ import {
   type RearHapticKind,
   type RearHapticTelemetry,
 } from './haptics.js';
-import type { RearScreenBridge } from './mamlBridge.js';
+import type { RearDisplayMode, RearScreenBridge } from './mamlBridge.js';
 import {
   buildRiveInputs,
   type PetFaceOverride,
@@ -225,6 +225,12 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   };
 
   let renderer: RearPetRenderer | null = null;
+  let screenMode: RearDisplayMode | undefined;
+  let resetGesture = () => {};
+  let aodClock: number | undefined;
+  let idleTimer: number | undefined;
+  let simulatedSleep = false;
+  let simulatedEdit = false;
   let renderMountSeq = 0;
   let dockAutoHideTimer: number | null = null;
   let highRiskArmTimer: number | null = null;
@@ -294,35 +300,60 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     render(bridge.getSnapshot(), bridge.getNowMs());
   }
 
-  /** 统一 AOD 息屏切换入口（真机 __setAod 与桌面模拟器共用，保证清理高危态与 ±6px 烧屏偏移行为一致） */
-  function setAodMode(entering: boolean, randomizeShift = entering): void {
-    const effective = entering && bridge.getSnapshot().calibration.aodEnabled;
-    ui.aodMode = effective;
-    bridge.setAodActive?.(effective);
-    ui.dockOpen = false;
-    ui.decisionOpen = false;
-    clearHighRiskArmState(false);
-    if (effective) {
-      ui.editMode = false;
-      if (randomizeShift) {
-        ui.aodShiftX = Math.floor(Math.random() * 13) - 6;
-        ui.aodShiftY = Math.floor(Math.random() * 13) - 6;
-      }
-    } else {
-      ui.aodShiftX = 0;
-      ui.aodShiftY = 0;
-    }
+  function setAodMode(entering: boolean): void {
+    simulatedSleep = entering;
     render(bridge.getSnapshot(), bridge.getNowMs());
   }
 
   function setEditMode(entering: boolean): void {
-    ui.editMode = entering;
-    if (entering) {
-      ui.dockOpen = false;
-      ui.decisionOpen = false;
-      clearHighRiskArmState(false);
-    }
+    simulatedEdit = entering;
     render(bridge.getSnapshot(), bridge.getNowMs());
+  }
+
+  function markActive(): void {
+    if (screenMode !== 'active' || !appShell) return;
+    appShell.rearCanvas.classList.remove('quiet');
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => appShell?.rearCanvas.classList.add('quiet'), 15000);
+  }
+
+  // 息屏只校正时钟文本，不查询宿主、不推进宠物状态，也不重绘整页。
+  function tickAodClock(): void {
+    if (screenMode !== 'aod' || !appShell || document.hidden) return;
+    const now = bridge.getNowMs();
+    appShell.clockTime.textContent = formatClockTime(now);
+    slotHtmlCache.delete(appShell.clockTime);
+    aodClock = window.setTimeout(tickAodClock, 60000 - now % 60000);
+  }
+
+  function changeScreenMode(mode: RearDisplayMode): void {
+    if (screenMode === mode) return;
+    screenMode = mode;
+    clearTimeout(aodClock);
+    clearTimeout(idleTimer);
+    resetGesture();
+    clearHighRiskArmState(false);
+    clearRearComboTimeout();
+    rearComboCount = rearComboDeadlineMs = 0;
+    for (const t of [dockAutoHideTimer, faceOverrideTimer, lookResetTimer, statsPeekTimer, promotionCueTimer]) {
+      if (t !== null) clearTimeout(t);
+    }
+    dockAutoHideTimer = faceOverrideTimer = lookResetTimer = statsPeekTimer = promotionCueTimer = null;
+    if (lookRafId !== null) window.cancelAnimationFrame(lookRafId);
+    lookRafId = null;
+    ui.faceOverride = ui.promotionText = null;
+    ui.lookX = ui.lookY = 0;
+    ui.editMode = mode === 'edit';
+    ui.aodMode = mode === 'aod' || mode === 'black';
+    ui.dockOpen = ui.decisionOpen = ui.statsPeek = false;
+    ui.aodShiftX = mode === 'aod' ? Math.floor(Math.random() * 13) - 6 : 0;
+    ui.aodShiftY = mode === 'aod' ? Math.floor(Math.random() * 13) - 6 : 0;
+    appShell?.rearFxLayer.replaceChildren();
+    renderMountSeq++;
+    renderer?.dispose?.();
+    renderer = null;
+    if (mode === 'active') markActive();
+    if (mode === 'aod') tickAodClock();
   }
 
   function isRearComboHudAllowed(): boolean {
@@ -531,7 +562,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       ui.showSafeZone = value;
       render(bridge.getSnapshot(), bridge.getNowMs());
     },
-    getAodMode: () => ui.aodMode,
+    getAodMode: () => simulatedSleep,
     setAodMode,
     getEditMode: () => ui.editMode,
     setEditMode,
@@ -547,8 +578,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       render(bridge.getSnapshot(), bridge.getNowMs());
     },
     resetUiState: () => {
-      ui.aodMode = false;
-      ui.editMode = false;
+      simulatedSleep = simulatedEdit = false;
       ui.dockOpen = false;
       ui.decisionOpen = false;
       clearHighRiskArmState(false);
@@ -573,8 +603,6 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   if (bridge.isMamlRuntime) {
     document.body.classList.add('maml-mode');
     ui.showCutout = false;
-    window.__setAod = (flag: number | boolean) => setAodMode(Boolean(flag), true);
-    window.__setEditMode = (flag: number | boolean) => setEditMode(Boolean(flag));
   }
 
   function ensureAppShell(root: HTMLElement): RearAppShell {
@@ -671,8 +699,14 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     if (!root) return;
 
     const shell = ensureAppShell(root);
+    const mode = bridge.displayMode ?? (document.hidden ? 'black' :
+      simulatedSleep ? (snapshot.calibration.aodEnabled ? 'aod' : 'black') :
+      simulatedEdit ? 'edit' : 'active');
+    changeScreenMode(mode);
+    shell.rearCanvas.dataset.display = mode;
+    shell.rearCanvas.dataset.hint = mode === 'waiting' ? bridge.syncHint ?? '正在同步' : '';
     const time = formatClockTime(nowMs);
-    const activeDecision = snapshot.pendingDecisions[0];
+    const activeDecision = mode === 'active' ? snapshot.pendingDecisions[0] : undefined;
     if (!activeDecision) {
       ui.decisionOpen = false;
       clearHighRiskArmState(false);
@@ -696,12 +730,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     });
 
     const cal = snapshot.calibration;
-    const styleMode = resolveRearStyleMode(cal.styleMode);
-    if (!cal.aodEnabled && ui.aodMode) {
-      ui.aodMode = false;
-      bridge.setAodActive?.(false);
-    }
-
+    const styleMode = ui.aodMode ? 'editorial' : resolveRearStyleMode(cal.styleMode);
     const tx = cal.offsetX + (ui.aodMode ? ui.aodShiftX : 0);
     const ty = cal.offsetY + (ui.aodMode ? ui.aodShiftY : 0);
     const stageTransform = `translate3d(${tx}px, ${ty}px, 0)`;
@@ -711,7 +740,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const scaleX = vw > 0 ? vw / cal.canvasWidth : 1;
     const scaleY = vh > 0 ? vh / cal.canvasHeight : 1;
 
-    const overlayAllowed = !ui.aodMode && !ui.editMode;
+    const overlayAllowed = mode === 'active';
     if ((!overlayAllowed || ui.decisionOpen) && (rearComboCount > 0 || rearComboTimer !== null)) {
       resetRearCombo();
     }
@@ -795,7 +824,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const dateText = formatRearDate(nowMs, styleMode);
     if (shell.clockDate.textContent !== dateText) shell.clockDate.textContent = dateText;
     const peekActive = ui.statsPeek && overlayAllowed;
-    const statusSummary = ui.aodMode
+    const statusSummary = !overlayAllowed
       ? describeRearAodStatus(snapshot)
       : describeRearStatus(snapshot);
     shell.clockStatus.classList.toggle('stats-peek', peekActive);
@@ -810,7 +839,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const statusText = peekActive
       ? formatStatsPeekLine(snapshot)
       : statusSummary.text;
-    shell.clockStatus.hidden = ui.aodMode && statusText === '';
+    shell.clockStatus.hidden = !overlayAllowed;
     if (shell.clockStatus.textContent !== statusText) {
       shell.clockStatus.textContent = statusText;
     }
@@ -917,6 +946,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
 
     // 4. 复用同一个宠物渲染器实例
     const effectiveFace = overlayAllowed ? ui.faceOverride : null;
+    if (mode === 'black' || mode === 'waiting') {
+      shell.petArtMount.replaceChildren();
+      return;
+    }
     if (!renderer) {
       renderMountSeq += 1;
       const mountSeq = renderMountSeq;
@@ -928,7 +961,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       );
       const riveLoader = window.__POCKET_PET_RIVE_LOADER__;
       if (
-        REAR_RIV_ASSET_MANIFEST.hasRivAsset &&
+        mode === 'active' && REAR_RIV_ASSET_MANIFEST.hasRivAsset &&
         !ui.forceVectorFallback &&
         wasmSupported &&
         riveLoader
@@ -1160,12 +1193,12 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       petSlot.classList.remove('pressing');
     };
 
+    resetGesture = () => {
+      resetPointer();
+      suppressNextClick = false;
+    };
     petSlot.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      if (ui.aodMode) {
-        setAodMode(false);
-        return;
-      }
       if (ui.editMode || ui.decisionOpen) return;
       pointerId = e.pointerId;
       startX = e.clientX;
@@ -1376,6 +1409,15 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   function bindPersistentInteractions(shell: RearAppShell): void {
     const { rearCanvas: canvas, petSlot, clockBlock, sidebarMount } = shell;
 
+    // 真机只能由宿主唤醒。跨入编辑或息屏时丢弃未结束的触摸。
+    for (const name of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
+      canvas.addEventListener(name, event => {
+        if (screenMode !== 'active') {
+          event.stopImmediatePropagation();
+          event.preventDefault();
+        } else if (name === 'pointerdown') markActive();
+      }, true);
+    }
     bindPetGestures(petSlot);
 
     // 轻点右侧时钟区：3.5 秒高亮四维状态速览并显示等级与昵称
@@ -1384,10 +1426,6 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         return;
       }
       e.stopPropagation();
-      if (ui.aodMode) {
-        setAodMode(false);
-        return;
-      }
       if (ui.editMode || ui.decisionOpen) return;
       toggleStatsPeek();
     });
@@ -1405,10 +1443,6 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         return;
       }
       if (performance.now() - lastPetGestureAt < 350) return;
-      if (ui.aodMode) {
-        setAodMode(false);
-        return;
-      }
       if (ui.editMode || ui.decisionOpen) return;
       ui.dockOpen = !ui.dockOpen;
       if (ui.dockOpen) scheduleDockAutoHide();
@@ -1505,16 +1539,16 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     }
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearHighRiskArmState();
-    else render(bridge.getSnapshot(), bridge.getNowMs());
+  if (!bridge.isMamlRuntime) document.addEventListener('visibilitychange', () => {
+    render(bridge.getSnapshot(), bridge.getNowMs());
   });
 
   bridge.subscribe((snapshot, nowMs, meta) => {
     const prev = prevRenderedSnapshot;
     prevRenderedSnapshot = snapshot;
     render(snapshot, nowMs);
-    if (meta?.feedback && !ui.aodMode && !ui.editMode && !document.hidden) {
+    if (screenMode !== 'active') return;
+    if (meta?.feedback) {
       emitRearFx('pet_tap', meta.feedback);
     }
     if (prev && !meta?.promotionPreview) {

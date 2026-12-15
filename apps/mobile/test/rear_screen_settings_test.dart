@@ -583,7 +583,14 @@ void main() {
         );
       }
 
-      // 切换至 17 Pro Max 机型时，保留当前选中的翻页时钟样式与 AOD 开关
+      final privacy = find.text('解锁后显示任务和字幕');
+      expect(latestCal?.showTaskDetails, isFalse);
+      await tester.ensureVisible(privacy);
+      await tester.tap(privacy);
+      await tester.pumpAndSettle();
+      expect(latestCal?.showTaskDetails, isTrue);
+
+      // 切换机型时，保留样式、隐私设置和 AOD 开关
       final proMaxBtn = find.text('17 Pro Max');
       await tester.ensureVisible(proMaxBtn);
       await tester.tap(proMaxBtn);
@@ -591,6 +598,7 @@ void main() {
       expect(latestCal?.preset, 'mi17promax');
       expect(latestCal?.styleMode, RearScreenStyleMode.flip);
       expect(latestCal?.aodEnabled, isTrue);
+      expect(latestCal?.showTaskDetails, isTrue);
     });
 
     testWidgets('360dp 窄屏与 1.25x 大字号下遍历 4 种背屏样式零布局溢出', (tester) async {

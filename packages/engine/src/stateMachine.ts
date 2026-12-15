@@ -585,6 +585,7 @@ export function issueTravelPostcard(
   existing: readonly TravelPostcard[],
   endsAt: number,
   durationHours: number,
+  destinationIds?: readonly string[],
 ): TravelPostcard[] {
   if (durationHours < MIN_POSTCARD_TRAVEL_HOURS) {
     return [...existing];
@@ -592,7 +593,7 @@ export function issueTravelPostcard(
   const eligible = TRAVEL_POSTCARD_CATALOG.filter((entry) => entry.minHours <= durationHours);
   if (eligible.length === 0) return [...existing];
 
-  const collected = new Set(existing.map((item) => item.destinationId));
+  const collected = new Set(destinationIds ?? existing.map((item) => item.destinationId));
   let chosen =
     durationHours >= DEEP_POSTCARD_TRAVEL_HOURS
       ? eligible.find(
@@ -602,7 +603,7 @@ export function issueTravelPostcard(
   chosen ??= eligible.find((entry) => !collected.has(entry.destinationId));
   if (!chosen) {
     const slot =
-      (Math.floor(Math.max(0, endsAt) / MS_PER_HOUR) + existing.length) % eligible.length;
+      (Math.floor(Math.max(0, endsAt) / MS_PER_HOUR) + (destinationIds?.length ?? existing.length)) % eligible.length;
     chosen = eligible[slot] ?? eligible[0];
   }
   if (!chosen) return [...existing];
@@ -624,6 +625,7 @@ export function issueTravelPostcard(
 function settleCompletedActivity(
   snapshot: PocketPetSnapshot,
   nowMs: number,
+  destinationIds?: readonly string[],
 ): Pick<PocketPetSnapshot, 'pet' | 'activity' | 'postcards'> {
   const currentPostcards = snapshot.postcards ?? [];
   if (snapshot.activity.type === 'idle' || nowMs < snapshot.activity.endsAt) {
@@ -665,11 +667,12 @@ function settleCompletedActivity(
       stampsGain = 1;
       shardsGain = 0;
     } else {
-      const collectedBefore = new Set(currentPostcards.map((item) => item.destinationId));
+      const collectedBefore = new Set(destinationIds ?? currentPostcards.map((item) => item.destinationId));
       nextPostcards = issueTravelPostcard(
         currentPostcards,
         snapshot.activity.endsAt,
         durationHours,
+        destinationIds,
       );
       const latestCard = nextPostcards[nextPostcards.length - 1];
       const isNewDestination =
@@ -705,7 +708,11 @@ function settleCompletedActivity(
  * 纯函数离线时间戳状态结算
  * 严禁依赖前端 setInterval 累减，任何状态读取或用户动作前均先执行此结算。
  */
-export function settleState(snapshot: PocketPetSnapshot, nowMs: number): PocketPetSnapshot {
+export function settleState(
+  snapshot: PocketPetSnapshot, nowMs: number,
+  // 背屏只携带目的地 ID 列表。与完整相册共用同一选取和奖励算法。
+  destinationIds?: readonly string[],
+): PocketPetSnapshot {
   const deltaMs = nowMs - snapshot.events.lastTickAt;
 
   // 时钟回拨保护：不做负向计算，保留原游标
@@ -723,10 +730,10 @@ export function settleState(snapshot: PocketPetSnapshot, nowMs: number): PocketP
   // 日程结束时立即结算成长和周计数，最多分割一次。
   const { endsAt, type } = snapshot.activity;
   if (type !== 'idle' && endsAt > snapshot.events.lastTickAt && endsAt < nowMs) {
-    return settleState(settleState(snapshot, endsAt), nowMs);
+    return settleState(settleState(snapshot, endsAt, destinationIds), nowMs, destinationIds);
   }
   const { stats, events, idleHours } = advanceOffline(snapshot, nowMs);
-  const { pet, activity, postcards } = settleCompletedActivity(snapshot, nowMs);
+  const { pet, activity, postcards } = settleCompletedActivity(snapshot, nowMs, destinationIds);
   const petWithIdle = growTraits(pet, { idleHours });
   const activeDecisions = snapshot.pendingDecisions.filter((d) => d.expiresAt > nowMs);
 

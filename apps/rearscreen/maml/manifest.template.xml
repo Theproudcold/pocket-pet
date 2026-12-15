@@ -18,11 +18,17 @@
   <Var name="rear_action_payload" type="string" expression="''" const="true" />
   <Var name="rear_haptic_pattern" type="string" expression="'pet_tap'" const="true" />
 
+  <!-- WebView 可能晚于宿主事件加载，保留三个正交状态供首次读取。 -->
+  <Var name="rear_paused" type="string" expression="'0'" const="true" />
+  <Var name="rear_sleep" type="string" expression="'0'" const="true" />
+  <Var name="rear_edit" type="string" expression="'0'" const="true" />
+
   <VariableBinders>
     <!-- 零 Flutter Engine 冷启直读最新宠物状态快照；查询完成瞬间通知 WebView 读取变量，动态文本不进入脚本 -->
     <ContentProviderBinder
       name="pocketPetState"
       uri="content://com.pocketpet.provider/state"
+      queryAtStart="false"
       columns="snapshot_json,receipts_json"
       countName="has_snapshot">
       <Variable name="snapshot_json" type="string" column="snapshot_json" row="0" />
@@ -43,9 +49,6 @@
       columns="ok"
       queryAtStart="false">
       <Variable name="action_ok" type="number" column="ok" row="0" />
-      <Trigger>
-        <BinderCommand name="pocketPetState" command="refresh" />
-      </Trigger>
     </ContentProviderBinder>
 
     <!-- 背屏线性马达波形触发（按需触发） -->
@@ -86,39 +89,32 @@
 
   <ExternalCommands>
     <Trigger action="init">
-      <BinderCommand name="pocketPetState" command="refresh" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
-        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
-        delay="800" />
+      <VariableCommand name="rear_paused" type="string" expression="'0'" />
+      <WebViewCommand target="wv" command="runjs" params="window.__setRearPaused &amp;&amp; window.__setRearPaused(0)" />
+    </Trigger>
+    <Trigger action="pause">
+      <VariableCommand name="rear_paused" type="string" expression="'1'" />
+      <WebViewCommand target="wv" command="runjs" params="window.__setRearPaused &amp;&amp; window.__setRearPaused(1)" />
     </Trigger>
     <Trigger action="resume">
-      <BinderCommand name="pocketPetState" command="refresh" />
-      <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0); window.__setEditMode &amp;&amp; window.__setEditMode(0)" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
-        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
-        delay="320" />
+      <VariableCommand name="rear_paused" type="string" expression="'0'" />
+      <WebViewCommand target="wv" command="runjs" params="window.__setRearPaused &amp;&amp; window.__setRearPaused(0)" />
     </Trigger>
     <Trigger action="enterEdit">
+      <VariableCommand name="rear_edit" type="string" expression="'1'" />
       <WebViewCommand target="wv" command="runjs" params="window.__setEditMode &amp;&amp; window.__setEditMode(1)" />
     </Trigger>
     <Trigger action="exitEdit">
+      <VariableCommand name="rear_edit" type="string" expression="'0'" />
       <WebViewCommand target="wv" command="runjs" params="window.__setEditMode &amp;&amp; window.__setEditMode(0)" />
     </Trigger>
     <Trigger action="enterAod">
+      <VariableCommand name="rear_sleep" type="string" expression="'1'" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(1)" />
     </Trigger>
     <Trigger action="exitAod">
-      <BinderCommand name="pocketPetState" command="refresh" />
+      <VariableCommand name="rear_sleep" type="string" expression="'0'" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0)" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
-        params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
-        delay="320" />
     </Trigger>
   </ExternalCommands>
 </Widget>

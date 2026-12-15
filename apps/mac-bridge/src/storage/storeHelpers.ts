@@ -29,7 +29,7 @@ export function sanitizeLogMessage(message: string): string {
 export function isValidPetSnapshot(value: unknown): value is PocketPetSnapshot {
   if (!value || typeof value !== 'object') return false;
   const raw = value as Record<string, unknown>;
-  if (raw.schemaVersion !== 1) return false;
+  if (raw.schemaVersion !== 1 || 'rearVersion' in raw) return false;
   const pet = raw.pet as Record<string, unknown> | undefined;
   const stats = raw.stats as Record<string, unknown> | undefined;
   const events = raw.events as Record<string, unknown> | undefined;

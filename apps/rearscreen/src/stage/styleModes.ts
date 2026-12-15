@@ -1,3 +1,4 @@
+import { isLite } from '../rearSnapshot.js';
 import {
   DEFAULT_REAR_SCREEN_STYLE_MODE,
   REAR_SCREEN_STYLE_MODES,
@@ -51,12 +52,13 @@ export function formatRearDate(nowMs: number, mode: RearScreenStyleMode): string
 
 /** 生成去冗余后的背屏状态轻提示与语义色调 */
 export function describeRearStatus(snapshot: PocketPetSnapshot): RearStatusSummary {
-  if (snapshot.pendingDecisions.length > 0) {
+  const count = isLite(snapshot) ? snapshot.pendingCount : snapshot.pendingDecisions.length;
+  if (count > 0) {
     const hasHighOrCritical = snapshot.pendingDecisions.some(
       (item) => item.riskLevel === 'high' || item.riskLevel === 'critical',
     );
     return {
-      text: `有 ${snapshot.pendingDecisions.length} 项待确认`,
+      text: `有 ${count} 项待确认`,
       tone: hasHighOrCritical ? 'danger' : 'accent',
     };
   }
@@ -81,26 +83,8 @@ export function describeRearStatus(snapshot: PocketPetSnapshot): RearStatusSumma
   return { text: '静静陪着你', tone: 'idle' };
 }
 
-/** 生成 AOD 息屏极简轻提示：常态彻底清零留白，仅待拍板/虚弱/伴工时克制显露 */
-export function describeRearAodStatus(snapshot: PocketPetSnapshot): RearStatusSummary {
-  if (snapshot.pendingDecisions.length > 0) {
-    const hasHighOrCritical = snapshot.pendingDecisions.some(
-      (item) => item.riskLevel === 'high' || item.riskLevel === 'critical',
-    );
-    return {
-      text: `有 ${snapshot.pendingDecisions.length} 项待确认`,
-      tone: hasHighOrCritical ? 'danger' : 'accent',
-    };
-  }
-  if (snapshot.stats.isSick) {
-    return { text: '需要照料', tone: 'danger' };
-  }
-  if (snapshot.agentBridge.connected && snapshot.agentBridge.activeCount > 0) {
-    return {
-      text: snapshot.agentBridge.currentTaskSummary ?? '安静伴工中',
-      tone: 'accent',
-    };
-  }
+/** 息屏不显示业务文字，即使此前收到的任务仍在内存里。 */
+export function describeRearAodStatus(_snapshot: PocketPetSnapshot): RearStatusSummary {
   return { text: '', tone: 'idle' };
 }
 

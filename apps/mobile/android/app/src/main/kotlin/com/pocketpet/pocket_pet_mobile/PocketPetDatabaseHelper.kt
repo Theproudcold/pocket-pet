@@ -78,6 +78,17 @@ class PocketPetDatabaseHelper(context: Context) :
             )
             db.execSQL(
                 """
+                CREATE TABLE IF NOT EXISTS rear_display_snapshot (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    revision INTEGER NOT NULL,
+                    public_json TEXT NOT NULL,
+                    private_json TEXT,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
                 CREATE TABLE IF NOT EXISTS rear_action_receipts (
                   action_id TEXT PRIMARY KEY,
                   queue_id INTEGER NOT NULL UNIQUE,
@@ -110,7 +121,18 @@ class PocketPetDatabaseHelper(context: Context) :
         return null
     }
 
-    fun upsertSnapshot(snapshotJson: String, updatedAt: Long) {
+    internal fun readDisplay(unlocked: Boolean, delivery: Long): RearDisplay? {
+        val db = readableDatabase
+        ensureTables(db)
+        // 锁屏时连私有列都不读入游标。
+        val details = if (unlocked) "private_json" else "NULL"
+        db.rawQuery("SELECT public_json,$details,revision,updated_at FROM rear_display_snapshot WHERE id=1", null).use {
+            if (!it.moveToFirst()) return null
+            return rearDisplay(it.getString(0), it.getString(1), it.getLong(2), it.getLong(3), unlocked, delivery)
+        }
+    }
+
+    fun upsertSnapshot(snapshotJson: String, updatedAt: Long, publicJson: String?, privateJson: String?) {
         val db = writableDatabase
         ensureTables(db)
         val values = ContentValues().apply {
@@ -118,12 +140,17 @@ class PocketPetDatabaseHelper(context: Context) :
             put("snapshot_json", snapshotJson)
             put("updated_at", updatedAt)
         }
-        db.insertWithOnConflict(
-            "rearscreen_snapshot",
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        db.beginTransaction()
+        try {
+            db.replaceOrThrow("rearscreen_snapshot", null, values)
+            db.execSQL("""INSERT OR REPLACE INTO rear_display_snapshot
+                (id,revision,public_json,private_json,updated_at)
+                VALUES (1,COALESCE((SELECT revision FROM rear_display_snapshot WHERE id=1),0)+1,?,?,?)""",
+                arrayOf<Any?>(publicJson ?: """{"rearVersion":0}""", if (publicJson == null) null else privateJson, updatedAt))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     internal data class Enqueued(val rowId: Long, val action: RearAction? = null)
@@ -147,6 +174,9 @@ class PocketPetDatabaseHelper(context: Context) :
             val snapshot = if (type == "resolve_decision" || type == "trigger_voice") {
                 JSONObject(readLatestSnapshot()?.first ?: "{}")
             } else JSONObject()
+            if (source == "rearscreen" && type == "resolve_decision") {
+                require(snapshot.optJSONObject("calibration")?.optBoolean("showTaskDetails") == true)
+            }
             val action = normalizeRearAction(type, raw, snapshot, now, source)
             val target = action.target
             if (target != null) {
@@ -228,14 +258,15 @@ class PocketPetDatabaseHelper(context: Context) :
         }
     }
 
-    fun readRearReceipts(): String {
+    fun readRearReceipts(details: Boolean): String {
         val db = readableDatabase
         ensureTables(db)
         val results = JSONArray()
         db.rawQuery(
             """SELECT action_id, action_type, decision_id, status, detail, updated_at, expires_at
                FROM rear_action_receipts WHERE action_id NOT LIKE 'band:%'
-               ORDER BY updated_at DESC, queue_id DESC LIMIT 32""", null
+               AND (? = '1' OR decision_id IS NULL)
+               ORDER BY updated_at DESC, queue_id DESC LIMIT 32""", arrayOf(if (details) "1" else "0")
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 results.put(JSONObject().put("id", cursor.getString(0)).put("type", cursor.getString(1))

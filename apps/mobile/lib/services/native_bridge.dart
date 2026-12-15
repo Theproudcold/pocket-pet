@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../protocol/models.dart';
+import '../engine/rear_projection.dart';
 import '../storage/pet_file_store_stub.dart'
     if (dart.library.io) '../storage/pet_file_store_io.dart';
 import 'app_logger.dart';

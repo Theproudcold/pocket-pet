@@ -959,11 +959,6 @@ body.maml-mode .rear-bezel {
   font-variant-numeric: tabular-nums;
 }
 
-.rear-canvas.aod-mode .clock-time {
-  color: #a8a097;
-  font-weight: 200;
-}
-
 .clock-date {
   margin-top: 10px;
   font-size: 19px;
@@ -983,18 +978,6 @@ body.maml-mode .rear-bezel {
 .clock-status.muted-quiet {
   opacity: 0.62;
   font-size: 14px;
-}
-
-.rear-canvas.aod-mode .clock-date {
-  color: #635d57;
-  letter-spacing: 0.04em;
-}
-
-.rear-canvas.aod-mode .clock-status {
-  color: #8c847b;
-  font-size: 16px;
-  margin-top: 10px;
-  opacity: 1;
 }
 
 /* 背屏极简图标化四维状态条（常态低存在感，低水位点亮唯一暖琥珀，AOD 自动隐去） */
@@ -1753,106 +1736,6 @@ body.maml-mode .rear-bezel {
   margin-top: 14px;
 }
 
-/* AOD 息屏模式跨样式防烧屏兜底与四模式艺术息屏排版：零动画节能，严守 < 8% 低亮像素 */
-.rear-canvas.aod-mode .pet-breathe,
-.rear-canvas.aod-mode .pet-sick-shiver,
-.rear-canvas.aod-mode .pet-egg-glow,
-.rear-canvas.aod-mode .pet-work-dot,
-.rear-canvas.aod-mode .pet-tier-dust,
-.rear-canvas.aod-mode .pet-star-halo,
-.rear-canvas.aod-mode .pet-signal-orb {
-  animation: none !important;
-}
-
-.rear-canvas.aod-mode .clock-status[hidden],
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[hidden] {
-  display: none;
-}
-
-.rear-canvas.aod-mode[data-style-mode="editorial"] .clock-time {
-  font-size: 88px;
-  letter-spacing: -2.8px;
-}
-
-.rear-canvas.aod-mode[data-style-mode="zen"] .clock-time {
-  font-size: 48px;
-  letter-spacing: -1.4px;
-}
-
-.rear-canvas.aod-mode[data-style-mode="zen"] .clock-date {
-  color: #5b5650;
-}
-
-.rear-canvas.aod-mode .flip-card {
-  background: transparent;
-  border-color: rgba(223, 214, 202, 0.16);
-  box-shadow: none;
-}
-
-.rear-canvas.aod-mode .flip-card::after {
-  height: 1px;
-  background: rgba(223, 214, 202, 0.09);
-}
-
-.rear-canvas.aod-mode .flip-digits {
-  color: #a8a097;
-  font-weight: 200;
-}
-
-.rear-canvas.aod-mode .flip-colon span {
-  width: 5px;
-  height: 5px;
-  background: rgba(217, 119, 54, 0.55);
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status {
-  margin-top: 12px;
-  padding: 10px 0 0 14px;
-  border-radius: 0;
-  background: transparent;
-  border-top: 1px solid rgba(223, 214, 202, 0.1);
-  border-right: none;
-  border-bottom: none;
-  border-left: none;
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status::before {
-  left: 0;
-  top: calc(50% + 5px);
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="idle"] {
-  padding-left: 0;
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="idle"]::before {
-  display: none;
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="accent"]::before {
-  width: 6px;
-  height: 6px;
-  background: #c9783e;
-  box-shadow: none;
-}
-
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="danger"]::before {
-  width: 6px;
-  height: 6px;
-  background: #c45656;
-  box-shadow: none;
-}
-
-.rear-canvas.aod-mode .clock-status[data-tone="accent"],
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="accent"] {
-  color: #c9783e;
-}
-
-.rear-canvas.aod-mode .clock-status[data-tone="danger"],
-.rear-canvas.aod-mode[data-style-mode="companion"] .clock-status[data-tone="danger"] {
-  color: #c45656;
-}
-
 /* 真机受限 MAML WebView 纯黑底免离屏 backdrop-filter 模糊，稳住 30/60fps 流畅度与功耗 */
 body.maml-mode .micro-pill,
 body.maml-mode .decision-teaser,
@@ -1870,4 +1753,40 @@ body.maml-mode .voice-banner {
 
 body.maml-mode .decision-overlay {
   background: rgba(16, 15, 14, 0.96);
+}
+
+/* 宿主状态优先于样式和触控。息屏无彩色提示，黑屏不绘制舞台。 */
+.rear-canvas:not([data-display="active"]) {
+  background: #000;
+  pointer-events: none;
+}
+.rear-canvas:is([data-display="black"], [data-display="waiting"]) > * {
+  display: none !important;
+}
+.rear-canvas[data-display="waiting"]::after {
+  content: attr(data-hint);
+  position: absolute;
+  inset: 0 0 0 var(--cutout-width);
+  display: grid;
+  place-items: center;
+  color: #aaa;
+  font-size: 24px;
+}
+.rear-canvas:not([data-display="active"]) *,
+.rear-canvas:not([data-display="active"]) *::before,
+.rear-canvas:not([data-display="active"]) *::after {
+  animation: none !important;
+  transition: none !important;
+}
+.rear-canvas.quiet .pet-figure:not([class*="anim-"]) *,
+.rear-canvas.quiet .ambient-glow {
+  animation-play-state: paused;
+}
+.rear-canvas.aod-mode[data-style-mode] .clock-time {
+  color: #909090;
+  font-size: 62px;
+  font-weight: 200;
+}
+.rear-canvas.aod-mode :is(.clock-date, .clock-status, .ambient-glow, .rear-fx-layer) {
+  display: none !important;
 }

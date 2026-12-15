@@ -214,8 +214,16 @@ extension _SettingsDiagnosticsCoordinator on _LivingRoomScreenState {
   }
 
   void _handleUpdateCalibration(RearScreenCalibration cal) {
+    final privacyChanged = cal.showTaskDetails != _snapshot.calibration.showTaskDetails;
     _updateState(() => _snapshot = _snapshot.copyWith(calibration: cal));
-    _scheduleCalibrationPersist();
+    if (privacyChanged) {
+      // 隐私开关不等待校准滑块的防抖，也不单独触发向电脑同步。
+      _calibrationPersistTimer?.cancel();
+      _calibrationPersistTimer = null;
+      _persistSnapshot(pushToBridge: false);
+    } else {
+      _scheduleCalibrationPersist();
+    }
   }
 
   void _handleToggleIosLiveActivity(bool enabled) {

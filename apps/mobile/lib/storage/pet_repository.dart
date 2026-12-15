@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../engine/band_projection.dart';
 import '../engine/pet_engine.dart';
+import '../engine/rear_projection.dart';
 import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
 import '../services/ai_model_client.dart';
@@ -480,6 +481,15 @@ class PetRepository {
       CREATE TABLE IF NOT EXISTS app_preferences (
         pref_key TEXT PRIMARY KEY,
         pref_value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS rear_display_snapshot (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision INTEGER NOT NULL,
+        public_json TEXT NOT NULL,
+        private_json TEXT,
         updated_at INTEGER NOT NULL
       )
     ''');

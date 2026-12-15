@@ -1,0 +1,238 @@
+{
+  "initialState": {
+    "schemaVersion": 1,
+    "pet": {
+      "name": "糯米",
+      "species": "origin",
+      "stage": "baby",
+      "level": 4,
+      "exp": 230,
+      "coins": 290,
+      "skinId": "default",
+      "evolutionPath": 0,
+      "ascensionTier": 0,
+      "growthTraits": {
+        "careCount": 0,
+        "workCount": 0,
+        "idleHours": 0
+      },
+      "unlockedPaths": [],
+      "accessories": {
+        "head": 0,
+        "face": 0,
+        "neck": 0
+      },
+      "maxTapCombo": 0,
+      "checkInStreak": 0,
+      "claimedAchievements": [],
+      "ownedAccessories": [],
+      "kilnShards": 3,
+      "travelStamps": 2,
+      "dailyFirstFeedClaimed": false,
+      "dailyFirstDecisionClaimed": false,
+      "dailyTapExpEarned": 0,
+      "weeklyFeedCount": 0,
+      "weeklyTravelCount": 0,
+      "weeklyWorkCount": 0,
+      "weeklyRewardClaimed": false,
+      "equippedCoaster": "none",
+      "ownedCoasters": []
+    },
+    "stats": {
+      "hunger": 86,
+      "hygiene": 92,
+      "mood": 88,
+      "health": 96,
+      "isSick": false
+    },
+    "expression": "speaking",
+    "activity": {
+      "type": "traveling",
+      "label": "去岚山喝茶",
+      "startedAt": 1700014400000,
+      "endsAt": 1700028800000
+    },
+    "events": {
+      "poopCount": 0,
+      "coinDrop": 0,
+      "lastTickAt": 1700014400000
+    },
+    "inventory": {
+      "food": 6,
+      "snack": 4,
+      "medicine": 2
+    },
+    "agentBridge": {
+      "connected": true,
+      "activeCount": 1,
+      "currentTaskSummary": "正在检查测试结果",
+      "earnedCoinsThisSession": 0,
+      "updatedAt": 1700014400000
+    },
+    "pendingDecisions": [
+      {
+        "decisionId": "dec-expired",
+        "source": "Claude Code",
+        "kind": "approval",
+        "riskLevel": "critical",
+        "title": "已过期极高危任务",
+        "summary": "应该被自动过滤掉",
+        "createdAt": 1700004400000,
+        "expiresAt": 1700014400000
+      },
+      {
+        "decisionId": "dec-low",
+        "source": "Codex",
+        "kind": "approval",
+        "riskLevel": "low",
+        "title": "运行单测",
+        "summary": "执行 vitest 校验",
+        "diffPreview": "内容仅供主屏查看",
+        "createdAt": 1700013400000,
+        "expiresAt": 1700018000000
+      },
+      {
+        "decisionId": "dec-high",
+        "source": "Claude Code",
+        "kind": "approval",
+        "riskLevel": "high",
+        "title": "推送 main 分支？",
+        "summary": "将推送 3 个提交并触发构建",
+        "commandPreview": "git push origin main",
+        "diffPreview": "@@ -1,3 +1,5 @@ secret_diff",
+        "createdAt": 1700013900000,
+        "expiresAt": 1700018000000
+      }
+    ],
+    "voice": {
+      "status": "speaking",
+      "route": "phone_mic",
+      "silentSubtitleOnly": true,
+      "transcript": "仅主屏保存的长转写",
+      "replyText": "稍后确认",
+      "updatedAt": 1700014400000
+    },
+    "calibration": {
+      "preset": "mi17pro",
+      "canvasWidth": 904,
+      "canvasHeight": 572,
+      "cutoutWidth": 282,
+      "cornerRadius": 92,
+      "offsetX": 0,
+      "offsetY": 0,
+      "aodEnabled": true,
+      "showTaskDetails": true,
+      "styleMode": "editorial"
+    },
+    "postcards": [
+      {
+        "id": "pc_1700014400000_jingdezhen_kiln",
+        "destinationId": "jingdezhen_kiln",
+        "title": "景德镇 · 清晨柴窑",
+        "note": "天刚泛白时蹲在窑口听木柴轻响，带回一缕温润松烟气。",
+        "collectedAt": 1700014400000,
+        "durationHours": 4
+      }
+    ]
+  },
+  "expected": {
+    "schemaVersion": 1,
+    "rearVersion": 1,
+    "redacted": false,
+    "pet": {
+      "name": "糯米",
+      "species": "origin",
+      "stage": "baby",
+      "level": 4,
+      "exp": 230,
+      "coins": 290,
+      "skinId": "default",
+      "evolutionPath": 0,
+      "ascensionTier": 0,
+      "growthTraits": {
+        "careCount": 0,
+        "workCount": 0,
+        "idleHours": 0
+      },
+      "unlockedPaths": [],
+      "accessories": {
+        "head": 0,
+        "face": 0,
+        "neck": 0
+      },
+      "maxTapCombo": 0,
+      "kilnShards": 3,
+      "travelStamps": 2
+    },
+    "stats": {
+      "hunger": 86,
+      "hygiene": 92,
+      "mood": 88,
+      "health": 96,
+      "isSick": false
+    },
+    "events": {
+      "poopCount": 0,
+      "coinDrop": 0,
+      "lastTickAt": 1700014400000
+    },
+    "inventory": {
+      "food": 6,
+      "snack": 4,
+      "medicine": 2
+    },
+    "activity": {
+      "type": "traveling",
+      "startedAt": 1700014400000,
+      "endsAt": 1700028800000,
+      "label": "去岚山喝茶"
+    },
+    "travelDestinationIds": [
+      "jingdezhen_kiln"
+    ],
+    "expression": "speaking",
+    "calibration": {
+      "preset": "mi17pro",
+      "canvasWidth": 904,
+      "canvasHeight": 572,
+      "cutoutWidth": 282,
+      "cornerRadius": 92,
+      "offsetX": 0,
+      "offsetY": 0,
+      "aodEnabled": true,
+      "showTaskDetails": true,
+      "styleMode": "editorial"
+    },
+    "agentBridge": {
+      "connected": true,
+      "activeCount": 1,
+      "earnedCoinsThisSession": 0,
+      "updatedAt": 1700014400000,
+      "currentTaskSummary": "正在检查测试结果"
+    },
+    "voice": {
+      "status": "speaking",
+      "route": "phone_mic",
+      "silentSubtitleOnly": true,
+      "updatedAt": 1700014400000,
+      "replyText": "稍后确认"
+    },
+    "pendingCount": 2,
+    "pendingDeadlines": [
+      1700018000000,
+      1700018000000
+    ],
+    "pendingDecisions": [
+      {
+        "decisionId": "dec-low",
+        "kind": "approval",
+        "riskLevel": "low",
+        "createdAt": 1700013400000,
+        "expiresAt": 1700018000000,
+        "source": "Codex",
+        "title": "运行单测",
+        "summary": "执行 vitest 校验"
+      }
+    ]
+  }
+}

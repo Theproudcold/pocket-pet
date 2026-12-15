@@ -137,6 +137,10 @@ export class CeramicVectorRendererAdapter implements RearPetRenderer {
   triggerReaction(kind: PetReactionKind): void {
     this.inner.triggerReaction(kind);
   }
+
+  dispose(): void {
+    this.inner.dispose();
+  }
 }
 
 /**

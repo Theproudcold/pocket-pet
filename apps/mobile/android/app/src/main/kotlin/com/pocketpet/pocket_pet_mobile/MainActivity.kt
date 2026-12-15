@@ -144,7 +144,8 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     } else {
                         ioExecutor.execute {
-                            dbHelper.upsertSnapshot(snapshotJson, updatedAt)
+                            dbHelper.upsertSnapshot(snapshotJson, updatedAt,
+                                call.argument<String>("rearPublic"), call.argument<String>("rearPrivate"))
                             contentResolver.notifyChange(PocketPetContentProvider.STATE_URI, null)
                             XiaomiBandBridge.pushLatestSnapshotIfConnected()
                             runOnUiThread { result.success(null) }

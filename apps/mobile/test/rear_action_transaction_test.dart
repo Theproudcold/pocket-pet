@@ -80,7 +80,20 @@ void main() {
     });
   }
 
-  for (final table in ['rearscreen_snapshot', 'app_preferences']) {
+  test('背屏投影独立保存，默认隐藏任务，同毫秒保存也递增修订号', () async {
+    final row = (await db.query('rear_display_snapshot')).single;
+    final raw = row['public_json'] as String;
+    expect(raw, isNot(contains('Codex')));
+    expect(row['private_json'], isNull);
+    expect(jsonDecode(raw)['pendingCount'], 1);
+    await repo.saveSnapshot(seed.copyWith(inventory: seed.inventory.copyWith(food: 1)));
+    final next = (await db.query('rear_display_snapshot')).single;
+    expect(next['revision'], (row['revision'] as int) + 1);
+    expect(jsonDecode(next['public_json'] as String)['inventory']['food'], 1);
+    expect((await db.query('rearscreen_snapshot')).single['snapshot_json'], contains('Codex'));
+  });
+
+  for (final table in ['rearscreen_snapshot', 'app_preferences', 'rear_display_snapshot']) {
     test('写入$table 失败整批回滚，重试并发恢复只消费一次', () async {
       await enqueue('feed', '{"type":"feed"}', t + 1);
       for (final id in [await decide(t + 999), await decide(t + 999)]) {

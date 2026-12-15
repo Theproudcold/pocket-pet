@@ -1087,11 +1087,35 @@ class VoiceState {
       };
 }
 
+/// 伴工动作只接受连接器的明确结果，不能从金币或任务数猜测成败。
+class RearTaskResult {
+  const RearTaskResult({required this.id, required this.state, required this.at});
+  final String id;
+  final String state;
+  final int at;
+
+  static RearTaskResult? parse(Object? value) {
+    if (value is! Map<String, dynamic>) return null;
+    final id = value['id'];
+    final state = value['state'];
+    final at = value['at'];
+    if (id is! String || id.isEmpty || at is! int ||
+        (state != 'completed' && state != 'error')) {
+      return null;
+    }
+    return RearTaskResult(id: id, state: state as String, at: at);
+  }
+
+  Map<String, dynamic> toJson() => {'id': id, 'state': state, 'at': at};
+}
+
 class AgentBridgeStatus {
   const AgentBridgeStatus({
     required this.connected,
     required this.activeCount,
     this.currentTaskSummary,
+    this.workStartedAt,
+    this.taskResult,
     required this.earnedCoinsThisSession,
     required this.updatedAt,
   });
@@ -1099,6 +1123,8 @@ class AgentBridgeStatus {
   final bool connected;
   final int activeCount;
   final String? currentTaskSummary;
+  final int? workStartedAt;
+  final RearTaskResult? taskResult;
   final int earnedCoinsThisSession;
   final int updatedAt;
 
@@ -1107,6 +1133,8 @@ class AgentBridgeStatus {
         connected: json['connected'] as bool,
         activeCount: (json['activeCount'] as num).toInt(),
         currentTaskSummary: json['currentTaskSummary'] as String?,
+        workStartedAt: _parseOptionalNonNegativeInt(json['workStartedAt']),
+        taskResult: RearTaskResult.parse(json['taskResult']),
         earnedCoinsThisSession: (json['earnedCoinsThisSession'] as num).toInt(),
         updatedAt: (json['updatedAt'] as num).toInt(),
       );
@@ -1114,6 +1142,8 @@ class AgentBridgeStatus {
   Map<String, dynamic> toJson() => {
         'connected': connected,
         'activeCount': activeCount,
+        if (workStartedAt != null) 'workStartedAt': workStartedAt,
+        if (taskResult != null) 'taskResult': taskResult!.toJson(),
         if (currentTaskSummary != null)
           'currentTaskSummary': currentTaskSummary,
         'earnedCoinsThisSession': earnedCoinsThisSession,
@@ -1125,7 +1155,7 @@ class AgentBridgeStatus {
 enum RearScreenStyleMode {
   editorial('editorial', '杂志留白', '大字时钟 · 纯净留白'),
   zen('zen', '极简伴宠', '居中大宠 · 轻角标'),
-  companion('companion', '伴工看板', '状态常驻 · 四维速览'),
+  companion('companion', '伴工看板', '任务进度 · 待办提醒'),
   flip('flip', '翻页时钟', '机械双卡 · 桌面立屏');
 
   const RearScreenStyleMode(this.wireValue, this.label, this.subtitle);
@@ -1156,6 +1186,9 @@ class RearScreenCalibration {
     required this.offsetY,
     required this.aodEnabled,
     this.showTaskDetails = false,
+    this.autoCompanion = false,
+    this.ambientMotion = true,
+    this.manualWorkStartedAt = 0,
     this.styleMode = RearScreenStyleMode.editorial,
   });
 
@@ -1168,6 +1201,9 @@ class RearScreenCalibration {
   final int offsetY;
   final bool aodEnabled;
   final bool showTaskDetails;
+  final bool autoCompanion;
+  final bool ambientMotion;
+  final int manualWorkStartedAt;
   final RearScreenStyleMode styleMode;
 
   static const mi17Pro = RearScreenCalibration(
@@ -1204,6 +1240,9 @@ class RearScreenCalibration {
     int? offsetY,
     bool? aodEnabled,
     bool? showTaskDetails,
+    bool? autoCompanion,
+    bool? ambientMotion,
+    int? manualWorkStartedAt,
     RearScreenStyleMode? styleMode,
   }) =>
       RearScreenCalibration(
@@ -1216,6 +1255,9 @@ class RearScreenCalibration {
         offsetY: offsetY ?? this.offsetY,
         aodEnabled: aodEnabled ?? this.aodEnabled,
         showTaskDetails: showTaskDetails ?? this.showTaskDetails,
+        autoCompanion: autoCompanion ?? this.autoCompanion,
+        ambientMotion: ambientMotion ?? this.ambientMotion,
+        manualWorkStartedAt: manualWorkStartedAt ?? this.manualWorkStartedAt,
         styleMode: styleMode ?? this.styleMode,
       );
 
@@ -1230,6 +1272,9 @@ class RearScreenCalibration {
         offsetY: (json['offsetY'] as num).toInt(),
         aodEnabled: json['aodEnabled'] as bool,
         showTaskDetails: json['showTaskDetails'] == true,
+        autoCompanion: json['autoCompanion'] == true,
+        ambientMotion: json['ambientMotion'] != false,
+        manualWorkStartedAt: _parseOptionalNonNegativeInt(json['manualWorkStartedAt']) ?? 0,
         styleMode: RearScreenStyleMode.fromWire(json['styleMode']),
       );
 
@@ -1243,6 +1288,9 @@ class RearScreenCalibration {
         'offsetY': offsetY,
         'aodEnabled': aodEnabled,
         if (showTaskDetails) 'showTaskDetails': true,
+        if (autoCompanion) 'autoCompanion': true,
+        if (!ambientMotion) 'ambientMotion': false,
+        if (manualWorkStartedAt > 0) 'manualWorkStartedAt': manualWorkStartedAt,
         'styleMode': styleMode.wireValue,
       };
 }

@@ -611,6 +611,10 @@ export interface AgentBridgeStatus {
   connected: boolean;
   activeCount: number;
   currentTaskSummary?: string;
+  /** 一轮连续伴工的起点，并发任务或心跳不会重置。 */
+  workStartedAt?: number;
+  /** 匿名结果只用于一次性演出，不触发奖励或审批。 */
+  taskResult?: { id: string; state: 'completed' | 'error'; at: number };
   earnedCoinsThisSession: number;
   updatedAt: number;
 }
@@ -646,6 +650,11 @@ export interface RearScreenCalibration {
   aodEnabled: boolean;
   /** 仅设备解锁且本机明确开启时显示任务与字幕。 */
   showTaskDetails?: boolean;
+  /** 默认手选样式。手动切换只覆盖当前轮的自动看板。 */
+  autoCompanion?: boolean;
+  manualWorkStartedAt?: number;
+  /** 缺省允许短暂的待机动作。 */
+  ambientMotion?: boolean;
   /** 背屏视觉样式模式（缺省按 editorial 杂志留白处理，保持旧快照兼容） */
   styleMode?: RearScreenStyleMode;
 }

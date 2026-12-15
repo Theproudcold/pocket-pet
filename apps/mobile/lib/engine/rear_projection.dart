@@ -132,6 +132,8 @@ RearScreenSnapshotLite projectRearSnapshot(
     'agentBridge': {
       'connected': agent.connected,
       'activeCount': agent.activeCount,
+      if (agent.workStartedAt != null) 'workStartedAt': agent.workStartedAt,
+      if (agent.taskResult != null) 'taskResult': agent.taskResult!.toJson(),
       'earnedCoinsThisSession': agent.earnedCoinsThisSession,
       'updatedAt': agent.updatedAt,
       if (details && agent.currentTaskSummary != null)

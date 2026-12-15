@@ -275,6 +275,8 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
           agentBridge: AgentBridgeStatus(
             connected: connected,
             activeCount: connected ? _snapshot.agentBridge.activeCount : 0,
+            workStartedAt: connected ? _snapshot.agentBridge.workStartedAt : null,
+            taskResult: connected ? _snapshot.agentBridge.taskResult : null,
             currentTaskSummary: connected
                 ? _snapshot.agentBridge.currentTaskSummary
                 : null,
@@ -862,14 +864,16 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
     }
 
     final nextConnected = !_snapshot.agentBridge.connected;
+    final now = DateTime.now().millisecondsSinceEpoch;
     _updateState(() {
       final next = _snapshot.copyWith(
         agentBridge: AgentBridgeStatus(
           connected: nextConnected,
           activeCount: nextConnected ? 1 : 0,
+          workStartedAt: nextConnected ? now : null,
           currentTaskSummary: nextConnected ? 'Codex · 正在构建发布包' : null,
           earnedCoinsThisSession: _snapshot.agentBridge.earnedCoinsThisSession,
-          updatedAt: DateTime.now().millisecondsSinceEpoch,
+          updatedAt: now,
         ),
       );
       _snapshot = next.copyWith(expression: deriveExpression(next));

@@ -45,7 +45,14 @@ export class SimulatorBridge implements RearScreenBridge {
     this.simulatedNowMs = Date.now();
     this.snapshot = createInitialSnapshot(this.simulatedNowMs);
     this.liveClient = new RearLiveBridgeClient({
-      onStatusChange: () => {
+      onStatusChange: status => {
+        if (status.state === 'error' || status.state === 'disconnected') {
+          const next = { ...this.snapshot, agentBridge: {
+            connected: false, activeCount: 0, updatedAt: Date.now(),
+            earnedCoinsThisSession: this.snapshot.agentBridge.earnedCoinsThisSession,
+          }};
+          this.snapshot = { ...next, expression: deriveExpression(next) };
+        }
         this.emit();
       },
       onStateSynced: ({ agentBridge, pendingDecisions, voice }) => {
@@ -217,6 +224,7 @@ export class SimulatorBridge implements RearScreenBridge {
     this.snapshot = {
       ...this.snapshot,
       calibration: {
+        ...this.snapshot.calibration,
         ...REAR_SCREEN_PRESETS[preset],
         aodEnabled: this.snapshot.calibration.aodEnabled,
         showTaskDetails: this.snapshot.calibration.showTaskDetails ?? false,
@@ -233,6 +241,7 @@ export class SimulatorBridge implements RearScreenBridge {
       calibration: {
         ...this.snapshot.calibration,
         styleMode,
+        manualWorkStartedAt: this.snapshot.agentBridge.workStartedAt ?? 0,
       },
     };
     this.emit();
@@ -253,13 +262,38 @@ export class SimulatorBridge implements RearScreenBridge {
     this.emit();
   }
 
+  toggleCompanionSetting(key: 'autoCompanion' | 'ambientMotion'): void {
+    const cal = this.snapshot.calibration;
+    this.snapshot = {
+      ...this.snapshot, calibration: key === 'autoCompanion'
+        ? { ...cal, autoCompanion: !cal.autoCompanion, manualWorkStartedAt: 0 }
+        : { ...cal, ambientMotion: cal.ambientMotion === false },
+    };
+    this.emit();
+  }
+
+  finishAgent(state: 'completed' | 'error'): void {
+    const current = this.snapshot.agentBridge;
+    if (!current.connected || !current.activeCount) return;
+    const now = this.getNowMs();
+    const next = { ...this.snapshot, agentBridge: {
+      connected: true, activeCount: 0, updatedAt: now, earnedCoinsThisSession: current.earnedCoinsThisSession,
+      taskResult: { state, at: now, id: 'sim-' + performance.now() },
+    }};
+    this.snapshot = { ...next, expression: deriveExpression(next) };
+    this.emit();
+  }
+
   /** 切换 Mac 伴工运行态 */
   toggleAgentWorking(): void {
     const currentlyActive = this.snapshot.agentBridge.connected && this.snapshot.agentBridge.activeCount > 0;
+    // 模拟器的时钟可能冻结，每轮伴工仍需不同的开始时间。
+    if (!currentlyActive) this.simulatedNowMs += 1;
     const next: PocketPetSnapshot = {
       ...this.snapshot,
       agentBridge: {
         connected: !currentlyActive,
+        workStartedAt: currentlyActive ? undefined : this.simulatedNowMs,
         activeCount: currentlyActive ? 0 : 1,
         currentTaskSummary: currentlyActive ? undefined : 'Codex 正在重构背屏渲染层',
         earnedCoinsThisSession: this.snapshot.agentBridge.earnedCoinsThisSession + (currentlyActive ? 0 : 15),

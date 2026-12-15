@@ -19,6 +19,7 @@ export interface RearPetRenderer {
   ): void;
   setLook(lookX: number, lookY: number): void;
   triggerReaction(kind: PetReactionKind): void;
+  cancelReaction?(): void;
   dispose?(): void;
 }
 
@@ -136,6 +137,10 @@ export class CeramicVectorRendererAdapter implements RearPetRenderer {
 
   triggerReaction(kind: PetReactionKind): void {
     this.inner.triggerReaction(kind);
+  }
+
+  cancelReaction(): void {
+    this.inner.cancelReaction();
   }
 
   dispose(): void {

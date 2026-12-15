@@ -21,7 +21,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
     expect(resolveRearStyleMode('flip')).toBe('flip');
   });
 
-  it('shouldShowRearStatsStrip 遵守按需留白与伴工看板常驻、AOD 强隐藏约束', () => {
+  it('shouldShowRearStatsStrip 遵守按需速览与 AOD 强隐藏约束', () => {
     const base = createInitialSnapshot(1_700_000_000_000);
     const healthy = {
       ...base,
@@ -43,16 +43,16 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
       shouldShowRearStatsStrip({ mode: 'flip', snapshot: healthy, overlayAllowed: true, peekActive: false }),
     ).toBe(false);
 
-    // 伴工看板模式在允许浮层时常驻展示
+    // 伴工看板给任务进度留空间
     expect(
       shouldShowRearStatsStrip({ mode: 'companion', snapshot: healthy, overlayAllowed: true, peekActive: false }),
-    ).toBe(true);
+    ).toBe(false);
 
-    // 低水位预警或 3.5s peek 时在所有模式下浮现
+    // 低水位只显示提示，点击时钟才展示数值
     expect(hasLowStatWarning(hungry)).toBe(true);
     expect(
       shouldShowRearStatsStrip({ mode: 'editorial', snapshot: hungry, overlayAllowed: true, peekActive: false }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldShowRearStatsStrip({ mode: 'zen', snapshot: healthy, overlayAllowed: true, peekActive: true }),
     ).toBe(true);

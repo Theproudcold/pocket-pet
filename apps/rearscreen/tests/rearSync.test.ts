@@ -183,3 +183,18 @@ it('一次 Binder 更新只发布一帧，已办任务不在快照与回执之�
   window.__POCKET_PET_PULL_MAML__!();
   expect(frames).toEqual([0]);
 });
+
+it('旧快照仍更新状态，但结算刷新游标不能让迟到的远程演出复活', () => {
+  const { bridge, push, snap } = mount();
+  push(1, '初始');
+  const remote: boolean[] = [];
+  bridge.subscribe((_s, _t, meta) => remote.push(Boolean(meta?.fromRemote)));
+  vi.advanceTimersByTime(9000);
+  push(2, '迟到');
+  expect(bridge.getSnapshot().pet.name).toBe('迟到');
+  expect(bridge.getSnapshot().events.lastTickAt).toBe(Date.now());
+  expect(remote.at(-1)).toBe(false);
+  snap.events.lastTickAt = Date.now();
+  push(3, '当前');
+  expect(remote.at(-1)).toBe(true);
+});

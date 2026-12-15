@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +16,7 @@ void main() {
   SettingsViewData buildViewData({
     required RearScreenDeployStatus deployStatus,
     RearScreenCalibration? calibration,
+    AgentBridgeStatus? agent,
     ValueChanged<RearScreenCalibration>? onUpdateCalibration,
     Future<RearScreenDeployStatus> Function()? onRequestShizukuPermission,
     Future<bool> Function()? onOpenShizukuApp,
@@ -27,7 +31,7 @@ void main() {
       String? slotId,
     })? onExportRearScreen,
   }) {
-    final baseSnap = createInitialSnapshot(1700000000000);
+    final baseSnap = createInitialSnapshot(1700000000000).copyWith(agentBridge: agent);
     final snap = calibration != null
         ? baseSnap.copyWith(calibration: calibration)
         : baseSnap;
@@ -583,6 +587,12 @@ void main() {
         );
       }
 
+      for (final label in ['伴工时自动切换看板', '待机小动作']) {
+        final toggle = find.text(label);
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+      }
       final privacy = find.text('解锁后显示任务和字幕');
       expect(latestCal?.showTaskDetails, isFalse);
       await tester.ensureVisible(privacy);
@@ -597,8 +607,49 @@ void main() {
       await tester.pump();
       expect(latestCal?.preset, 'mi17promax');
       expect(latestCal?.styleMode, RearScreenStyleMode.flip);
+      expect(latestCal?.autoCompanion, isTrue);
+      expect(latestCal?.ambientMotion, isFalse);
       expect(latestCal?.aodEnabled, isTrue);
       expect(latestCal?.showTaskDetails, isTrue);
+    });
+
+    testWidgets('两机型四种样式使用相同的安全区，长任务摘要只占一行', (tester) async {
+      final fixture = jsonDecode(
+        File('../../packages/protocol/rear-layout-cases.json').readAsStringSync(),
+      );
+      final task = fixture['task'] as String;
+      for (final c in fixture['cases']) {
+        final mode = RearScreenStyleMode.fromWire(c['style']);
+        final preset = c['preset'] == 'mi17pro'
+            ? RearScreenCalibration.mi17Pro
+            : RearScreenCalibration.mi17ProMax;
+        await pumpRearScreenPage(
+          tester,
+          buildViewData(
+            deployStatus: RearScreenDeployStatus.fallbackManual,
+            calibration: preset.copyWith(
+              styleMode: mode,
+              showTaskDetails: true,
+              offsetX: c['x'],
+              offsetY: c['y'],
+            ),
+            agent: AgentBridgeStatus(
+              connected: true,
+              activeCount: 2,
+              workStartedAt: 100,
+              currentTaskSummary: task,
+              earnedCoinsThisSession: 0,
+              updatedAt: 100,
+            ),
+          ),
+        );
+        final summary = tester.widget<Text>(find.text(task));
+        expect(summary.overflow, TextOverflow.ellipsis);
+        expect(summary.maxLines, 1);
+        expect(tester.getSize(find.text(task)).width,
+            lessThanOrEqualTo(c['expected']['clockWidth']));
+        expect(tester.takeException(), isNull, reason: 'mode=${mode.wireValue}');
+      }
     });
 
     testWidgets('360dp 窄屏与 1.25x 大字号下遍历 4 种背屏样式零布局溢出', (tester) async {

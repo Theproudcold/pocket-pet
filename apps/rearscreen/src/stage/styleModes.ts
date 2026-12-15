@@ -27,16 +27,14 @@ export function hasLowStatWarning(snapshot: PocketPetSnapshot): boolean {
   return isSick || hunger <= 45 || hygiene <= 45 || mood <= 35 || health <= 45;
 }
 
-/** 判定当前帧是否渲染四维状态条：AOD/编辑态一律隐藏；伴工看板常驻；其余仅速览或低水位浮现 */
+/** 判定当前帧是否渲染四维状态条：AOD/编辑态一律隐藏；仅点时钟速览时浮现 */
 export function shouldShowRearStatsStrip(params: {
   mode: RearScreenStyleMode;
   snapshot: PocketPetSnapshot;
   overlayAllowed: boolean;
   peekActive: boolean;
 }): boolean {
-  if (!params.overlayAllowed) return false;
-  if (params.mode === 'companion') return true;
-  return params.peekActive || hasLowStatWarning(params.snapshot);
+  return params.overlayAllowed && params.peekActive;
 }
 
 /** 按模式格式化日期文案：角标与看板用紧凑形式，留白与翻页时钟保持舒展呼吸感 */
@@ -63,8 +61,14 @@ export function describeRearStatus(snapshot: PocketPetSnapshot): RearStatusSumma
     };
   }
   if (snapshot.stats.isSick) {
-    return { text: '有点虚弱 · 需要照料', tone: 'danger' };
+    return { text: '有点虚弱 · 需要照料', tone: 'accent' };
   }
+  if (snapshot.stats.hunger <= 45) {
+    return { text: '肚子饿了', tone: 'accent' };
+  }
+  if (snapshot.stats.health <= 45) return { text: '需要照料', tone: 'accent' };
+  if (snapshot.stats.hygiene <= 45) return { text: '该清洁了', tone: 'accent' };
+  if (snapshot.stats.mood <= 35) return { text: '想被摸摸', tone: 'accent' };
   if (snapshot.agentBridge.connected && snapshot.agentBridge.activeCount > 0) {
     return {
       text: snapshot.agentBridge.currentTaskSummary ?? '安静伴工中',
@@ -76,9 +80,6 @@ export function describeRearStatus(snapshot: PocketPetSnapshot): RearStatusSumma
       text: snapshot.activity.label ?? '日程进行中',
       tone: 'accent',
     };
-  }
-  if (snapshot.stats.hunger <= 35) {
-    return { text: '肚子饿了', tone: 'accent' };
   }
   return { text: '静静陪着你', tone: 'idle' };
 }

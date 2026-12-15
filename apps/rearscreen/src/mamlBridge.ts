@@ -235,7 +235,11 @@ export class MamlBridge implements RearScreenBridge {
     this.ready = true;
     // 先应用同批回执，待办过滤和反馈一起发布，避免短暂展示已处理的操作入口。
     const update = fromBinder ? this.readReceipts() : undefined;
-    const remote = changed && this.hasReceivedRemote && !wake && Date.now() - this.lastLocalDispatchAt > 1200;
+    // 必须在 settleState 推进游标前判断新鲜度。迟到的数据可以展示，不补播演出。
+    const now = this.getNowMs();
+    const age = now - next.events.lastTickAt;
+    const remote = changed && this.hasReceivedRemote && !wake && now - this.lastLocalDispatchAt > 1200 &&
+      age >= 0 && age < 8000;
     this.hasReceivedRemote = true;
     this.lastSnapshotJson = lite ? '' : raw;
     const accepted = changed ? next : lite ? { ...prev, delivery: next.delivery } : prev;

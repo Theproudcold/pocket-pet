@@ -114,6 +114,8 @@ export class BridgeStore {
 
   private earnedCoinsThisSession = 0;
   private lastAgentUpdatedAt: number;
+  private workStartedAt?: number;
+  private taskResult?: AgentBridgeStatus['taskResult'];
   private voiceState: VoiceState;
   private petSnapshotRecord: PetSnapshotSyncRecord | null = null;
 
@@ -1048,6 +1050,7 @@ export class BridgeStore {
     let durationCoins = 0;
 
     if (input.state === 'working') {
+      if (!this.agents.size) this.workStartedAt = now;
       this.agents.set(input.agentId, {
         agentId: input.agentId,
         source: input.source,
@@ -1085,6 +1088,10 @@ export class BridgeStore {
           earnedCoins: durationCoins + explicitDelta,
         });
         this.persistCompanionStatsToDisk();
+      }
+      // 结束事件可能重发，只有从运行态退出才生成新演出。复盘与奖励沿用原逻辑。
+      if (existing?.state === 'working' && (input.state === 'completed' || input.state === 'error')) {
+        this.taskResult = { id: crypto.randomUUID(), state: input.state, at: now };
       }
       this.agents.delete(input.agentId);
     }
@@ -1130,6 +1137,8 @@ export class BridgeStore {
     return {
       connected: true,
       activeCount: activeAgents.length,
+      ...(activeAgents.length && this.workStartedAt !== undefined ? { workStartedAt: this.workStartedAt } : {}),
+      ...(this.taskResult ? { taskResult: { ...this.taskResult } } : {}),
       ...(summary ? { currentTaskSummary: summary } : {}),
       earnedCoinsThisSession: this.earnedCoinsThisSession,
       updatedAt: this.lastAgentUpdatedAt,

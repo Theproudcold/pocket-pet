@@ -1,3 +1,5 @@
+import { AmbientMotion, WorkCues, blocksInteraction, displayStyle, isWorking, pendingCount, rearLayer, workProgress } from './stage/companion.js';
+import { rearLayout } from './stage/layout.js';
 import {
   ASCENSION_TIER_LABELS,
   EVOLUTION_PATH_LABELS,
@@ -47,7 +49,6 @@ import {
   describeRearStatus,
   formatRearDate,
   renderRearClockMarkup,
-  resolveRearStyleMode,
   shouldShowRearStatsStrip,
 } from './stage/styleModes.js';
 
@@ -249,6 +250,20 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   const slotHtmlCache = new WeakMap<HTMLElement, string>();
   let latestRenderedSnapshot: PocketPetSnapshot = bridge.getSnapshot();
   let latestActiveDecision: PendingDecision | undefined;
+  let touching = false;
+  let lastTouchAt = -Infinity;
+  const workCues = new WorkCues();
+  const ambient = new AmbientMotion(kind => {
+    if (screenMode !== 'active' || touching || ui.faceOverride || ui.statsPeek || ui.dockOpen) return;
+    const current = bridge.getSnapshot();
+    if (current.calibration.ambientMotion === false || isWorking(current.agentBridge) ||
+        pendingCount(current) || current.activity.type !== 'idle' ||
+        rearLayer(current, true, false, false) !== 'pet') return;
+    // 仅驱动渲染器，不计入连击、奖励或远端动作队列。
+    renderer?.triggerReaction(kind);
+  }, () => {
+    if (!ui.faceOverride) renderer?.cancelReaction?.();
+  });
   let prevRenderedSnapshot: PocketPetSnapshot | null = null;
   let cachedCanvasRect: DOMRect | null = null;
   let lookRafId: number | null = null;
@@ -331,6 +346,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     screenMode = mode;
     clearTimeout(aodClock);
     clearTimeout(idleTimer);
+    ambient.stop();
     resetGesture();
     clearHighRiskArmState(false);
     clearRearComboTimeout();
@@ -357,7 +373,8 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   }
 
   function isRearComboHudAllowed(): boolean {
-    return !ui.aodMode && !ui.editMode && !ui.decisionOpen;
+    return !ui.aodMode && !ui.editMode && !ui.decisionOpen && !ui.dockOpen &&
+      !blocksInteraction(rearLayer(latestRenderedSnapshot, true, ui.decisionOpen, ui.dockOpen));
   }
 
   function clearRearComboTimeout(): void {
@@ -480,6 +497,13 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         fill.style.animation = 'none';
       }
     }
+  }
+
+  function cancelReaction(): void {
+    if (faceOverrideTimer !== null) clearTimeout(faceOverrideTimer);
+    faceOverrideTimer = null;
+    ui.faceOverride = null;
+    renderer?.cancelReaction?.();
   }
 
   function setTemporaryFace(face: PetFaceOverride, durationMs: number): void {
@@ -702,23 +726,45 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const mode = bridge.displayMode ?? (document.hidden ? 'black' :
       simulatedSleep ? (snapshot.calibration.aodEnabled ? 'aod' : 'black') :
       simulatedEdit ? 'edit' : 'active');
+    const waking = mode === 'active' && screenMode !== 'active';
     changeScreenMode(mode);
     shell.rearCanvas.dataset.display = mode;
     shell.rearCanvas.dataset.hint = mode === 'waiting' ? bridge.syncHint ?? '正在同步' : '';
     const time = formatClockTime(nowMs);
     const activeDecision = mode === 'active' ? snapshot.pendingDecisions[0] : undefined;
-    if (!activeDecision) {
+    const changedTask = activeDecision?.decisionId !== latestActiveDecision?.decisionId ||
+      activeDecision?.expiresAt !== latestActiveDecision?.expiresAt ||
+      activeDecision?.riskLevel !== latestActiveDecision?.riskLevel ||
+      activeDecision?.kind !== latestActiveDecision?.kind;
+    if (!activeDecision || (changedTask && latestActiveDecision)) {
       ui.decisionOpen = false;
       clearHighRiskArmState(false);
     } else if (ui.armedDecisionId) {
       ui.armedSecondsLeft = bridge.confirmation.secondsLeft(activeDecision, nowMs);
       if (!ui.armedSecondsLeft) clearHighRiskArmState();
     }
+    const layer = rearLayer(snapshot, mode === 'active', ui.decisionOpen, ui.dockOpen);
+    const priority = blocksInteraction(layer);
+    if (priority) {
+      ui.dockOpen = ui.statsPeek = false;
+      ui.promotionText = null;
+      if (changedTask || shell.rearCanvas.dataset.layer !== layer) {
+        resetGesture();
+        cancelReaction();
+        shell.rearFxLayer.replaceChildren();
+      }
+    }
+    if (layer === 'dock') ui.statsPeek = false;
+    shell.rearCanvas.dataset.layer = layer;
+    const working = isWorking(snapshot.agentBridge);
+    ambient.update(layer === 'pet' && !ui.statsPeek && !touching && !working &&
+      snapshot.activity.type === 'idle' && snapshot.calibration.ambientMotion !== false, waking);
     latestRenderedSnapshot = snapshot;
     latestActiveDecision = activeDecision;
 
+    const expression = activeDecision || layer === 'count' ? 'waiting_decision' : snapshot.expression;
     const riveInputs = buildRiveInputs({
-      expression: snapshot.expression,
+      expression,
       stage: snapshot.pet.stage,
       isDarkCanvas: true,
       isAod: ui.aodMode,
@@ -730,9 +776,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     });
 
     const cal = snapshot.calibration;
-    const styleMode = ui.aodMode ? 'editorial' : resolveRearStyleMode(cal.styleMode);
-    const tx = cal.offsetX + (ui.aodMode ? ui.aodShiftX : 0);
-    const ty = cal.offsetY + (ui.aodMode ? ui.aodShiftY : 0);
+    const styleMode = ui.aodMode ? 'editorial' : displayStyle(snapshot);
+    const layout = rearLayout(cal, styleMode);
+    const tx = layout.left - cal.cutoutWidth - 16 + (ui.aodMode ? ui.aodShiftX : 0);
+    const ty = layout.top - 34 + (ui.aodMode ? ui.aodShiftY : 0);
     const stageTransform = `translate3d(${tx}px, ${ty}px, 0)`;
 
     const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
@@ -745,22 +792,11 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       resetRearCombo();
     }
 
-    const microDrops: string[] = [];
-    if (overlayAllowed && snapshot.events.poopCount > 0) {
-      microDrops.push(
-        `<button class="micro-pill" data-act="clean">待清理 ×${snapshot.events.poopCount}</button>`,
-      );
-    }
-    if (overlayAllowed && snapshot.events.coinDrop > 0) {
-      microDrops.push(
-        `<button class="micro-pill micro-pill-coin" data-act="collect_coins"><span class="glaze-coin-svg" aria-hidden="true"><svg viewBox="0 0 20 20"><defs><radialGradient id="rearGlazeCoin" cx="34%" cy="30%" r="72%"><stop offset="0%" stop-color="#FBE0B4"/><stop offset="56%" stop-color="#D97736"/><stop offset="100%" stop-color="#A8501A"/></radialGradient></defs><circle cx="10" cy="10" r="8.6" fill="url(#rearGlazeCoin)"/><circle cx="10" cy="10" r="6.7" fill="none" stroke="#FFF6E8" stroke-opacity="0.62" stroke-width="1"/><path d="M10 6.1Q11.1 8.9 13.1 10Q11.1 11.1 10 13.9Q8.9 11.1 6.9 10Q8.9 8.9 10 6.1Z" fill="#FFF9F0"/></svg></span><span>拾取 +${snapshot.events.coinDrop}</span></button>`,
-      );
-    }
-
-    const voiceVisible = overlayAllowed && snapshot.voice.status !== 'idle';
-    const teaserVisible =
-      overlayAllowed && !ui.dockOpen && !ui.decisionOpen && !voiceVisible && Boolean(activeDecision);
-    const dockVisible = overlayAllowed && ui.dockOpen && !ui.decisionOpen && !voiceVisible;
+    const voiceVisible = layer === 'voice';
+    const teaserVisible = layer === 'teaser';
+    const dockVisible = layer === 'dock';
+    const eventLabel = [snapshot.events.poopCount ? '待清理' : '', snapshot.events.coinDrop ? '有金币' : '']
+      .filter(Boolean).join(' · ');
 
     // 1. 增量更新外框、画布尺寸与安全区 CSS 变量（统一由 --cutout-width 派生，零双处硬编码）
     if (shell.stageMeta) {
@@ -803,13 +839,20 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       );
     }
     if (shell.safeZoneGuide) {
-      const safeW = cal.canvasWidth - cal.cutoutWidth - 16 - 36;
-      const safeH = cal.canvasHeight - 68;
+      const { width: safeW, height: safeH } = layout;
+      shell.safeZoneGuide.style.transform = stageTransform;
       shell.safeZoneGuide.classList.toggle('visible', ui.showSafeZone);
       shell.safeZoneGuide.dataset.guideLabel = `安全交互区 ${safeW}×${safeH}（左侧 ${cal.cutoutWidth}px 双摄禁区）`;
     }
 
     shell.stageContent.style.transform = stageTransform;
+    shell.stageContent.style.setProperty('--stage-height', layout.height + 'px');
+    shell.stageContent.style.setProperty('--pet-size', layout.petSize + 'px');
+    shell.stageContent.style.setProperty('--clock-right', layout.clockRight + 'px');
+    shell.stageContent.style.setProperty('--clock-inset', layout.clockInset + 'px');
+    shell.stageContent.style.setProperty('--clock-width', layout.clockWidth + 'px');
+    shell.stageContent.style.setProperty('--care-width', layout.careWidth + 'px');
+    shell.stageContent.style.setProperty('--approval-width', layout.approvalWidth + 'px');
     shell.ambientGlow.classList.toggle(
       'promotion-glow',
       Boolean(ui.promotionText && overlayAllowed),
@@ -818,10 +861,14 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     // 2. 增量更新文本与按需浮层槽位
     patchSlotHtml(
       shell.microDropSlot,
-      microDrops.length > 0 ? `<div class="micro-drop-bar">${microDrops.join('')}</div>` : '',
+      layer === 'events' && !ui.statsPeek
+        ? `<div class="micro-drop-bar"><button class="micro-pill" data-act="open-care">${eventLabel}</button></div>`
+        : '',
     );
     patchSlotHtml(shell.clockTime, renderRearClockMarkup(time, styleMode));
-    const dateText = formatRearDate(nowMs, styleMode);
+    const progress = styleMode === 'companion' ? workProgress(snapshot.agentBridge, nowMs) : '';
+    const dateText = progress || formatRearDate(nowMs, styleMode);
+    shell.clockDate.hidden = layer === 'decision' || ui.aodMode || styleMode === 'zen';
     if (shell.clockDate.textContent !== dateText) shell.clockDate.textContent = dateText;
     const peekActive = ui.statsPeek && overlayAllowed;
     const statusSummary = !overlayAllowed
@@ -839,14 +886,15 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const statusText = peekActive
       ? formatStatsPeekLine(snapshot)
       : statusSummary.text;
-    shell.clockStatus.hidden = !overlayAllowed;
+    shell.clockStatus.hidden = !overlayAllowed || (priority && layer !== 'count') || dockVisible || (!peekActive &&
+      (statusSummary.tone === 'idle' || layer === 'events' || Boolean(ui.promotionText)));
     if (shell.clockStatus.textContent !== statusText) {
       shell.clockStatus.textContent = statusText;
     }
     const showStatsStrip = shouldShowRearStatsStrip({
       mode: styleMode,
       snapshot,
-      overlayAllowed,
+      overlayAllowed: overlayAllowed && !priority && !dockVisible,
       peekActive,
     });
     patchSlotHtml(
@@ -855,7 +903,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     );
     patchSlotHtml(
       shell.promotionSlot,
-      overlayAllowed && !ui.decisionOpen && ui.promotionText
+      layer === 'pet' && !peekActive && ui.promotionText
         ? `<div class="promotion-toast">${ui.promotionText}</div>`
         : '',
     );
@@ -874,7 +922,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         : '',
     );
     const teaser = shell.teaserSlot.querySelector('.decision-teaser-label');
-    if (teaser && activeDecision) teaser.textContent = activeDecision.source + ' · 待拍板';
+    if (teaser && activeDecision) {
+      teaser.textContent = pendingCount(snapshot) > 1
+        ? pendingCount(snapshot) + ' 项待确认' : activeDecision.source + ' · 待确认';
+    }
     const isSick = snapshot.stats.isSick;
     patchSlotHtml(
       shell.dockSlot,
@@ -893,7 +944,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
                   <svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.6C6.4 6 4.6 8.3 4.6 10.7a4.4 4.4 0 1 0 8.8 0C13.4 8.3 11.6 6 9 2.6Z"/></svg>
                   <span>清洁</span>
                 </span>
-                <small>清洁 ${snapshot.stats.hygiene}</small>
+                <small>${snapshot.events.poopCount ? '待清理 ×' + snapshot.events.poopCount : '清洁 ' + snapshot.stats.hygiene}</small>
               </button>
               <button class="care-btn" data-act="${isSick ? 'medicine' : 'work'}">
                 <span class="care-btn-head">
@@ -902,6 +953,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
                 </span>
                 <small>${isSick ? `${snapshot.inventory.medicine} 份` : snapshot.activity.type === 'working' ? '进行中' : '2 小时'}</small>
               </button>
+              ${snapshot.events.coinDrop > 0 ? `<button class="care-btn" data-act="collect_coins"><span>拾取金币</span><small>+${snapshot.events.coinDrop}</small></button>` : ''}
               <button class="care-btn" data-act="trigger-voice">
                 <span class="care-btn-head">
                   <svg class="care-btn-icon" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.6" y="2.8" width="4.8" height="7.6" rx="2.4"/><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.1"/></svg>
@@ -926,7 +978,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     );
     patchSlotHtml(
       shell.decisionSlot,
-      overlayAllowed && ui.decisionOpen && activeDecision
+      layer === 'decision' && activeDecision
         ? renderDecisionOverlayMarkup({
             decision: activeDecision,
             armedDecisionId: ui.armedDecisionId,
@@ -956,7 +1008,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       renderer = new CeramicVectorRendererAdapter(
         shell.petArtMount,
         riveInputs,
-        snapshot.expression,
+        expression,
         effectiveFace,
       );
       const riveLoader = window.__POCKET_PET_RIVE_LOADER__;
@@ -969,7 +1021,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         void createRearPetRenderer({
           container: shell.petArtMount,
           initialInputs: riveInputs,
-          expression: snapshot.expression,
+          expression,
           faceOverride: effectiveFace,
           rivAssetSrc: REAR_RIV_ASSET_MANIFEST.rivAssetSrc,
           riveLoader,
@@ -988,7 +1040,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         });
       }
     } else {
-      renderer.update(snapshot.expression, riveInputs, effectiveFace);
+      renderer.update(expression, riveInputs, effectiveFace);
     }
 
     updateRearComboHud();
@@ -1025,9 +1077,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     comboCount: number,
   ): void {
     if (settle) {
-      setTemporaryFace(params.face, params.faceDurationMs);
+      const working = isWorking(bridge.getSnapshot().agentBridge);
+      setTemporaryFace(working && comboCount === 1 ? 'wink' : params.face, params.faceDurationMs);
       dispatchRearTap(comboCount);
-      renderer?.triggerReaction(params.reaction);
+      renderer?.triggerReaction(working && comboCount === 1 ? 'peek' : params.reaction);
     } else {
       renderer?.triggerReaction(params.reaction);
     }
@@ -1096,7 +1149,9 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   function handlePetShortTap(relX: number, relY: number): void {
     rearComboCount += 1;
     const count = rearComboCount;
-    rearComboAnchor = computeRearComboAnchor(relX, relY);
+    const snapshot = bridge.getSnapshot();
+    const slotSize = rearLayout(snapshot.calibration, displayStyle(snapshot)).petSize;
+    rearComboAnchor = computeRearComboAnchor(relX, relY, slotSize);
     scheduleRearComboTimeout(count);
 
     const originPctX = relX * 100;
@@ -1111,7 +1166,6 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       return;
     }
 
-    const noteSuffix = settle ? ' +3 EXP' : '';
     const tier = comboTierFor(count);
     const tieredHaptic = rearComboHapticFor(count);
     const tieredSparkCount = 3 + tier * 2;
@@ -1123,7 +1177,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
           face: count >= 6 ? 'cozy' : 'happy_squint',
           faceDurationMs: 950,
           haptic: tieredHaptic,
-          note: `摸摸头${noteSuffix}`,
+          note: `摸摸头`,
           originPctX,
           originPctY,
           sparkCount: tieredSparkCount,
@@ -1141,7 +1195,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
           face: count >= 6 ? 'wink' : 'wow',
           faceDurationMs: 900,
           haptic: tieredHaptic,
-          note: `痒痒的~${noteSuffix}`,
+          note: `痒痒的~`,
           originPctX,
           originPctY,
           sparkCount: tieredSparkCount + 1,
@@ -1159,7 +1213,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         face: count >= 8 ? 'dizzy' : 'shy',
         faceDurationMs: 900,
         haptic: tieredHaptic,
-        note: `别戳脸啦${noteSuffix}`,
+        note: `别戳脸啦`,
         originPctX,
         originPctY,
         sparkCount: tieredSparkCount,
@@ -1188,6 +1242,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     };
 
     const resetPointer = () => {
+      touching = false;
       pointerId = null;
       cachedPetRect = null;
       petSlot.classList.remove('pressing');
@@ -1199,8 +1254,13 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     };
     petSlot.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      if (ui.editMode || ui.decisionOpen) return;
+      if (ui.editMode || blocksInteraction(rearLayer(bridge.getSnapshot(), true, ui.decisionOpen, ui.dockOpen))) return;
+      touching = true;
+      ambient.stop();
+      cancelReaction();
+      render(bridge.getSnapshot(), bridge.getNowMs());
       pointerId = e.pointerId;
+      petSlot.setPointerCapture(e.pointerId);
       startX = e.clientX;
       startY = e.clientY;
       startTime = performance.now();
@@ -1229,6 +1289,8 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       const relY =
         rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0.5;
       resetPointer();
+      lastTouchAt = performance.now();
+      render(bridge.getSnapshot(), bridge.getNowMs());
       suppressNextClick = true;
       lastPetGestureAt = performance.now();
 
@@ -1277,7 +1339,15 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       }
     });
 
-    petSlot.addEventListener('pointercancel', resetPointer);
+    petSlot.addEventListener('lostpointercapture', e => {
+      if (pointerId !== e.pointerId) return;
+      resetPointer();
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    });
+    petSlot.addEventListener('pointercancel', () => {
+      resetPointer();
+      render(bridge.getSnapshot(), bridge.getNowMs());
+    });
     petSlot.addEventListener('pointerleave', () => {
       petSlot.classList.remove('pressing');
     });
@@ -1292,7 +1362,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     activeDecision?: PendingDecision,
   ): void {
     const act = btn.dataset.act;
-    if (document.hidden || ui.editMode || ui.aodMode) {
+    if (document.hidden || screenMode !== 'active' || ui.editMode || ui.aodMode) {
       clearHighRiskArmState();
       return;
     }
@@ -1397,6 +1467,11 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       case 'dismiss-voice':
         options.onDismissVoice?.();
         break;
+      case 'open-care':
+        ui.dockOpen = true;
+        scheduleDockAutoHide();
+        render(bridge.getSnapshot(), bridge.getNowMs());
+        break;
       case 'open-decision':
         emitRearFx('pet_tap');
         ui.decisionOpen = true;
@@ -1471,7 +1546,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
   }
 
   function showPromotionCue(text: string): void {
-    if (ui.aodMode || ui.editMode) return;
+    if (screenMode !== 'active' || rearLayer(bridge.getSnapshot(), true, ui.decisionOpen, ui.dockOpen) !== 'pet') return;
     ui.promotionText = text;
     if (promotionCueTimer !== null) {
       window.clearTimeout(promotionCueTimer);
@@ -1545,20 +1620,33 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
 
   bridge.subscribe((snapshot, nowMs, meta) => {
     const prev = prevRenderedSnapshot;
+    const wasActive = screenMode === 'active';
     prevRenderedSnapshot = snapshot;
     render(snapshot, nowMs);
-    if (screenMode !== 'active') return;
+    const active = screenMode === 'active';
+    const layer = rearLayer(snapshot, active, ui.decisionOpen, ui.dockOpen);
+    const free = active && wasActive && !touching && performance.now() - lastTouchAt > 1300 &&
+      !ui.statsPeek && !ui.faceOverride && !pendingCount(snapshot) && layer === 'pet';
+    const cue = workCues.observe(snapshot.agentBridge, nowMs, free && !meta?.feedback);
+    if (!active) return;
     if (meta?.feedback) {
       emitRearFx('pet_tap', meta.feedback);
     }
-    if (prev && !meta?.promotionPreview) {
+    if (cue) {
+      setTemporaryFace(cue === 'completed' ? 'proud' : 'shy', 1200);
+      render(bridge.getSnapshot(), bridge.getNowMs());
+      if (cue === 'completed') renderer?.triggerReaction('hop');
+      emitRearFx('pet_tap', cue === 'completed' ? '任务完成' : '任务未完成');
+      return;
+    }
+    if (prev && free && !meta?.promotionPreview && (!bridge.isMamlRuntime || meta?.fromRemote)) {
       announcePromotion(prev, snapshot);
     }
     if (meta?.promotionPreview) {
       const tier = snapshot.pet.ascensionTier ?? 0;
       showPromotionCue(`阶位晋升 · ${ASCENSION_TIER_LABELS[tier] ?? '初成'}`);
     }
-    if (meta?.fromRemote && prev) {
+    if (meta?.fromRemote && prev && free && !ui.promotionText) {
       reactToRemoteMainAppDelta(prev, snapshot);
     }
   });

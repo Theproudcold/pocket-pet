@@ -229,7 +229,13 @@ export class CeramicSvgPetRenderer {
     eyesGroup.setAttribute('transform', `translate(${dx.toFixed(1)}, ${dy.toFixed(1)})`);
   }
 
-  /** 触发背屏丰富物理动画（摸头、戳脸、弹肚、撒娇跳、转圈、蹭蹭、抛起、喂食、清洁等） */
+  /** 停止当前演出，下一帧由最新快照决定表情。 */
+  cancelReaction(): void {
+    this.cachedSvgEl?.classList.remove(...ALL_REACTION_CLASS_NAMES);
+    if (this.reactionTimeoutId !== null) clearTimeout(this.reactionTimeoutId);
+    this.reactionTimeoutId = null;
+  }
+
   dispose(): void {
     if (this.reactionTimeoutId !== null) window.clearTimeout(this.reactionTimeoutId);
     this.reactionTimeoutId = null;

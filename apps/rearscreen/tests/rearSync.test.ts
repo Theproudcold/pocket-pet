@@ -86,6 +86,45 @@ it.each([true, false])('AOD 设置 %s 不影响宿主息屏拦截，恢复前拒
   expect(bridge.dispatch({ type: 'feed' })).toBe(true);
 });
 
+it.each([true, false])('连续亮灭屏 100 次，AOD %s，休眠无轮询且每轮只同步一次', enabled => {
+  const { bridge, host, snap } = mount();
+  const push = (delivery: number) => window.__POCKET_PET_PUSH_SNAPSHOT__!(JSON.stringify({
+    ...snap, calibration: { ...snap.calibration, aodEnabled: enabled },
+    rearVersion: 1, revision: 1, delivery, pendingDeadlines: [], pendingCount: 0,
+    travelDestinationIds: [], redacted: true,
+  }));
+  push(1);
+  const onFrame = vi.fn();
+  bridge.subscribe(onFrame);
+  for (let i = 1; i <= 100; i++) {
+    // 宿主暂停与息屏事件可能逆序或重复。每轮跨过整分，排除残留业务定时器。
+    const events = [window.__setRearPaused!, window.__setAod!];
+    if (i % 2) events.reverse();
+    for (const event of events) event(1);
+    window.dispatchEvent(new Event('focus'));
+    expect(bridge.displayMode).toBe(enabled ? 'aod' : 'black');
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(65_000);
+    expect(host.getString).not.toHaveBeenCalled();
+    expect(bridge.dispatch({ type: 'feed' })).toBe(false);
+    expect(host.doAction).toHaveBeenCalledTimes(i - 1);
+
+    for (const event of events) event(0);
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(100);
+    expect(host.doAction).toHaveBeenCalledTimes(i);
+    expect(host.doAction).toHaveBeenLastCalledWith('rear_sync');
+    onFrame.mockClear();
+    push(i);
+    expect(bridge.displayMode).toBe('waiting');
+    push(i + 1);
+    expect(bridge.displayMode).toBe('active');
+    expect(onFrame).toHaveBeenCalledTimes(1);
+    expect(onFrame.mock.calls[0]![1]).toBe(Date.now());
+    expect(vi.getTimerCount()).toBe(1);
+  }
+});
+
 it('漏推只补查两次，编辑期间无重试，退出再合并刷新', () => {
   const { host, bridge } = mount();
   vi.advanceTimersByTime(90_000);

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pocket_pet_mobile/engine/pet_engine.dart'
+    show createInitialSnapshot;
 import 'package:pocket_pet_mobile/engine/rear_projection.dart';
 import 'package:pocket_pet_mobile/protocol/models.dart';
 
@@ -10,6 +12,53 @@ void main() {
     File('../../packages/protocol/rear-golden-case.json').readAsStringSync(),
   );
   final full = PocketPetSnapshot.fromJson(fixture['initialState']);
+  test('常态精简快照不超过 4 KiB，多待办仅增加截止时间并保留完整计数', () {
+    // 按原生层补齐版本和投递序号后的 UTF-8 字节计量，单独报告压力样本。
+    int size(Map<String, dynamic> data) => utf8
+        .encode(jsonEncode({...data, 'revision': 1, 'delivery': 123456789012}))
+        .length;
+    final samples = {
+      'initial': size(
+        projectRearSnapshot(createInitialSnapshot(1700000000000)).toJson(),
+      ),
+      'public': size(projectRearSnapshot(full).toJson()),
+      'unlocked': size(projectRearSnapshot(full, unlocked: true).toJson()),
+    };
+    expect(samples.values, everyElement(lessThanOrEqualTo(4096)));
+    final text = '长摘要' * 500;
+    final current = full.pendingDecisions.firstWhere(
+      (d) => d.expiresAt > full.events.lastTickAt,
+    );
+    final stressed = full.copyWith(
+      agentBridge: AgentBridgeStatus.fromJson({
+        ...full.agentBridge.toJson(),
+        'currentTaskSummary': text,
+      }),
+      voice: VoiceState.fromJson({...full.voice.toJson(), 'replyText': text}),
+      pendingDecisions: List.generate(
+        256,
+        (i) => PendingDecision.fromJson({
+          ...current.toJson(),
+          'decisionId': 'load-$i',
+          'source': text,
+          'title': text,
+          'summary': text,
+        }),
+      ),
+    );
+    final peak = projectRearSnapshot(stressed, unlocked: true).toJson();
+    expect(peak['pendingCount'], 256);
+    expect(peak['pendingDeadlines'], hasLength(256));
+    expect(peak['pendingDecisions'], hasLength(1));
+    expect(peak['pendingDecisions'].single['summary'].runes.length, 64);
+    expect(jsonEncode(peak), isNot(contains(text)));
+    final locked = projectRearSnapshot(stressed).toJson();
+    expect(jsonEncode(locked), isNot(contains('长摘要')));
+    stdout.writeln(
+      'rear UTF-8 bytes $samples, stress256 public=${size(locked)} unlocked=${size(peak)}',
+    );
+  });
+
   test('解锁后只传当前待办，保留出游结算输入和短字幕，不能反向覆盖存档', () {
     final projected = projectRearSnapshot(full, unlocked: true).toJson();
     expect(projected, equals(fixture['expected']));

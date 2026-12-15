@@ -23,11 +23,18 @@
   <Var name="rear_sleep" type="string" expression="'0'" const="true" />
   <Var name="rear_edit" type="string" expression="'0'" const="true" />
 
+  <!-- 安装标识在打包时绑定。页面单独回传自己的版本，旧缓存无法确认新包。 -->
+  <Var name="rear_page" type="string" expression="''" const="true" />
+  <Var name="rear_delivery" type="string" expression="'0'" const="true" />
   <VariableBinders>
+    <ContentProviderBinder name="pocketPetDeployment" queryAtStart="false" columns="ok"
+      uriExp="'content://com.pocketpet.provider/deployment?install=unbound&amp;version=4&amp;page=' + @rear_page + '&amp;delivery=' + @rear_delivery">
+      <Variable name="deployment_ok" type="number" column="ok" row="0" />
+    </ContentProviderBinder>
     <!-- 零 Flutter Engine 冷启直读最新宠物状态快照；查询完成瞬间通知 WebView 读取变量，动态文本不进入脚本 -->
     <ContentProviderBinder
       name="pocketPetState"
-      uri="content://com.pocketpet.provider/state"
+      uri="content://com.pocketpet.provider/state?install=unbound&amp;version=4"
       queryAtStart="false"
       columns="snapshot_json,receipts_json"
       countName="has_snapshot">
@@ -75,6 +82,9 @@
     uri="web/index.html">
     <!-- window.maml.doAction 触发的是 WebView 内部的 Triggers -->
     <Triggers>
+      <Trigger action="rear_deployment">
+        <BinderCommand name="pocketPetDeployment" command="refresh" />
+      </Trigger>
       <Trigger action="rear_sync">
         <BinderCommand name="pocketPetState" command="refresh" />
       </Trigger>

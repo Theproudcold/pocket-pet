@@ -49,7 +49,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
   bool _busy = false;
   bool _loadingStatus = false;
   int _statusLoadSeq = 0;
-  bool _justAppliedViaShizuku = false;
+  bool _justWrittenViaShizuku = false;
   RearScreenDeployStatus _status = RearScreenDeployStatus.fallbackManual;
   String? _selectedSlotId;
   RearScreenExportResult? _lastExport;
@@ -107,6 +107,10 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
         _loadingStatus = false;
         _status = status;
         _selectedSlotId = _resolveSlotId(status, _selectedSlotId);
+        if (_lastExport?.slotId != _selectedSlotId ||
+            status.deployment?.needsUpdate == true || status.deployment?.ready == true) {
+          _justWrittenViaShizuku = false;
+        }
       });
     } catch (_) {
       if (!mounted || seq != _statusLoadSeq) return;
@@ -119,6 +123,10 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     if (currentId != null &&
         status.slots.any((slot) => slot.slotId == currentId)) {
       return currentId;
+    }
+    final installed = status.deployment?.slotId;
+    if (installed != null && status.slots.any((s) => s.slotId == installed)) {
+      return installed;
     }
     if (status.defaultSlotId != null &&
         status.slots.any((slot) => slot.slotId == status.defaultSlotId)) {
@@ -142,20 +150,44 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     required bool preferShizuku,
   }) async {
     if (_busy) return;
+    final slot = preferShizuku ? _selectedSlot : null;
+    if (preferShizuku) {
+      if (slot == null) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('覆盖所选壁纸？'),
+          content: Text('槽位 #${slot.slotId}\n${slot.hasBackup ? "保留最初备份，可还原原壁纸。" : "先备份并校验原壁纸，备份失败将停止写入。"}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认覆盖')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || _selectedSlotId != slot.slotId || _busy) return;
+    }
     setState(() {
       _busy = true;
       _restoreFeedback = null;
     });
-    final res = await data.onExportRearScreen(
-      data.snapshot.calibration,
-      preferShizuku: preferShizuku,
-      slotId: preferShizuku ? _selectedSlot?.slotId : null,
-    );
+    RearScreenExportResult res;
+    try {
+      res = await data.onExportRearScreen(
+        data.snapshot.calibration,
+        preferShizuku: preferShizuku,
+        slotId: slot?.slotId,
+      );
+    } catch (error) {
+      res = RearScreenExportResult(
+        success: false, channel: 'error', outputPath: '',
+        message: '背屏打包失败，$error',
+      );
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
       _lastExport = res;
-      _justAppliedViaShizuku = preferShizuku && res.success;
+      _justWrittenViaShizuku = preferShizuku && res.success && res.slotId == slot?.slotId;
     });
     HapticDirector.instance.play(
       res.success ? PetHapticPattern.careClean : PetHapticPattern.decisionDeny,
@@ -163,9 +195,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     SoundDirector.instance.play(
       res.success ? PetSoundCue.careClean : PetSoundCue.decisionDeny,
     );
-    if (preferShizuku && res.success) {
-      unawaited(_loadDeployStatus(silent: true));
-    }
+    await _loadDeployStatus(silent: true, force: true);
   }
 
   Future<void> _requestShizukuPermission(SettingsViewData data) async {
@@ -260,13 +290,11 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
       if (mounted) {
         setState(() {
           _lastExport = null;
-          _justAppliedViaShizuku = false;
+          _justWrittenViaShizuku = false;
           _restoreFeedback = (ok: res.ok, message: res.message);
         });
       }
-      if (res.ok) {
-        await _loadDeployStatus(silent: true, force: true);
-      }
+      await _loadDeployStatus(silent: true, force: true);
       return (
         ok: res.ok,
         message: res.message,
@@ -278,7 +306,7 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
       const fallbackMsg = '还原原壁纸失败，请重试。';
       if (mounted) {
         setState(() {
-          _justAppliedViaShizuku = false;
+          _justWrittenViaShizuku = false;
           _restoreFeedback = (ok: false, message: fallbackMsg);
         });
       }
@@ -317,6 +345,9 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
   ({String text, String? countText, Color dotColor}) _statusLine() {
     switch (_status.shizukuState) {
       case 'ready':
+        if (_status.scanFailed) {
+          return (text: '槽位读取失败，请刷新', countText: null, dotColor: DirectionATokens.warmAmber);
+        }
         if (_status.slots.isEmpty) {
           return (
             text: 'Shizuku 已就绪 · 需先生成系统壁纸',
@@ -370,7 +401,8 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
             if (mounted) {
               setState(() {
                 _selectedSlotId = slotId;
-                _justAppliedViaShizuku = false;
+                _lastExport = null;
+                _justWrittenViaShizuku = false;
                 _restoreFeedback = null;
               });
             }
@@ -382,14 +414,27 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     );
   }
 
+  /// 仅跟随对应槽位的有效安装，不用一次写入结果替代真实背屏确认。
+  RearInstallProgress? get _selectedProgress {
+    final progress = _status.deployment;
+    if (progress == null || !progress.written || progress.needsUpdate) {
+      return null;
+    }
+    return progress.slotId == _selectedSlot?.slotId ? progress : null;
+  }
+
   Widget _buildPrimaryActionButton(SettingsViewData data) {
     final slot = _selectedSlot;
     late final String label;
     late final VoidCallback? onPressed;
-    final bool useWarmAmber = _justAppliedViaShizuku;
+    final progress = _selectedProgress;
+    final useWarmAmber = _justWrittenViaShizuku || progress != null;
     bool bindManualExportKey = false;
 
-    if (_justAppliedViaShizuku) {
+    if (progress != null && progress.read) {
+      label = '刷新同步状态';
+      onPressed = _busy || _loadingStatus ? null : () => _loadDeployStatus();
+    } else if (useWarmAmber) {
       label = '前往妙享背屏点应用';
       onPressed = _busy
           ? null
@@ -397,7 +442,16 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
     } else {
       switch (_status.shizukuState) {
         case 'ready':
-          if (slot != null) {
+          if (_status.scanFailed) {
+            label = '重新读取槽位';
+            onPressed = _loadingStatus ? null : () => _loadDeployStatus();
+          } else if (slot != null && !slot.hasBackup && (slot.hasPocketPet || !slot.healthy)) {
+            final multiple = _status.slots.length > 1;
+            label = multiple ? '选择其他槽位' : '前往生成 AI 壁纸';
+            onPressed = _busy ? null : () => multiple
+                ? _openSlotPickerSheet(data)
+                : _openRearScreenSettings(data, preferAiWallpaperList: true);
+          } else if (slot != null) {
             label = _busy
                 ? '写入中…'
                 : (slot.needsRepair ? '修复并写入背屏' : '一键写入背屏');
@@ -472,6 +526,11 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
       spacing: 8,
       runSpacing: 2,
       children: [
+        if (_selectedProgress != null)
+          TextButton(
+            onPressed: _busy ? null : () => _triggerExport(data, preferShizuku: true),
+            child: const Text('重新写入'),
+          ),
         if (isShizukuMode)
           TextButton(
             key: const ValueKey('rear_export_bundle_button'),
@@ -596,8 +655,9 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
             const SizedBox(height: 6),
             const Text(
               '1. 在系统「妙享背屏 -> AI 动态壁纸」生成 1 张壁纸\n'
-              '2. 将 Download/PocketPet/rearscreen/rearscreen.zip 重命名为 rearscreen 覆盖至槽位目录\n'
-              '3. 返回妙享背屏选中应用（若原壁纸使用中提示失败，先切其他壁纸再切回）',
+              '2. 复制所选槽位的原 rearscreen 到其他目录，确认备份可打开\n'
+              '3. 将 Download/PocketPet/rearscreen/rearscreen.zip 重命名为 rearscreen 覆盖至同一槽位\n'
+              '4. 在系统预览中点应用，唤醒背屏后刷新。还原时将备份复制回同一槽位再应用',
               style: TextStyle(
                 fontSize: 11.5,
                 color: DirectionATokens.charcoalSub,
@@ -743,9 +803,6 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                             label: '17 Pro',
                             selected: cal.preset == 'mi17pro',
                             onTap: () {
-                              if (_justAppliedViaShizuku) {
-                                setState(() => _justAppliedViaShizuku = false);
-                              }
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17Pro.copyWith(
                                   aodEnabled: cal.aodEnabled,
@@ -765,9 +822,6 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                             label: '17 Pro Max',
                             selected: cal.preset == 'mi17promax',
                             onTap: () {
-                              if (_justAppliedViaShizuku) {
-                                setState(() => _justAppliedViaShizuku = false);
-                              }
                               data.onUpdateCalibration(
                                 RearScreenCalibration.mi17ProMax.copyWith(
                                   aodEnabled: cal.aodEnabled,
@@ -813,9 +867,6 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                       subtitle: '纯黑极简线稿，亮灭屏自动防烧屏位移',
                       value: cal.aodEnabled,
                       onChanged: (enabled) {
-                        if (_justAppliedViaShizuku) {
-                          setState(() => _justAppliedViaShizuku = false);
-                        }
                         data.onUpdateCalibration(
                           cal.copyWith(aodEnabled: enabled),
                         );
@@ -867,9 +918,6 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                         value: dx,
                         minimum: -15,
                         onChanged: (v) {
-                          if (_justAppliedViaShizuku) {
-                            setState(() => _justAppliedViaShizuku = false);
-                          }
                           data.onUpdateCalibration(cal.copyWith(offsetX: v));
                         },
                       ),
@@ -877,9 +925,6 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                         label: '上下微调',
                         value: dy,
                         onChanged: (v) {
-                          if (_justAppliedViaShizuku) {
-                            setState(() => _justAppliedViaShizuku = false);
-                          }
                           data.onUpdateCalibration(cal.copyWith(offsetY: v));
                         },
                       ),
@@ -952,6 +997,27 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                         ),
                       ],
                     ),
+                    if (_status.deployment == null && _status.templateVersion > 0)
+                      Text(
+                        '内置模板 v${_status.templateVersion} · ${activeSlot?.hasPocketPet == true ? "未确认版本，请重新写入" : "尚无安装记录"}',
+                        style: const TextStyle(fontSize: 12, color: DirectionATokens.mutedStone),
+                      ),
+                    if (_status.deployment case final progress?) ...[
+                      const SettingsDivider(height: 16),
+                      Text(
+                        progress.needsUpdate ? '待更新 · 上次${progress.lastStep}' : progress.lastStep,
+                        key: const ValueKey('rear_deployment_step'),
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '模板 v${progress.version} · 内置 v${progress.currentVersion} · '
+                        '${progress.slotId.isEmpty ? "手动导出" : "#${progress.slotId}"}\n'
+                        '最近同步 · ${progress.syncAt > 0 ? formatRearSlotTimestamp(progress.syncAt) : "暂无"}\n'
+                        '${progress.nextStep}',
+                        style: const TextStyle(fontSize: 12, height: 1.55, color: DirectionATokens.charcoalSub),
+                      ),
+                    ],
                     if (_status.slots.length > 1 && activeSlot != null) ...[
                       const SettingsDivider(height: 16),
                       InkWell(
@@ -1003,10 +1069,17 @@ class _RearScreenSettingsPageState extends State<RearScreenSettingsPage>
                       ),
                     ],
                     const SizedBox(height: 12),
+                    if (activeSlot != null)
+                      Text(
+                        '#${activeSlot.shortLabel} · ${activeSlot.hasBackup ? "原壁纸可还原" : activeSlot.hasPocketPet || !activeSlot.healthy ? "缺少有效备份，请换一个槽位" : "首次覆盖前备份原壁纸"}',
+                        style: const TextStyle(fontSize: 12, color: DirectionATokens.mutedStone),
+                      ),
                     _buildPrimaryActionButton(data),
                     const SizedBox(height: 4),
                     _buildSecondaryActionRow(data),
-                    if (_lastExport != null || _restoreFeedback != null) ...[
+                    if (_restoreFeedback != null ||
+                        (_lastExport != null && (!_lastExport!.success ||
+                          (_status.deployment?.ready != true && _status.deployment?.needsUpdate != true)))) ...[
                       const SizedBox(height: 10),
                       _buildFeedbackBanner(data),
                     ],

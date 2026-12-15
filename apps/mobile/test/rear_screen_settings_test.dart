@@ -266,7 +266,16 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('rear_primary_action_button')),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(calledShizuku, isNull);
+      expect(find.textContaining('single123456'), findsWidgets);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(calledShizuku, isNull);
+      await tester.tap(find.byKey(const ValueKey('rear_primary_action_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认覆盖'));
+      await tester.pumpAndSettle();
       expect(calledShizuku, isTrue);
       expect(calledSlotId, 'single123456');
     });
@@ -413,8 +422,10 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('rear_primary_action_button')),
       );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(writtenSlotId, isNull);
+      await tester.tap(find.text('确认覆盖'));
+      await tester.pumpAndSettle();
 
       expect(writtenSlotId, 'slot2222bbbb');
       expect(find.text('前往妙享背屏点应用'), findsOneWidget);
@@ -440,7 +451,66 @@ void main() {
       expect(find.text('已还原原壁纸'), findsOneWidget);
     });
 
-    testWidgets('手动导出反馈区展示 3 步指引与复制目标路径按钮', (tester) async {
+    testWidgets('未确认备份的旧槽位不能继续覆盖，也可手动导出', (tester) async {
+      await pumpRearScreenPage(
+        tester,
+        buildViewData(
+          deployStatus: const RearScreenDeployStatus(
+            shizukuState: 'ready',
+            templateVersion: 4,
+            slots: [
+              RearScreenSlotInfo(
+                slotId: 'legacy',
+                hasPocketPet: true,
+                healthy: true,
+                hasBackup: false,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.textContaining('缺少有效备份'), findsOneWidget);
+      expect(find.text('一键写入背屏'), findsNothing);
+      expect(find.text('前往生成 AI 壁纸'), findsOneWidget);
+      expect(find.text('手动导出'), findsOneWidget);
+    });
+
+    testWidgets('部署诊断区分导出、预览、真实读取、页面、同步及版本变化', (tester) async {
+      final evidence = <String, dynamic>{
+        'version': 4, 'currentVersion': 4, 'slotId': '', 'exportedAt': 1,
+      };
+      Future<void> check(String step) async {
+        await pumpRearScreenPage(
+          tester,
+          buildViewData(deployStatus: RearScreenDeployStatus.fromMap({
+            'shizukuState': 'not_installed', 'deployment': evidence,
+          })),
+        );
+        expect(find.text(step), findsOneWidget);
+        expect(find.textContaining('模板 v4'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await check('已导出');
+      evidence['writtenAt'] = 2;
+      evidence['slotId'] = 'one';
+      await check('已写入并回读');
+      evidence['previewAt'] = 3;
+      await check('系统已预览');
+      expect(find.textContaining('背屏已就绪'), findsNothing);
+      evidence['readAt'] = 4;
+      await check('背屏已读取');
+      expect(find.textContaining('检查背屏桥接'), findsOneWidget);
+      evidence['pageAt'] = 5;
+      await check('页面已就绪');
+      evidence['syncAt'] = 6;
+      await check('背屏已就绪 · 快照已同步');
+      evidence['changed'] = true;
+      await check('待更新 · 上次页面已就绪');
+      expect(find.textContaining('背屏已就绪'), findsNothing);
+      expect(find.textContaining('重新应用'), findsOneWidget);
+    });
+
+    testWidgets('手动导出反馈区展示备份、覆盖、应用和恢复指引与复制目标路径按钮', (tester) async {
       String? copiedText;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -474,7 +544,9 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const ValueKey('rear_feedback_box')), findsOneWidget);
-      expect(find.textContaining('重命名为 rearscreen 覆盖至槽位目录'), findsOneWidget);
+      expect(find.textContaining('确认备份可打开'), findsOneWidget);
+      expect(find.textContaining('重命名为 rearscreen 覆盖至同一槽位'), findsOneWidget);
+      expect(find.textContaining('还原时将备份复制回同一槽位'), findsOneWidget);
 
       final copyBtn =
           find.byKey(const ValueKey('rear_copy_target_path_button'));

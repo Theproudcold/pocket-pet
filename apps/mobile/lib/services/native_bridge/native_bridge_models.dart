@@ -141,11 +141,52 @@ class RearScreenSlotInfo {
   }
 }
 
+/// 只展示本次安装的证据。系统预览、文件写入都不能证明真实页面已经同步。
+class RearInstallProgress {
+  RearInstallProgress.fromMap(Map<dynamic, dynamic> data)
+      : slotId = data['slotId'] as String? ?? '',
+        version = data['version'] as int? ?? 0,
+        currentVersion = data['currentVersion'] as int? ?? 0,
+        changed = data['changed'] == true,
+        mismatch = data['mismatch'] == true,
+        written = (data['writtenAt'] as int? ?? 0) > 0,
+        previewed = (data['previewAt'] as int? ?? 0) > 0,
+        read = (data['readAt'] as int? ?? 0) > 0,
+        page = (data['pageAt'] as int? ?? 0) > 0,
+        syncAt = data['syncAt'] as int? ?? 0;
+
+  final String slotId;
+  final int version, currentVersion, syncAt;
+  final bool changed, mismatch, written, previewed, read, page;
+
+  bool get needsUpdate => changed || mismatch || version != currentVersion;
+  bool get ready => !needsUpdate && read && page && syncAt > 0;
+
+  String get lastStep {
+    if (ready) return '背屏已就绪 · 快照已同步';
+    if (page) return '页面已就绪';
+    if (read) return '背屏已读取';
+    if (previewed) return '系统已预览';
+    return written ? '已写入并回读' : '已导出';
+  }
+
+  String get nextStep {
+    if (needsUpdate) return '版本、系统或槽位已变化，请更新背屏包并重新应用';
+    if (ready) return '样式、位置和息屏设置随快照更新';
+    if (read || page) return '请打开主屏同步，检查背屏桥接后刷新';
+    if (written || previewed) return '在系统预览中点应用，唤醒背屏后刷新';
+    return '先备份原壁纸，再覆盖目标槽位并在系统中应用';
+  }
+}
+
 /// 背屏部署环境与 Shizuku 状态探测结果
 class RearScreenDeployStatus {
   const RearScreenDeployStatus({
     required this.shizukuState,
     this.shizukuVersion = 0,
+    this.deployment,
+    this.templateVersion = 0,
+    this.scanFailed = false,
     this.slots = const [],
     this.defaultSlotId,
     this.targetDirPath =
@@ -156,6 +197,9 @@ class RearScreenDeployStatus {
   /// 'not_installed' | 'not_running' | 'unauthorized' | 'ready'
   final String shizukuState;
   final int shizukuVersion;
+  final RearInstallProgress? deployment;
+  final int templateVersion;
+  final bool scanFailed;
   final List<RearScreenSlotInfo> slots;
   final String? defaultSlotId;
   final String targetDirPath;
@@ -184,6 +228,11 @@ class RearScreenDeployStatus {
     }
     return RearScreenDeployStatus(
       shizukuState: (map['shizukuState'] as String?) ?? 'not_installed',
+      templateVersion: map['templateVersion'] as int? ?? 0,
+      deployment: map['deployment'] is Map
+          ? RearInstallProgress.fromMap(map['deployment'] as Map)
+          : null,
+      scanFailed: map['scanFailed'] == true,
       shizukuVersion: (map['shizukuVersion'] as num?)?.toInt() ?? 0,
       slots: parsedSlots,
       defaultSlotId: map['defaultSlotId'] as String?,

@@ -3,6 +3,9 @@ package com.pocketpet.pocket_pet_mobile.shizuku
 import android.content.Context
 import android.system.Os
 import com.pocketpet.pocket_pet_mobile.RearScreenZipBuilder
+import com.pocketpet.pocket_pet_mobile.RearSlotTransaction
+import com.pocketpet.pocket_pet_mobile.SlotFailure
+import com.pocketpet.pocket_pet_mobile.rearDigest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -39,11 +42,12 @@ class RearScreenShizukuService : IRearScreenFileService.Stub {
                 val hasPocketPet = bytes != null && RearScreenZipBuilder.hasPocketPetPayload(bytes)
                 val healthy = bytes != null && RearScreenZipBuilder.isHealthyBaseZip(bytes)
                 val hasBackup = backupDir != null &&
-                    File(backupDir, "$slotId.orig.zip").let { it.isFile && it.length() > 0L }
+                    RearSlotTransaction(rearFile, backupDir, ::writeInPlaceWithSyncAndChmod).canRestore()
                 val item = JSONObject()
                     .put("slotId", slotId)
                     .put("hasPocketPet", hasPocketPet)
                     .put("healthy", healthy)
+                    .put("digest", bytes?.let(::rearDigest))
                     .put("hasBackup", hasBackup)
                     .put("sizeBytes", bytes?.size ?: 0)
                     .put("lastModifiedMs", rearFile.lastModified())
@@ -56,13 +60,14 @@ class RearScreenShizukuService : IRearScreenFileService.Stub {
             .toString()
     }
 
+    @Synchronized
     override fun patchSlotJson(
         slotId: String?,
         stagingDirPath: String?,
         backupDirPath: String?
     ): String {
         val requestedId = slotId?.trim().orEmpty()
-        if (requestedId.isNotEmpty() && !RearScreenZipBuilder.isValidSlotId(requestedId)) {
+        if (!RearScreenZipBuilder.isValidSlotId(requestedId)) {
             return errorJson("invalid_slot_id", "无效的壁纸槽位标识。")
         }
 
@@ -80,20 +85,8 @@ class RearScreenShizukuService : IRearScreenFileService.Stub {
             )
         }
 
-        val chosenPair = if (requestedId.isNotEmpty()) {
-            candidates.firstOrNull { it.first == requestedId }
-                ?: return errorJson("slot_not_found", "未找到指定背屏槽位（$requestedId），请刷新后再试。")
-        } else {
-            // 优先选择已部署过 Pocket Pet 的最新槽位，否则取最新修改的槽位
-            candidates.firstOrNull { (_, file) ->
-                val bytes = runCatching { file.readBytes() }.getOrNull()
-                bytes != null && RearScreenZipBuilder.hasPocketPetPayload(bytes)
-            } ?: candidates.first()
-        }
-
-        val chosenSlotId = chosenPair.first
-        val targetFile = chosenPair.second
-
+        val targetFile = candidates.firstOrNull { it.first == requestedId }?.second
+            ?: return errorJson("slot_not_found", "目标槽位已不存在，请重新选择。")
         val stagingDir = stagingDirPath?.takeIf { it.isNotEmpty() }?.let { File(it) }
             ?: return errorJson("staging_missing", "背屏打包暂存目录无效。")
         val manifestFile = File(stagingDir, "manifest.xml")
@@ -102,101 +95,36 @@ class RearScreenShizukuService : IRearScreenFileService.Stub {
             return errorJson("staging_missing", "背屏打包暂存文件缺失，请重试。")
         }
 
-        val manifestXml = manifestFile.readText(Charsets.UTF_8)
-        val indexHtml = indexFile.readText(Charsets.UTF_8)
-        val rivFile = File(stagingDir, "pet.riv")
-        val rivBytes = if (rivFile.isFile && rivFile.length() > 0L) rivFile.readBytes() else null
-
-        val backupDir = backupDirPath?.takeIf { it.isNotEmpty() }?.let { dirPath ->
-            File(dirPath).also { if (!it.exists()) it.mkdirs() }
-        }
-        val backupFile = backupDir?.let { File(it, "$chosenSlotId.orig.zip") }
-
-        val currentBytes = runCatching { targetFile.readBytes() }.getOrNull()
-        if (backupFile != null &&
-            !backupFile.exists() &&
-            currentBytes != null &&
-            RearScreenZipBuilder.isHealthyBaseZip(currentBytes) &&
-            !RearScreenZipBuilder.hasPocketPetPayload(currentBytes)
-        ) {
-            runCatching {
-                backupFile.writeBytes(currentBytes)
-            }
-        }
-
-        val healthyBackupBytes = backupFile
-            ?.takeIf { it.isFile && it.length() > 0L }
-            ?.let { runCatching { it.readBytes() }.getOrNull() }
-            ?.takeIf { RearScreenZipBuilder.isHealthyBaseZip(it) }
-
-        val healthyCurrentBytes = currentBytes
-            ?.takeIf { RearScreenZipBuilder.isHealthyBaseZip(it) }
-
-        val baseBytes = healthyBackupBytes ?: healthyCurrentBytes
-        val patchResult = try {
-            RearScreenZipBuilder.patchOrRepairZip(
-                existingZipBytes = baseBytes,
-                manifestXml = manifestXml,
-                indexHtml = indexHtml,
-                rivAssetBytes = rivBytes
+        return transact(requestedId, targetFile, backupDirPath) { transaction ->
+            val result = transaction.install(
+                manifestFile.readText(), indexFile.readText(),
+                File(stagingDir, "pet.riv").takeIf { it.isFile }?.readBytes()
             )
-        } catch (e: Exception) {
-            return errorJson("pack_failed", e.message ?: "背屏包校验失败。")
-        }
-
-        val verify = RearScreenZipBuilder.verifyPackagedZip(patchResult.zipBytes)
-        if (!verify.ok) {
-            return errorJson("verify_failed", "背屏包校验未通过：${verify.reason}")
-        }
-
-        return try {
-            writeInPlaceWithSyncAndChmod(targetFile, patchResult.zipBytes)
-            JSONObject()
-                .put("ok", true)
-                .put("slotId", chosenSlotId)
-                .put("repaired", patchResult.repaired)
-                .put("patchedFromOriginal", patchResult.patchedFromOriginal)
-                .put("sizeBytes", patchResult.zipBytes.size)
-                .toString()
-        } catch (e: Exception) {
-            errorJson("write_failed", "写入背屏槽位失败：${e.message ?: "权限受限"}")
+            JSONObject().put("digest", rearDigest(result.zipBytes))
+                .put("repaired", result.repaired).put("patchedFromOriginal", result.patchedFromOriginal)
+                .put("sizeBytes", result.zipBytes.size)
         }
     }
 
+    @Synchronized
     override fun restoreSlotJson(slotId: String?, backupDirPath: String?): String {
-        val targetId = slotId?.trim().orEmpty()
-        if (!RearScreenZipBuilder.isValidSlotId(targetId)) {
-            return errorJson("invalid_slot_id", "无效的壁纸槽位标识。")
-        }
-        val backupDir = backupDirPath?.takeIf { it.isNotEmpty() }?.let { File(it) }
-            ?: return errorJson("backup_missing", "未找到备份目录。")
-        val backupFile = File(backupDir, "$targetId.orig.zip")
-        if (!backupFile.isFile || backupFile.length() <= 0L) {
-            return errorJson("backup_missing", "该槽位暂无原始系统备份，无法还原。")
-        }
-        val backupBytes = runCatching { backupFile.readBytes() }.getOrNull()
-            ?: return errorJson("backup_read_failed", "读取原始备份失败。")
-        if (!RearScreenZipBuilder.isHealthyBaseZip(backupBytes)) {
-            return errorJson("backup_corrupted", "备份文件已损坏，请直接在系统妙享背屏重新生成壁纸。")
-        }
+        val id = slotId.orEmpty()
+        if (!RearScreenZipBuilder.isValidSlotId(id)) return errorJson("invalid_slot_id", "请指定槽位。")
+        val root = resolveMamlBaseDir() ?: return errorJson("no_slots", "未找到系统壁纸目录。")
+        val target = listValidSlotTargets(root).firstOrNull { it.first == id }?.second
+            ?: return errorJson("slot_not_found", "目标槽位已不存在，请刷新。")
+        return transact(id, target, backupDirPath) { JSONObject().put("sizeBytes", it.restore()) }
+    }
 
-        val mamlDir = resolveMamlBaseDir()
-            ?: return errorJson("no_slots", "未找到系统 AI 壁纸目录。")
-        val slotDir = File(mamlDir, targetId)
-        val targetFile = File(slotDir, "rearscreen")
-        if (!slotDir.isDirectory) {
-            return errorJson("slot_not_found", "系统槽位目录已不存在（$targetId）。")
-        }
-
+    private fun transact(id: String, target: File, dir: String?, action: (RearSlotTransaction) -> JSONObject): String {
+        if (dir.isNullOrBlank()) return errorJson("backup_missing", "备份目录不可用，已停止写入。")
         return try {
-            writeInPlaceWithSyncAndChmod(targetFile, backupBytes)
-            JSONObject()
-                .put("ok", true)
-                .put("slotId", targetId)
-                .put("sizeBytes", backupBytes.size)
-                .toString()
+            val transaction = RearSlotTransaction(target, File(dir), ::writeInPlaceWithSyncAndChmod)
+            action(transaction).put("ok", true).put("slotId", id).toString()
+        } catch (e: SlotFailure) {
+            errorJson(e.code, e.message.orEmpty())
         } catch (e: Exception) {
-            errorJson("write_failed", "还原原壁纸失败：${e.message ?: "权限受限"}")
+            errorJson("pack_failed", "读取或打包校验失败，请刷新槽位并检查资源包。")
         }
     }
 
@@ -217,7 +145,7 @@ class RearScreenShizukuService : IRearScreenFileService.Stub {
             .filter { it.isDirectory && RearScreenZipBuilder.isValidSlotId(it.name) }
             .mapNotNull { subDir ->
                 val rearFile = File(subDir, "rearscreen")
-                if (rearFile.exists() && rearFile.isFile) {
+                if (rearFile.isFile && rearFile.canonicalFile == File(mamlDir.canonicalFile, subDir.name + "/rearscreen")) {
                     Triple(subDir.name, rearFile, rearFile.lastModified())
                 } else {
                     null

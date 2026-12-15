@@ -19,8 +19,9 @@ import android.content.pm.PackageManager
 
 /**
  * Pocket Pet 自有 ContentProvider（零外部中间件，替代第三方 UriRoute）。
- * 暴露三个端点供小米 17 Pro 妙享背屏 MAML WebView 直接调用：
+ * 暴露状态、部署诊断、动作和触觉端点供小米 17 Pro 妙享背屏 MAML WebView 直接调用：
  * - content://com.pocketpet.provider/state   -> 零 Flutter Engine 冷启秒读快照 JSON
+ * - content://com.pocketpet.provider/deployment -> 仅真实背屏可确认页面和快照
  * - content://com.pocketpet.provider/action  -> 动作入队并在决策拍板时原生轻 HTTP 直回 Mac
  * - content://com.pocketpet.provider/haptic  -> 直接驱动小米 X 轴线性马达分级波形
  */
@@ -76,18 +77,33 @@ class PocketPetContentProvider : ContentProvider() {
     ): Cursor? {
         val ctx = context ?: return null
         val route = uriMatcher.match(uri)
-        val access = checkAccess(ctx, route == CODE_STATE)
+        val access = checkAccess(ctx, route == CODE_STATE || route == CODE_DEPLOYMENT)
+        val install = uri.getQueryParameter("install")
+        val version = uri.getQueryParameter("version")
+        val realHost = access == RearAccess.WRITE && Binder.getCallingUid() != Process.myUid()
         return when (route) {
+            CODE_DEPLOYMENT -> {
+                var ok = false
+                val delivery = uri.getQueryParameter("delivery")?.toLongOrNull()
+                if (realHost && delivery != null) RearDeployment.observe(ctx) {
+                    ok = it.report(install, version, uri.getQueryParameter("page"), delivery, System.currentTimeMillis())
+                }
+                MatrixCursor(arrayOf("ok")).apply { addRow(arrayOf(if (ok) 1 else 0)) }
+            }
             CODE_STATE -> {
                 val cursor = MatrixCursor(arrayOf("snapshot_json", "updated_at", "receipts_json"))
                 // 壁纸预览使用前端内置的初始宠物，完全不读真实快照和操作记录。
                 if (access == RearAccess.PREVIEW) {
+                    RearDeployment.observe(ctx) { it.read(install, version, true, 0, System.currentTimeMillis()) }
                     cursor.addRow(arrayOf<Any>("""{"preview":true}""", 0L, "[]"))
                 } else {
                     val delivery = SystemClock.elapsedRealtimeNanos() / 1000
                     val latest = dbHelper.readDisplay(unlocked(ctx), delivery)
                     cursor.addRow(arrayOf<Any>(latest?.json ?: "{}", latest?.updatedAt ?: 0L,
                         dbHelper.readRearReceipts(latest?.details == true)))
+                    if (realHost) RearDeployment.observe(ctx) {
+                        it.read(install, version, false, if (latest == null) 0L else delivery, System.currentTimeMillis())
+                    }
                     cursor.setNotificationUri(ctx.contentResolver, STATE_URI)
                 }
                 cursor
@@ -124,6 +140,7 @@ class PocketPetContentProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     override fun getType(uri: Uri): String? = when (uriMatcher.match(uri)) {
+        CODE_DEPLOYMENT -> "vnd.android.cursor.item/vnd.pocketpet.deployment"
         CODE_STATE -> "vnd.android.cursor.item/vnd.pocketpet.state"
         CODE_ACTION -> "vnd.android.cursor.item/vnd.pocketpet.action"
         CODE_HAPTIC -> "vnd.android.cursor.item/vnd.pocketpet.haptic"
@@ -152,11 +169,13 @@ class PocketPetContentProvider : ContentProvider() {
         const val ACTION_REAR_ACTION_ENQUEUED = "com.pocketpet.ACTION_REAR_ACTION_ENQUEUED"
         const val EXTRA_ACTION_TYPE = "actionType"
 
+        private const val CODE_DEPLOYMENT = 4
         private const val CODE_STATE = 1
         private const val CODE_ACTION = 2
         private const val CODE_HAPTIC = 3
 
         private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
+            addURI(AUTHORITY, "deployment", CODE_DEPLOYMENT)
             addURI(AUTHORITY, "state", CODE_STATE)
             addURI(AUTHORITY, "action", CODE_ACTION)
             addURI(AUTHORITY, "haptic", CODE_HAPTIC)

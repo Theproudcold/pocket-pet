@@ -167,6 +167,20 @@ export class MamlBridge implements RearScreenBridge {
     }, 64);
   }
 
+  // 仅生产打包后带有独立页面标识。诊断失败不阻断状态、动作或回执。
+  private reportDeployment(delivery: number): void {
+    const host = window.maml;
+    const page = document.querySelector?.<HTMLMetaElement>('meta[name="pocket-install"]')?.content;
+    if (!host?.putString || !page || !/^[a-f0-9-]{36}:\d+$/.test(page)) return;
+    try {
+      host.putString('rear_page', page);
+      host.putString('rear_delivery', String(delivery));
+      host.doAction('rear_deployment');
+    } catch {
+      this.syncHint = '部署回报失败，请检查桥接';
+    }
+  }
+
   private request(attempt: number): void {
     if (!this.visible) return;
     this.retryTimer = window.setTimeout(() => {
@@ -179,6 +193,7 @@ export class MamlBridge implements RearScreenBridge {
         this.emit();
       }
     }, [260, 700, 1600][attempt]);
+    if (attempt === 0 && !this.ready) this.reportDeployment(0);
     window.maml?.doAction('rear_sync');
   }
 
@@ -245,6 +260,7 @@ export class MamlBridge implements RearScreenBridge {
     const accepted = changed ? next : lite ? { ...prev, delivery: next.delivery } : prev;
     this.snapshot = accepted;
     if (changed || wake || update) this.emit(remote, update?.feedback);
+    if (lite && fromBinder && (changed || wake)) this.reportDeployment(next.delivery);
     return true;
   }
 

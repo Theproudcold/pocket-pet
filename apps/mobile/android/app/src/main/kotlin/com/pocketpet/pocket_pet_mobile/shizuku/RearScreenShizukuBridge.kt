@@ -1,5 +1,7 @@
 package com.pocketpet.pocket_pet_mobile.shizuku
 
+import com.pocketpet.pocket_pet_mobile.RearDeployment
+import com.pocketpet.pocket_pet_mobile.RearBundle
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -66,6 +68,16 @@ object RearScreenShizukuBridge {
     }
 
     fun getStatus(context: Context): Map<String, Any?> {
+        val status = inspect(context)
+        val slots = if (status["shizukuState"] == STATE_READY && status["scanFailed"] != true)
+            status["slots"] as? List<*> else null
+        return status + mapOf(
+            "deployment" to RearDeployment.status(context, slots),
+            "templateVersion" to RearBundle.VERSION
+        )
+    }
+
+    private fun inspect(context: Context): Map<String, Any?> {
         val appContext = context.applicationContext
         val state = checkShizukuState(appContext)
         val version = if (state == STATE_READY || state == STATE_UNAUTHORIZED) {
@@ -107,6 +119,7 @@ object RearScreenShizukuBridge {
                 "slots" to emptyList<Map<String, Any?>>(),
                 "defaultSlotId" to null,
                 "targetDirPath" to RearScreenPackageExporter.TARGET_MAML_RELATIVE_PATH,
+                "scanFailed" to true,
                 "message" to "连接 Shizuku 文件服务失败：${e.message ?: "请确认 Shizuku 服务正常"}"
             )
         }
@@ -295,7 +308,9 @@ object RearScreenShizukuBridge {
             val rawJson = withUserService(appContext) { service ->
                 service.restoreSlotJson(trimmed, backupDir.absolutePath)
             }
-            parseActionJson(rawJson)
+            parseActionJson(rawJson).also {
+                if (it["ok"] == true || it["errorCode"] == "rollback_failed") RearDeployment.clear(context, trimmed)
+            }
         } catch (e: Throwable) {
             mapOf(
                 "ok" to false,
@@ -306,7 +321,7 @@ object RearScreenShizukuBridge {
     }
 
     private fun resolveBackupDir(context: Context): File? {
-        val base = context.getExternalFilesDir(null) ?: context.externalCacheDir ?: return null
+        val base = context.getExternalFilesDir(null) ?: return null
         return File(base, "rearscreen_backups").apply {
             if (!exists()) mkdirs()
         }
@@ -364,7 +379,7 @@ object RearScreenShizukuBridge {
             .daemon(false)
             .processNameSuffix(SERVICE_PROCESS_SUFFIX)
             .debuggable(isDebuggable)
-            .version(1)
+            .version(2)
     }
 
     private fun parseSlotsFromJson(rawJson: String): List<Map<String, Any?>> {
@@ -381,6 +396,7 @@ object RearScreenShizukuBridge {
                     "slotId" to slotId,
                     "hasPocketPet" to obj.optBoolean("hasPocketPet", false),
                     "healthy" to obj.optBoolean("healthy", false),
+                    "digest" to obj.optString("digest", ""),
                     "hasBackup" to obj.optBoolean("hasBackup", false),
                     "sizeBytes" to obj.optInt("sizeBytes", 0),
                     "lastModifiedMs" to obj.optLong("lastModifiedMs", 0L)
@@ -407,6 +423,7 @@ object RearScreenShizukuBridge {
             "ok" to obj.optBoolean("ok", false),
             "slotId" to obj.optString("slotId", "").takeIf { it.isNotEmpty() },
             "repaired" to obj.optBoolean("repaired", false),
+            "digest" to obj.optString("digest", ""),
             "patchedFromOriginal" to obj.optBoolean("patchedFromOriginal", false),
             "sizeBytes" to obj.optInt("sizeBytes", 0),
             "errorCode" to obj.optString("errorCode", "").takeIf { it.isNotEmpty() },

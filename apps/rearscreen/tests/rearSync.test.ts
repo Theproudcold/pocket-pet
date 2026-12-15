@@ -198,3 +198,32 @@ it('旧快照仍更新状态，但结算刷新游标不能让迟到的远程演�
   push(3, '当前');
   expect(remote.at(-1)).toBe(true);
 });
+
+it('页面与快照分开回报，只确认实际解码过的本轮投影', () => {
+  const { host, doc, snap } = mount();
+  const page = '01234567-0123-4567-8901-0123456789ab:4';
+  Object.assign(doc, { querySelector: () => ({ content: page }) });
+  vi.advanceTimersByTime(65);
+  expect(host.putString).toHaveBeenCalledWith('rear_page', page);
+  expect(host.putString).toHaveBeenCalledWith('rear_delivery', '0');
+  const reports = () => host.doAction.mock.calls.filter(([action]) => action === 'rear_deployment');
+  expect(reports()).toHaveLength(1);
+  host.getString.mockImplementation((key: string) => key === 'snapshot_json' ? '{}' : '[]');
+  window.__POCKET_PET_PULL_MAML__!();
+  expect(reports()).toHaveLength(1);
+  const raw = JSON.stringify({ ...snap, rearVersion: 1, revision: 1, delivery: 128, redacted: true,
+    pendingCount: 0, pendingDeadlines: [], travelDestinationIds: [] });
+  host.getString.mockImplementation((key: string) => key === 'snapshot_json' ? raw : '[]');
+  window.__POCKET_PET_PULL_MAML__!();
+  window.__POCKET_PET_PULL_MAML__!();
+  expect(host.putString).toHaveBeenCalledWith('rear_delivery', '128');
+  expect(reports()).toHaveLength(2);
+  // 已就绪页面获得焦点时不重复报到，否则会清空同一修订的同步确认。
+  window.dispatchEvent(new Event('focus'));
+  vi.advanceTimersByTime(65);
+  expect(reports()).toHaveLength(2);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  window.__POCKET_PET_PULL_MAML__!();
+  expect(reports()).toHaveLength(2);
+});

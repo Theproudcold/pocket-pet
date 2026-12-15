@@ -77,6 +77,9 @@ class _LivingRoomScreenState extends State<LivingRoomScreen>
   // 核心服务与持久化依赖
   final PetRepository _repository = PetRepository();
   Future<void> _hydrationQueue = Future.value();
+  final Set<String> _submittingDecisions = {};
+  final Set<String> _demoDecisionIds = {};
+  final List<DecisionHistoryEntry> _retryHistory = [];
   PetStoreFailure? _storageFailure;
   bool _retrySnapshotWrite = false;
   final FeedbackChoreographer _choreographer = FeedbackChoreographer();

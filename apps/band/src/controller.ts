@@ -68,7 +68,7 @@ export class BandInteractionController {
   /** 返回当前仍然有效的高危二段确认态（超时自动清零） */
   getHighRiskArm(nowMs: number, decisionId?: string): HighRiskArmState | null {
     if (!this.highRiskArm) return null;
-    if (nowMs >= this.highRiskArm.expiresAt) {
+    if (nowMs < this.highRiskArm.armedAt || nowMs >= this.highRiskArm.expiresAt) {
       this.highRiskArm = null;
       return null;
     }
@@ -81,7 +81,7 @@ export class BandInteractionController {
 
   /** 高危任务第一段点击：解锁 4 秒倒计时，按钮上下/左右错位 */
   armHighRisk(decision: BandDecisionLite, nowMs: number): HighRiskArmState | null {
-    if (decision.risk !== 'high' || decision.expAt <= nowMs) {
+    if (decision.risk !== 'high' || decision.kind !== 'approval' || decision.expAt <= nowMs) {
       return null;
     }
     this.highRiskArm = {
@@ -119,7 +119,10 @@ export class BandInteractionController {
     }
 
     // 红线 1：极高危任务严禁从手环直接批准
-    if (decision.risk === 'critical' && params.outcome === 'approved') {
+    if (params.outcome !== 'deferred' && (decision.risk === 'critical' ||
+        (decision.kind === 'choice' && decision.risk === 'high') ||
+        (params.outcome === 'selected' && !decision.options?.some(o => o.id === params.selectedOptionId)) ||
+        (decision.kind === 'choice' && params.outcome === 'approved'))) {
       this.resetHighRiskArm();
       return { allowed: false, reason: 'critical_forbidden' };
     }

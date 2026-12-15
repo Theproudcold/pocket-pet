@@ -11,7 +11,7 @@ import {
 } from '../src/index.js';
 
 describe('T3 Code 双向实时协同适配器', () => {
-  it('自动同步运行中线程伴工态、拉取 waiting 线程待决问题，并在手机拍板后反向 respond', async () => {
+  it.each([false, true])('同步伴工态和待决问题，按选项详情限制背屏答复并回写原文（含详情 %s）', async (detailed) => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-pet-t3-adapter-'));
     try {
       const config = loadOrCreateBridgeConfig({
@@ -47,8 +47,8 @@ describe('T3 Code 双向实时协同适配器', () => {
                   id: 'q-refresh',
                   question: '请选择背屏默认刷新策略？',
                   options: [
-                    { label: '(Recommended) 仅亮屏刷新', description: '功耗最低' },
-                    { label: '高危决策即时唤醒', description: '实时性最高' },
+                    { label: '(Recommended) 仅亮屏刷新', description: detailed ? '功耗最低' : undefined },
+                    { label: '高危决策即时唤醒', description: detailed ? '实时性最高' : undefined },
                   ],
                 },
               ],
@@ -85,14 +85,23 @@ describe('T3 Code 双向实时协同适配器', () => {
       expect(pending[0]!.options![0]!.label).toBe('仅亮屏刷新');
       expect(pending[0]!.options![0]!.recommended).toBe(true);
 
-      // 3. 模拟用户在小米背屏选定第 1 项 -> 自动回写 T3 Code respond（还原原始完整文案）
-      const resolveResult = store.resolveDecision({
+      // 详情无法在背屏完整呈现时，拒绝直答且保留原题，交由主屏审阅。
+      const answer = {
         decisionId,
-        outcome: 'selected',
+        outcome: 'selected' as const,
         selectedOptionId: 'opt-1',
-        resolvedFrom: 'rearscreen',
         resolvedAt: Date.now(),
-      });
+      };
+      const deadline = pending[0]!.expiresAt;
+      const rear = store.resolveDecision({ ...answer, resolvedFrom: 'rearscreen' }, deadline);
+      if (detailed) {
+        expect(rear).toMatchObject({ ok: false, code: 'INVALID_RESOLUTION' });
+        expect(store.listPendingDecisions()).toEqual(pending);
+        expect(respondedCalls).toHaveLength(0);
+      }
+      const resolveResult = detailed
+        ? store.resolveDecision({ ...answer, resolvedFrom: 'mobile_app' }, deadline)
+        : rear;
       expect(resolveResult.ok).toBe(true);
 
       await new Promise((r) => setTimeout(r, 20));

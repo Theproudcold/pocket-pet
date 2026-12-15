@@ -25,6 +25,21 @@ class RearScreenZipBuilderTest {
 
     private val sampleHtml = "<!doctype html><html><body>Pocket Pet</body></html>"
 
+    @Test
+    fun rejectsZipWithTruncatedDirectoryBeforeBackup() {
+        val bytes = RearScreenZipBuilder.buildStandaloneZip(sampleManifest, sampleHtml)
+        val truncated = bytes.copyOf(bytes.size - 22)
+        assertFalse(RearScreenZipBuilder.isHealthyBaseZip(truncated))
+        assertFalse(RearScreenZipBuilder.verifyPackagedZip(truncated).ok)
+    }
+
+    @Test
+    fun invalidXmlCannotPassByContainingWidgetTags() {
+        assertTrue(runCatching {
+            RearScreenZipBuilder.buildStandaloneZip("<Widget><WebView></Widget>", sampleHtml)
+        }.isFailure)
+    }
+
     private fun unzipToMap(bytes: ByteArray): Map<String, ByteArray> {
         val result = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->

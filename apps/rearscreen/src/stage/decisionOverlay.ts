@@ -1,3 +1,4 @@
+import { requiresDecisionReview } from '@pocket-pet/engine';
 import type { PendingDecision } from '@pocket-pet/protocol';
 
 /** 渲染背屏决策浮层（支持普通二元、多选方案、高危两段错位 4s 确认与极高危强拦截） */
@@ -21,17 +22,17 @@ export function renderDecisionOverlayMarkup(params: {
 
   let controlsHtml = '';
   let armedTipHtml = '';
-  if (decision.riskLevel === 'critical' || (decision.kind === 'choice' && decision.riskLevel === 'high')) {
+  if (requiresDecisionReview(decision)) {
     controlsHtml = `
       <div class="decision-actions">
         <button class="decision-btn" data-act="defer-decision"><span class="btn-label">回主屏查看</span></button>
       </div>
     `;
   } else if (decision.kind === 'choice' && decision.options && decision.options.length > 0) {
-    const items = decision.options.slice(0, 3).map(
+    const items = decision.options.map(
       (opt) => `
-        <button class="choice-btn ${opt.recommended ? 'recommended' : ''}" data-act="select-option" data-option-id="${opt.id}">
-          <span>${opt.label}</span>
+        <button class="choice-btn ${opt.recommended ? 'recommended' : ''}" data-act="select-option">
+          <span></span>
           ${opt.recommended ? '<small style="color:#f3ae78">推荐</small>' : ''}
         </button>
       `,
@@ -68,14 +69,30 @@ export function renderDecisionOverlayMarkup(params: {
     <div class="decision-overlay" data-stop-prop="true">
       <div>
         <div class="decision-head">
-          <span>${decision.source}</span>
-          <span class="risk-pill ${decision.riskLevel}">${riskLabelMap[decision.riskLevel]}</span>
+          <span class="decision-source"></span>
+          <span class="risk-pill ${['low','medium','high','critical'].find(r => r === decision.riskLevel) ?? 'critical'}">${riskLabelMap[decision.riskLevel]}</span>
         </div>
-        <h2 class="decision-title">${decision.title}</h2>
-        <p class="decision-summary">${decision.summary}</p>
+        <h2 class="decision-title"></h2>
+        <p class="decision-summary"></p>
         ${armedTipHtml}
       </div>
       ${controlsHtml}
     </div>
   `;
+}
+
+/** 相同结构的决策可复用节点，每次渲染仍需重新绑定文本与原始 ID。 */
+export function bindDecisionText(root: HTMLElement, decision: PendingDecision): void {
+  const set = (selector: string, text: string) => {
+    const el = root.querySelector(selector);
+    if (el) el.textContent = text;
+  };
+  set('.decision-source', decision.source);
+  set('.decision-title', decision.title);
+  set('.decision-summary', decision.summary);
+  root.querySelectorAll<HTMLElement>('.choice-btn').forEach((button, index) => {
+    const option = decision.options![index]!;
+    button.dataset.optionId = option.id;
+    button.querySelector('span')!.textContent = option.label;
+  });
 }

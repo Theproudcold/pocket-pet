@@ -1,5 +1,9 @@
 package com.pocketpet.pocket_pet_mobile
 
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
+import org.xml.sax.helpers.DefaultHandler
+import java.io.StringReader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.CRC32
@@ -121,14 +125,27 @@ object RearScreenZipBuilder {
         return assets
     }
 
+    /** 使用字符流解析，拒绝 DTD 和外部实体，避免仅凭标签片段接受破损原件。 */
+    private fun hasRoot(xml: String, root: String): Boolean {
+        if (xml.contains("<!DOCTYPE", ignoreCase = true)) return false
+        return runCatching {
+            val reader = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            reader.setErrorHandler(DefaultHandler())
+            reader.setEntityResolver { _, _ -> throw IllegalArgumentException("不允许外部资源") }
+            reader.parse(InputSource(StringReader(xml.removePrefix("\uFEFF")))).documentElement.tagName == root
+        }.getOrDefault(false)
+    }
+
     fun isHealthyBaseZip(zipBytes: ByteArray): Boolean {
         val entries = readZipEntries(zipBytes) ?: return false
         if (entries.isEmpty()) return false
         if (!hasEtcEntry(entries)) return false
+        val manifest = entries["manifest.xml"] ?: return false
+        if (!hasRoot(manifest.toString(Charsets.UTF_8), "Widget")) return false
 
         val varConfigBytes = entries["var_config.xml"] ?: return false
         val varConfigText = varConfigBytes.toString(Charsets.UTF_8)
-        if (!varConfigText.contains("<WidgetConfig")) return false
+        if (!hasRoot(varConfigText, "WidgetConfig")) return false
 
         val referencedAssets = extractReferencedAssets(varConfigText)
         for (assetPath in referencedAssets) {
@@ -165,7 +182,7 @@ object RearScreenZipBuilder {
         val manifestBytes = entries["manifest.xml"]
             ?: return ZipVerificationResult(false, "缺少 manifest.xml")
         val manifestText = manifestBytes.toString(Charsets.UTF_8)
-        if (!manifestText.contains("<Widget") || !manifestText.contains("</Widget>")) {
+        if (!hasRoot(manifestText, "Widget")) {
             return ZipVerificationResult(false, "manifest.xml 缺少 <Widget> 根节点")
         }
 
@@ -190,7 +207,7 @@ object RearScreenZipBuilder {
         val varConfigBytes = entries["var_config.xml"]
             ?: return ZipVerificationResult(false, "缺少 var_config.xml")
         val varConfigText = varConfigBytes.toString(Charsets.UTF_8)
-        if (!varConfigText.contains("<WidgetConfig")) {
+        if (!hasRoot(varConfigText, "WidgetConfig")) {
             return ZipVerificationResult(false, "var_config.xml 缺少 <WidgetConfig> 定义")
         }
 
@@ -317,14 +334,33 @@ object RearScreenZipBuilder {
     }
 
     private fun readOrderedZipEntries(zipBytes: ByteArray): List<Pair<String, ByteArray>>? {
-        if (zipBytes.isEmpty()) return null
+        // ZipInputStream 只解析本地记录，截掉中央目录仍可能读出全部文件。
+        if (zipBytes.size < 22) return null
+        fun u16(at: Int) = (zipBytes[at].toInt() and 255) or ((zipBytes[at + 1].toInt() and 255) shl 8)
+        fun u32(at: Int) = u16(at).toLong() or (u16(at + 2).toLong() shl 16)
+        val end = (zipBytes.size - 22 downTo maxOf(0, zipBytes.size - 65557)).firstOrNull {
+            u32(it) == 0x06054b50L && it + 22 + u16(it + 20) == zipBytes.size
+        } ?: return null
+        if (u32(end + 4) != 0L || u16(end + 8) != u16(end + 10) ||
+            u32(end + 12) + u32(end + 16) != end.toLong()) return null
+        var cursor = u32(end + 16).toInt()
+        val directory = mutableSetOf<String>()
+        repeat(u16(end + 10)) {
+            if (cursor + 46 > end || u32(cursor) != 0x02014b50L) return null
+            val length = u16(cursor + 28)
+            if (cursor + 46 + length > end) return null
+            val name = String(zipBytes, cursor + 46, length, Charsets.UTF_8)
+            if (!isSafeEntryName(name) || !directory.add(name)) return null
+            cursor += 46 + length + u16(cursor + 30) + u16(cursor + 32)
+        }
+        if (cursor != end) return null
         return try {
             val items = mutableListOf<Pair<String, ByteArray>>()
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     val name = entry.name
-                    if (!isSafeEntryName(name)) {
+                    if (!directory.remove(name)) {
                         return null
                     }
                     val bytes = if (entry.isDirectory || name.endsWith("/")) {
@@ -336,7 +372,7 @@ object RearScreenZipBuilder {
                     zis.closeEntry()
                 }
             }
-            items
+            if (directory.isEmpty()) items else null
         } catch (_: Exception) {
             null
         }

@@ -38,15 +38,27 @@ export class SimulatorBridge implements RearScreenBridge {
   private snapshot: PocketPetSnapshot;
   private readonly listeners = new Set<SnapshotListener>();
   private readonly liveClient: RearLiveBridgeClient;
+  private readonly sending = new Set<string>();
+  private readonly remoteIds = new Set<string>();
 
   constructor() {
     this.simulatedNowMs = Date.now();
     this.snapshot = createInitialSnapshot(this.simulatedNowMs);
     this.liveClient = new RearLiveBridgeClient({
-      onStatusChange: () => {
+      onStatusChange: status => {
+        if (status.state === 'error' || status.state === 'disconnected') {
+          const next = { ...this.snapshot, agentBridge: {
+            connected: false, activeCount: 0, updatedAt: Date.now(),
+            earnedCoinsThisSession: this.snapshot.agentBridge.earnedCoinsThisSession,
+          }};
+          this.snapshot = { ...next, expression: deriveExpression(next) };
+        }
         this.emit();
       },
       onStateSynced: ({ agentBridge, pendingDecisions, voice }) => {
+        this.sending.clear();
+        this.remoteIds.clear();
+        for (const d of pendingDecisions) this.remoteIds.add(d.decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           agentBridge,
@@ -57,6 +69,7 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionCreated: (decision) => {
+        this.remoteIds.add(decision.decisionId);
         const filtered = this.snapshot.pendingDecisions.filter(
           (d) => d.decisionId !== decision.decisionId,
         );
@@ -68,7 +81,12 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionResolved: (decisionId, deferredForMainScreen) => {
-        if (deferredForMainScreen) return;
+        this.sending.delete(decisionId);
+        if (deferredForMainScreen) {
+          this.emit({ feedback: '请回主屏查看' });
+          return;
+        }
+        this.remoteIds.delete(decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           pendingDecisions: this.snapshot.pendingDecisions.filter(
@@ -79,6 +97,8 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionExpired: (decisionId) => {
+        this.sending.delete(decisionId);
+        this.remoteIds.delete(decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           pendingDecisions: this.snapshot.pendingDecisions.filter(
@@ -142,7 +162,21 @@ export class SimulatorBridge implements RearScreenBridge {
       return false;
     }
     if (action.type === 'resolve_decision' && this.liveClient.isConnected()) {
-      this.liveClient.sendResolution(action.resolution);
+      const id = action.resolution.decisionId;
+      if (this.sending.has(id) || !this.liveClient.sendResolution(action.resolution)) return false;
+      this.sending.add(id);
+      this.emit({ feedback: '正在同步' });
+      return true;
+    }
+    if (action.type === 'resolve_decision') {
+      if (this.remoteIds.has(action.resolution.decisionId) || this.sending.has(action.resolution.decisionId)) {
+        this.emit({ feedback: '等待连接' });
+        return false;
+      }
+      if (action.resolution.outcome === 'deferred') {
+        this.emit({ feedback: '请回主屏查看' });
+        return true;
+      }
     }
     this.simulatedNowMs = now;
     this.snapshot = applyAction(this.snapshot, action, now);
@@ -152,14 +186,8 @@ export class SimulatorBridge implements RearScreenBridge {
 
   triggerVoice(): void {
     if (this.liveClient.isConnected()) {
-      this.liveClient.triggerMacVoiceCapture(this.snapshot.pet.name, 4);
-      this.setVoicePreview({
-        status: 'listening',
-        route: 'mac_mic',
-        silentSubtitleOnly: true,
-        transcript: '正在通过 Mac 麦克风收音（4s）…',
-        replyText: undefined,
-      });
+      const sent = this.liveClient.triggerMacVoiceCapture(this.snapshot.pet.name, 4);
+      this.emit({ feedback: sent ? '正在同步' : '收音失败，请检查连接' });
       return;
     }
 
@@ -196,8 +224,10 @@ export class SimulatorBridge implements RearScreenBridge {
     this.snapshot = {
       ...this.snapshot,
       calibration: {
+        ...this.snapshot.calibration,
         ...REAR_SCREEN_PRESETS[preset],
         aodEnabled: this.snapshot.calibration.aodEnabled,
+        showTaskDetails: this.snapshot.calibration.showTaskDetails ?? false,
         styleMode: this.snapshot.calibration.styleMode ?? DEFAULT_REAR_SCREEN_STYLE_MODE,
       },
     };
@@ -211,6 +241,7 @@ export class SimulatorBridge implements RearScreenBridge {
       calibration: {
         ...this.snapshot.calibration,
         styleMode,
+        manualWorkStartedAt: this.snapshot.agentBridge.workStartedAt ?? 0,
       },
     };
     this.emit();
@@ -231,13 +262,38 @@ export class SimulatorBridge implements RearScreenBridge {
     this.emit();
   }
 
+  toggleCompanionSetting(key: 'autoCompanion' | 'ambientMotion'): void {
+    const cal = this.snapshot.calibration;
+    this.snapshot = {
+      ...this.snapshot, calibration: key === 'autoCompanion'
+        ? { ...cal, autoCompanion: !cal.autoCompanion, manualWorkStartedAt: 0 }
+        : { ...cal, ambientMotion: cal.ambientMotion === false },
+    };
+    this.emit();
+  }
+
+  finishAgent(state: 'completed' | 'error'): void {
+    const current = this.snapshot.agentBridge;
+    if (!current.connected || !current.activeCount) return;
+    const now = this.getNowMs();
+    const next = { ...this.snapshot, agentBridge: {
+      connected: true, activeCount: 0, updatedAt: now, earnedCoinsThisSession: current.earnedCoinsThisSession,
+      taskResult: { state, at: now, id: 'sim-' + performance.now() },
+    }};
+    this.snapshot = { ...next, expression: deriveExpression(next) };
+    this.emit();
+  }
+
   /** 切换 Mac 伴工运行态 */
   toggleAgentWorking(): void {
     const currentlyActive = this.snapshot.agentBridge.connected && this.snapshot.agentBridge.activeCount > 0;
+    // 模拟器的时钟可能冻结，每轮伴工仍需不同的开始时间。
+    if (!currentlyActive) this.simulatedNowMs += 1;
     const next: PocketPetSnapshot = {
       ...this.snapshot,
       agentBridge: {
         connected: !currentlyActive,
+        workStartedAt: currentlyActive ? undefined : this.simulatedNowMs,
         activeCount: currentlyActive ? 0 : 1,
         currentTaskSummary: currentlyActive ? undefined : 'Codex 正在重构背屏渲染层',
         earnedCoinsThisSession: this.snapshot.agentBridge.earnedCoinsThisSession + (currentlyActive ? 0 : 15),
@@ -305,6 +361,8 @@ export class SimulatorBridge implements RearScreenBridge {
 
   /** 重置为开箱健康状态 */
   reset(): void {
+    this.sending.clear();
+    this.remoteIds.clear();
     this.simulatedNowMs = Date.now();
     this.snapshot = createInitialSnapshot(this.simulatedNowMs);
     this.emit();

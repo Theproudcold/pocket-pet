@@ -190,6 +190,10 @@ export function createSimulatorSidebarController(
             <button class="sim-btn" data-sim="dec-choice">多选决策（3 选 1）</button>
             <button class="sim-btn ${snapshot.agentBridge.activeCount > 0 ? 'active' : ''}" data-sim="toggle-agent">切换伴工态</button>
             <button class="sim-btn ${hooks.getEditMode() ? 'active' : ''}" data-sim="toggle-edit">模拟壁纸编辑态</button>
+            <button class="sim-btn" data-sim="work-completed">任务完成</button>
+            <button class="sim-btn" data-sim="work-error">任务失败</button>
+            <button class="sim-btn" data-sim="auto-companion">自动看板 · ${snapshot.calibration.autoCompanion ? '开' : '关'}</button>
+            <button class="sim-btn" data-sim="ambient-motion">待机动作 · ${snapshot.calibration.ambientMotion === false ? '关' : '开'}</button>
             <button class="sim-btn" data-sim="toggle-voice">模拟静音字幕</button>
             <button class="sim-btn" data-sim="reset">重置初始状态</button>
           </div>
@@ -392,6 +396,16 @@ export function createSimulatorSidebarController(
           ],
         });
         hooks.openDecision();
+        break;
+      case 'auto-companion':
+        simBridge.toggleCompanionSetting('autoCompanion');
+        break;
+      case 'ambient-motion':
+        simBridge.toggleCompanionSetting('ambientMotion');
+        break;
+      case 'work-completed':
+      case 'work-error':
+        simBridge.finishAgent(sim === 'work-completed' ? 'completed' : 'error');
         break;
       case 'toggle-agent':
         simBridge.toggleAgentWorking();

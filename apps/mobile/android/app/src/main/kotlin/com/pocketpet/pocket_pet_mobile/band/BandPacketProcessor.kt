@@ -102,7 +102,8 @@ class BandPacketProcessor(
     }
 
     private fun handleActionEnvelope(envelope: JSONObject, msgId: String): Boolean {
-        if (msgId.isNotEmpty() && isDuplicateMessage(msgId)) {
+        if (!msgId.matches(Regex("[a-zA-Z0-9_.:-]{1,120}"))) return false
+        if (isDuplicateMessage(msgId)) {
             sendAck(refId = msgId, ok = true, code = "DUPLICATE_IGNORED")
             return true
         }
@@ -134,11 +135,11 @@ class BandPacketProcessor(
     /** 入队成功后才记录去重标记，临时存储故障允许用原消息 ID 重试。 */
     private fun dispatchAndAcknowledge(msgId: String, type: String, payload: JSONObject): Boolean {
         val rowId = try {
-            dispatchAction(type, payload.toString())
+            dispatchAction(type, payload.put("actionId", "band:$msgId").toString())
         } catch (_: Exception) {
             -1L
         }
-        if (rowId < 0) {
+        if (rowId <= 0) {
             sendAck(refId = msgId, ok = false, code = "ENQUEUE_FAILED", msg = "写入失败，请重试")
             return false
         }
@@ -162,7 +163,10 @@ class BandPacketProcessor(
 
         val nowMs = nowMsProvider()
         val decisionMeta = findDecisionMetadata(decisionId)
-        if (decisionMeta != null) {
+        if (decisionMeta == null) {
+            sendAck(msgId, false, "DECISION_NOT_FOUND", "请回主屏核对待办")
+            return false
+        } else {
             if (decisionMeta.expiresAt in 1..nowMs) {
                 sendAck(
                     refId = msgId,
@@ -173,7 +177,8 @@ class BandPacketProcessor(
                 return false
             }
             // 客户端硬防线：极高危任务禁止手环直接批准
-            if (decisionMeta.riskLevel == "critical" && (outcome == "approved" || outcome == "selected")) {
+            if ((decisionMeta.riskLevel == "critical" && outcome != "deferred") ||
+                (decisionMeta.riskLevel == "high" && outcome == "selected")) {
                 sendAck(
                     refId = msgId,
                     ok = false,

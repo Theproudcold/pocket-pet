@@ -1,4 +1,5 @@
 import {
+  acceptsDecisionOutcome,
   applyAction,
   createInitialSnapshot,
   projectBandSnapshot,
@@ -471,26 +472,19 @@ export class BandSimulatorBridge implements BandBridge {
       return true;
     }
 
-    // 服务端/手机侧安全双保险：拒绝极高危来自手环的 approved 回执
+    // 手环投影可能省略长选项，提交时必须根据原决策重新判断。
     if (action.type === 'resolve_decision') {
-      const target = this.fullSnapshot.pendingDecisions.find(
+      const target = settleState(this.fullSnapshot, this.nowMs).pendingDecisions.find(
         (item) => item.decisionId === action.resolution.decisionId
       );
-      if (
-        target &&
-        target.riskLevel === 'critical' &&
-        action.resolution.outcome === 'approved'
-      ) {
-        this.lastError = '极高危任务禁止手环直接批准';
+      const bandResolution = { ...action.resolution, resolvedFrom: 'band' as const };
+      if (!target || !acceptsDecisionOutcome(target, bandResolution)) {
+        this.lastError = '请回主屏审阅完整决策';
         this.notify();
         return false;
       }
-      const bandResolution = {
-        ...action.resolution,
-        resolvedFrom: 'band' as const,
-      };
       if (this.liveClient.isConnected()) {
-        this.liveClient.sendResolution(bandResolution);
+        return this.liveClient.sendResolution(bandResolution);
       }
       if (bandResolution.outcome === 'deferred') {
         // 标记稍后回主屏处理，不消除主屏待办，仅给出轻反馈

@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../engine/band_projection.dart';
 import '../engine/pet_engine.dart';
+import '../engine/rear_projection.dart';
 import '../protocol/decision_history.dart';
 import '../protocol/models.dart';
 import '../services/ai_model_client.dart';
@@ -48,6 +49,7 @@ class HydratedPetState {
     required this.mergedRearActionCount,
     this.resolvedRearDecisions = const [],
     this.hasBandResolvedDecision = false,
+    this.rearFeedback,
   });
 
   final PocketPetSnapshot snapshot;
@@ -55,6 +57,7 @@ class HydratedPetState {
   final int mergedRearActionCount;
   final List<DecisionResolution> resolvedRearDecisions;
   final bool hasBandResolvedDecision;
+  final String? rearFeedback;
 }
 
 // 统一本地持久化仓储
@@ -481,6 +484,28 @@ class PetRepository {
         updated_at INTEGER NOT NULL
       )
     ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS rear_display_snapshot (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision INTEGER NOT NULL,
+        public_json TEXT NOT NULL,
+        private_json TEXT,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS rear_action_receipts (
+        action_id TEXT PRIMARY KEY,
+        queue_id INTEGER NOT NULL UNIQUE,
+        action_type TEXT NOT NULL,
+        decision_id TEXT,
+        expires_at INTEGER,
+        decision_json TEXT,
+        status TEXT NOT NULL,
+        detail TEXT,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
     // 向后兼容老版本安装：幂等补齐决策历史来源设备与附注列
     for (final columnSql in const [
       'ALTER TABLE decision_history ADD COLUMN resolved_from TEXT',
@@ -492,6 +517,7 @@ class PetRepository {
         // 列已存在时忽略
       }
     }
+    await db.execute('CREATE INDEX IF NOT EXISTS history_by_time ON decision_history(resolved_at)');
     _appPreferencesEnsured = true;
   }
 
@@ -1294,17 +1320,40 @@ class PetRepository {
       final history = txn == null
           ? List.of(_memoryHistory)
           : await _readHistory(txn);
-      final actions =
-          queuedRearActionsOverride ??
-          (txn == null
-              ? const <PendingRearActionRecord>[]
-              : await _readActions(txn, 0));
+      final fromQueue = txn != null && queuedRearActionsOverride == null;
+      final rows = fromQueue
+          ? await txn.rawQuery('''
+        SELECT q.*, r.status, r.decision_json, r.decision_id, r.expires_at
+        FROM pending_rearscreen_actions q
+        LEFT JOIN rear_action_receipts r ON r.queue_id=q.id
+        WHERE q.consumed=0 ORDER BY q.id
+      ''')
+          : const <Map<String, Object?>>[];
+      final actions = queuedRearActionsOverride ?? rows.map(_queuedAction).toList();
+      // 不能用界面的 50 条历史判断是否发过奖励。迟到回执按 Mac 原始时间定位，
+      // 再核对 ID 与有效期，避免另一设备先完成的同一待办被重复结算。
+      final archived = <(String, int)>{};
+      if (fromQueue) {
+        for (final row in actions) {
+          if (row.actionType != 'resolve_decision') continue;
+          final action = row.tryParseAction();
+          if (action is! ResolveDecisionAction) continue;
+          final candidates = await txn.query('decision_history',
+            columns: ['decision_json'], where: 'resolved_at = ?',
+            whereArgs: [action.resolution.resolvedAt]);
+          for (final candidate in candidates) {
+            final d = jsonDecode(candidate['decision_json'] as String) as Map<String, dynamic>;
+            archived.add((d['decisionId'] as String, d['expiresAt'] as int));
+          }
+        }
+      }
       final batch = _mergeActions(
         loaded ?? fallbackBuilder(nowMs),
         history,
         actions,
         nowMs,
-        trackDelivery: txn != null && queuedRearActionsOverride == null,
+        archived: archived,
+        receipts: {for (final row in rows) row['id'] as int: row},
       );
       saved = _SnapshotWrite(batch.state.snapshot);
       if (txn != null) {
@@ -1314,19 +1363,59 @@ class PetRepository {
         await saved.write(txn);
         if (queuedRearActionsOverride == null) {
           for (final row in batch.status.entries) {
-            if (row.value == _malformed) invalid.add(row.key);
+            final id = row.key;
+            final reason = batch.errors[id];
+            if (reason != null) {
+              invalid.add(id);
+              await txn.insert(
+                'rear_action_receipts',
+                {
+                  'action_id': 'invalid:$id',
+                  'action_type': 'invalid',
+                  'queue_id': id,
+                  'status': 'review',
+                  'detail': reason,
+                  'updated_at': nowMs,
+                },
+                conflictAlgorithm: ConflictAlgorithm.ignore,
+              );
+            }
+            if (reason != null || batch.feedback.containsKey(id)) {
+              await txn.update(
+                'rear_action_receipts',
+                {
+                  'status': reason == null ? 'applied' : 'review',
+                  'detail': reason ?? batch.feedback[id],
+                  'updated_at': nowMs,
+                },
+                where: 'queue_id=?',
+                whereArgs: [id],
+              );
+            }
             await txn.update(
               'pending_rearscreen_actions',
               {'consumed': row.value},
               where: 'id = ? AND consumed = 0',
-              whereArgs: [row.key],
+              whereArgs: [id],
             );
           }
-          // 兼容旧版已消费记录。隔离行和待回传行不会被当作普通历史清除。
+          // 保存近期去重键。未决回执、隔离原因及其原始记录保留供审阅。
           await txn.execute(
-            'DELETE FROM pending_rearscreen_actions WHERE id IN '
-            '(SELECT id FROM pending_rearscreen_actions WHERE consumed = 1 ORDER BY id LIMIT 100)',
+            '''
+            DELETE FROM rear_action_receipts WHERE updated_at < ?
+              AND status NOT IN ('sending','offline','review','queued')
+              AND NOT EXISTS (SELECT 1 FROM pending_rearscreen_actions q
+                WHERE q.id=queue_id AND q.consumed<>1)
+          ''',
+            [nowMs - const Duration(days: 7).inMilliseconds],
           );
+          // 兼容旧版已消费记录。隔离行和待回传行不会被当作普通历史清除。
+          await txn.execute('''
+            DELETE FROM pending_rearscreen_actions WHERE id IN (
+              SELECT id FROM pending_rearscreen_actions WHERE consumed = 1
+                AND id NOT IN (SELECT queue_id FROM rear_action_receipts WHERE status = 'review')
+              ORDER BY id LIMIT 100)
+          ''');
         }
       } else if (saved.json != _lastSavedSnapshotJson ||
           batch.added.isNotEmpty) {
@@ -1419,8 +1508,18 @@ class PetRepository {
     DatabaseExecutor db,
     DecisionHistoryEntry entry,
   ) async {
+    final encoded = jsonEncode(entry.decision.toJson());
+    if ((await db.query(
+      'decision_history',
+      columns: ['id'],
+      where: 'decision_json = ?',
+      whereArgs: [encoded],
+      limit: 1,
+    )).isNotEmpty) {
+      return;
+    }
     await db.insert('decision_history', {
-      'decision_json': jsonEncode(entry.decision.toJson()),
+      'decision_json': encoded,
       'outcome': entry.outcome,
       'selected_option_label': entry.selectedOptionLabel,
       'resolved_at': entry.resolvedAt,
@@ -1430,16 +1529,26 @@ class PetRepository {
   }
 
   /// 快照与手环投影共同提交成功后，才允许去重和通知宿主。
-  Future<void> saveSnapshot(PocketPetSnapshot snapshot) =>
+  Future<void> saveSnapshot(
+    PocketPetSnapshot snapshot, {
+    List<DecisionHistoryEntry> confirmed = const [],
+  }) =>
       _stateQueue.run(() async {
         await _ensureFileStoreLoaded();
         final saved = _SnapshotWrite(snapshot);
-        if (saved.json == _lastSavedSnapshotJson) return;
+        if (saved.json == _lastSavedSnapshotJson && confirmed.isEmpty) return;
         final db = await _openDb();
         if (db == null) {
-          await _flushFileStore(snapshot: snapshot, bandJson: saved.band);
+          final history = [...confirmed, ..._memoryHistory];
+          await _flushFileStore(snapshot: snapshot, bandJson: saved.band, history: history);
+          _memoryHistory.insertAll(0, confirmed);
         } else {
-          await db.transaction(saved.write);
+          await db.transaction((txn) async {
+            for (final entry in confirmed) {
+              await _insertHistory(txn, entry);
+            }
+            await saved.write(txn);
+          });
         }
         await _publish(saved, db);
       });
@@ -1455,7 +1564,7 @@ class PetRepository {
     );
   }
 
-  /// 冷启动或重新连线时只补发已结算回执。网络等待不会持有数据库锁。
+  /// 兼容旧版已结算的待回传行。新版等待原生确认的行使用独立标记 4。
   Future<List<DecisionHistoryEntry>> deliverRearDecisions(
     Future<RearDelivery> Function(DecisionResolution) send,
   ) => _deliveryQueue.run(() async {

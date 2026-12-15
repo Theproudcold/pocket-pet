@@ -13,6 +13,8 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
   PocketPetSnapshot _buildDefaultSnapshot(int now) {
     final initial = createInitialSnapshot(now);
     // 首次开箱内置 1 条贴近真实工作流的演示待拍板；持久化落盘后以真实存档为准
+    final demo = createDemoDecision('high_diff', now);
+    _demoDecisionIds.add(demo.decisionId);
     final withDemo = initial.copyWith(
       agentBridge: AgentBridgeStatus(
         connected: true,
@@ -21,9 +23,17 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
         earnedCoinsThisSession: 20,
         updatedAt: now,
       ),
-      pendingDecisions: [createDemoDecision('high_diff', now)],
+      pendingDecisions: [demo],
     );
     return withDemo.copyWith(expression: deriveExpression(withDemo));
+  }
+
+  Future<void> _enqueueSession(FutureOr<void> Function() operation) {
+    final next = _hydrationQueue.then<void>((_) async {
+      if (mounted) await operation();
+    });
+    _hydrationQueue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
   }
 
   Future<void> _hydrateFromStorage({
@@ -31,12 +41,13 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     bool retry = false,
   }) async {
     // 广播与恢复前台可能同时到达，后一次仍需处理新入队的行。
-    final next = _hydrationQueue.then((_) async {
+    await _enqueueSession(() async {
       // 读失败后等待用户重试，切回前台或迟到的广播不得自行解除写保护。
       if (!mounted || (_storageFailure != null && !retry)) return;
       try {
         if (_retrySnapshotWrite) {
-          await _repository.saveSnapshot(_snapshot);
+          await _repository.saveSnapshot(_snapshot, confirmed: List.of(_retryHistory));
+          _retryHistory.clear();
           _retrySnapshotWrite = false;
         }
         await _restoreSession(liveRearActionType);
@@ -52,11 +63,6 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
         }
       }
     });
-    _hydrationQueue = next.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    await next;
   }
 
   Future<void> _restoreSession(String? liveRearActionType) async {
@@ -159,12 +165,12 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
         final hardwareName =
             hydrated.hasBandResolvedDecision ? '小米手环' : '背屏';
         final (fxKind, caption) = switch (liveRearActionType) {
-          'feed' => (PetFxKind.feed, '$hardwareName喂食 +30'),
+          'feed' => (PetFxKind.feed, hydrated.rearFeedback ?? '$hardwareName喂食'),
           'clean' => (PetFxKind.clean, '$hardwareName清洁'),
-          'medicine' => (PetFxKind.heal, '$hardwareName用药 +40'),
+          'medicine' => (PetFxKind.heal, hydrated.rearFeedback ?? '$hardwareName用药'),
           'collect_coins' => (PetFxKind.coinReward, '$hardwareName金币入袋'),
-          'resolve_decision' => (PetFxKind.syncPulse, '$hardwareName互动已记录'),
-          _ => (PetFxKind.tap, '$hardwareName互动 +3 EXP'),
+          'resolve_decision' => (PetFxKind.coinReward, '$hardwareName决策已同步'),
+          _ => (PetFxKind.tap, hydrated.rearFeedback ?? '$hardwareName互动'),
         };
         _emitFx(fxKind, caption: caption);
       }
@@ -260,7 +266,7 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     final List<DecisionHistoryEntry> changes;
     try {
       changes = await _repository.deliverRearDecisions(
-        _bridgeClient.deliverRearDecision,
+        _bridgeClient.reconcileLegacyDecision,
       );
     } on DatabaseException {
       AppLogger.instance.warn('storage', '回执状态未保存，下次恢复时重试');
@@ -341,12 +347,14 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     }
   }
 
-  Future<void> _saveCurrentSnapshot() async {
+  Future<void> _saveCurrentSnapshot(List<DecisionHistoryEntry> confirmed) async {
     try {
-      await _repository.saveSnapshot(_snapshot);
+      await _repository.saveSnapshot(_snapshot, confirmed: confirmed);
     } on PetStoreFailure catch (error) {
+      _retryHistory.addAll(confirmed);
       _showSaveFailure(error);
     } on DatabaseException {
+      _retryHistory.addAll(confirmed);
       _showSaveFailure(PetStoreFailure.write);
     }
   }
@@ -359,8 +367,8 @@ extension _PetSessionCoordinator on _LivingRoomScreenState {
     });
   }
 
-  void _persistSnapshot({bool pushToBridge = true}) {
-    unawaited(_saveCurrentSnapshot());
+  void _persistSnapshot({bool pushToBridge = true, List<DecisionHistoryEntry> confirmed = const []}) {
+    unawaited(_saveCurrentSnapshot(confirmed));
     // 仅在 iOS 平台下序列化并同步灵动岛/小组件，避免 Android 端重复 JSON 编解码
     if (_iosLiveActivityEnabled &&
         !kIsWeb &&

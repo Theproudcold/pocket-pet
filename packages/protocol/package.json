@@ -8,6 +8,7 @@
   "exports": {
     ".": "./types.ts",
     "./golden-cases.json": "./golden-cases.json",
+    "./rear-golden-case.json": "./rear-golden-case.json",
     "./band-golden-cases.json": "./band-golden-cases.json",
     "./merge-golden-cases.json": "./merge-golden-cases.json"
   }

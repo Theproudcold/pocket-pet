@@ -118,73 +118,49 @@ describe('mac-bridge 核心安全、决策协调与 WebSocket 双向通道', () 
     expect(okRes.status).toBe(200);
   });
 
-  it('支持决策建单、选项自动压缩、背屏 PetAction 整包回执兼容与一次性防重放', async () => {
+  it('支持决策建单、完整选项、背屏 PetAction 整包回执兼容与一次性防重放', async () => {
     const { config, tmpDir } = createTestConfig();
     tempDirs.push(tmpDir);
 
     const handle = createBridgeServer({ config });
     handles.push(handle);
-    const { port } = await handle.start();
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const authHeaders = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.bearerToken}`,
-    };
-
-    // 创建 4 个长选项的多选决策，应自动裁剪为 3 项且每项 <= 12 字
-    const createRes = await fetch(`${baseUrl}/v1/decisions`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        source: 'T3 Code',
-        title: '选择背屏构建模式',
-        summary: '请挑选一个默认打包策略',
+    const headers = { authorization: 'Bearer ' + config.bearerToken };
+    // 使用 Fastify 进程内请求验证完整协议，无需监听端口。
+    const createRes = await handle.app.inject({
+      method: 'POST', url: '/v1/decisions', headers,
+      payload: {
+        source: 'T3 Code', title: '选择背屏构建模式', summary: '请挑选一个默认打包策略',
         riskLevel: 'medium',
         options: [
           { id: 'o1', label: '单文件内联且开启离线缓存极速加载', recommended: true },
           { id: 'o2', label: '分包按需加载' },
           { id: 'o3', label: '纯静态降级模式' },
-          { id: 'o4', label: '第四个应被裁剪' },
+          { id: 'o4', label: '第四项' },
         ],
-      }),
+      },
     });
-    expect(createRes.status).toBe(201);
-    const { decision } = (await createRes.json()) as {
-      decision: { decisionId: string; options: Array<{ id: string; label: string }> };
-    };
-    expect(decision.options).toHaveLength(3);
-    expect(decision.options[0]!.label.length).toBeLessThanOrEqual(12);
+    expect(createRes.statusCode).toBe(201);
+    const { decision } = createRes.json();
+    expect(decision.options).toHaveLength(4);
+    expect(decision.options[0].label).toBe('单文件内联且开启离线缓存极速加载');
+    const submit = (payload: Record<string, unknown>) => handle.app.inject({
+      method: 'POST', url: '/v1/decisions/resolve', headers, payload,
+    });
+    const original = await submit({ decisionId: decision.decisionId, outcome: 'selected',
+      selectedOptionId: 'o4', resolvedFrom: 'mobile_app', resolvedAt: Date.now() });
+    expect(original.statusCode).toBe(200);
+    expect(original.json().record.resolution.selectedOptionId).toBe('o4');
 
-    // 模拟 Android PocketPetContentProvider 息屏直回（发送完整 PetAction JSON）
-    const resolveRes = await fetch(`${baseUrl}/v1/decisions/resolve`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        type: 'resolve_decision',
-        resolution: {
-          decisionId: decision.decisionId,
-          outcome: 'selected',
-          selectedOptionId: 'o1',
-          resolvedFrom: 'rearscreen',
-          resolvedAt: Date.now(),
-        },
-      }),
-    });
-    expect(resolveRes.status).toBe(200);
-
-    // 同一 decisionId 再次提交必须返回 409 防重放
-    const replayRes = await fetch(`${baseUrl}/v1/decisions/resolve`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        decisionId: decision.decisionId,
-        outcome: 'selected',
-        selectedOptionId: 'o2',
-        resolvedFrom: 'mobile_app',
-        resolvedAt: Date.now(),
-      }),
-    });
-    expect(replayRes.status).toBe(409);
+    const simple = handle.store.createDecision({ source: '测试', title: '短选项', summary: '请选择',
+      options: decision.options.slice(1, 3) });
+    const resolution = { decisionId: simple.decisionId, outcome: 'selected',
+      selectedOptionId: 'o3', resolvedFrom: 'rearscreen', resolvedAt: Date.now() };
+    const envelope = { type: 'resolve_decision', expiresAt: simple.expiresAt, resolution };
+    expect((await submit({ ...envelope, expiresAt: simple.expiresAt - 1 })).statusCode).toBe(410);
+    expect((await submit(envelope)).statusCode).toBe(200);
+    const replayRes = await submit({ ...resolution, selectedOptionId: 'o2', resolvedFrom: 'mobile_app' });
+    expect(replayRes.statusCode).toBe(409);
+    expect(replayRes.json().existingResolution).toEqual(resolution);
   });
 
   it('严守安全红线：critical 极高危任务禁止在背屏直接批准，背屏延后后可由主屏审阅批准', async () => {

@@ -1,0 +1,189 @@
+{
+  "task": "任务摘要VeryLongTaskNameWithoutSpacesVeryLongTaskNameWithoutSpacesVeryLongTaskNameWithoutSpacesVeryLongTaskNameWithoutSpaces尾部不可见",
+  "cases": [
+    {
+      "preset": "mi17pro",
+      "style": "editorial",
+      "x": 0,
+      "y": 0,
+      "expected": {
+        "left": 298,
+        "top": 34,
+        "width": 570,
+        "height": 504,
+        "petSize": 288,
+        "petLeft": 6,
+        "clockWidth": 248,
+        "careLeft": 321,
+        "careTop": 437,
+        "careWidth": 123.5,
+        "approvalLeft": 337,
+        "approvalTop": 421,
+        "approvalWidth": 239,
+        "clockInset": 0,
+        "clockRight": 10
+      }
+    },
+    {
+      "preset": "mi17pro",
+      "style": "zen",
+      "x": 16,
+      "y": -16,
+      "expected": {
+        "left": 314,
+        "top": 18,
+        "width": 570,
+        "height": 504,
+        "petSize": 338,
+        "petLeft": 94,
+        "clockWidth": 212,
+        "careLeft": 337,
+        "careTop": 421,
+        "careWidth": 123.5,
+        "approvalLeft": 353,
+        "approvalTop": 405,
+        "approvalWidth": 239,
+        "clockInset": 14,
+        "clockRight": 6
+      }
+    },
+    {
+      "preset": "mi17pro",
+      "style": "companion",
+      "x": -16,
+      "y": 16,
+      "expected": {
+        "left": 283,
+        "top": 50,
+        "width": 570,
+        "height": 504,
+        "petSize": 248,
+        "petLeft": 4,
+        "clockWidth": 294,
+        "careLeft": 306,
+        "careTop": 453,
+        "careWidth": 123.5,
+        "approvalLeft": 322,
+        "approvalTop": 437,
+        "approvalWidth": 239,
+        "clockInset": 0,
+        "clockRight": 8
+      }
+    },
+    {
+      "preset": "mi17pro",
+      "style": "flip",
+      "x": 16,
+      "y": 16,
+      "expected": {
+        "left": 314,
+        "top": 50,
+        "width": 570,
+        "height": 504,
+        "petSize": 228,
+        "petLeft": 6,
+        "clockWidth": 312,
+        "careLeft": 337,
+        "careTop": 453,
+        "careWidth": 123.5,
+        "approvalLeft": 353,
+        "approvalTop": 437,
+        "approvalWidth": 239,
+        "clockInset": 0,
+        "clockRight": 8
+      }
+    },
+    {
+      "preset": "mi17promax",
+      "style": "editorial",
+      "x": 0,
+      "y": 0,
+      "expected": {
+        "left": 312,
+        "top": 34,
+        "width": 628,
+        "height": 528,
+        "petSize": 288,
+        "petLeft": 6,
+        "clockWidth": 306,
+        "careLeft": 335,
+        "careTop": 461,
+        "careWidth": 138,
+        "approvalLeft": 351,
+        "approvalTop": 445,
+        "approvalWidth": 268,
+        "clockInset": 0,
+        "clockRight": 10
+      }
+    },
+    {
+      "preset": "mi17promax",
+      "style": "zen",
+      "x": 16,
+      "y": -16,
+      "expected": {
+        "left": 328,
+        "top": 18,
+        "width": 628,
+        "height": 528,
+        "petSize": 338,
+        "petLeft": 123,
+        "clockWidth": 212,
+        "careLeft": 351,
+        "careTop": 445,
+        "careWidth": 138,
+        "approvalLeft": 367,
+        "approvalTop": 429,
+        "approvalWidth": 268,
+        "clockInset": 14,
+        "clockRight": 6
+      }
+    },
+    {
+      "preset": "mi17promax",
+      "style": "companion",
+      "x": -16,
+      "y": 16,
+      "expected": {
+        "left": 297,
+        "top": 50,
+        "width": 628,
+        "height": 528,
+        "petSize": 248,
+        "petLeft": 4,
+        "clockWidth": 352,
+        "careLeft": 320,
+        "careTop": 477,
+        "careWidth": 138,
+        "approvalLeft": 336,
+        "approvalTop": 461,
+        "approvalWidth": 268,
+        "clockInset": 0,
+        "clockRight": 8
+      }
+    },
+    {
+      "preset": "mi17promax",
+      "style": "flip",
+      "x": 16,
+      "y": 16,
+      "expected": {
+        "left": 328,
+        "top": 50,
+        "width": 628,
+        "height": 528,
+        "petSize": 228,
+        "petLeft": 6,
+        "clockWidth": 370,
+        "careLeft": 351,
+        "careTop": 477,
+        "careWidth": 138,
+        "approvalLeft": 367,
+        "approvalTop": 461,
+        "approvalWidth": 268,
+        "clockInset": 0,
+        "clockRight": 8
+      }
+    }
+  ]
+}

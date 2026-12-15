@@ -66,7 +66,23 @@ describe('小米手环 9 预设与交互安全控制器', () => {
     }
   });
 
-  it('极高危决策严禁从手环批准，仅允许 deferred 或 denied', () => {
+  it.each(['critical', 'high'] as const)('%s 多选即使直接构造手环动作也不能通过', riskLevel => {
+    const nowMs = 1_700_000_000_000;
+    const bridge = new BandSimulatorBridge(nowMs);
+    const ctrl = new BandInteractionController();
+    bridge.injectDecision({
+      decisionId: 'choice', source: '测试', kind: 'choice', riskLevel, title: '方案', summary: '审阅',
+      options: [{id:'one',label:'一'}, {id:'two',label:'二'}],
+    });
+    const attempt = ctrl.tryBuildDecisionAction({snapshot: bridge.getSnapshot(), connected: true,
+      outcome: 'selected', selectedOptionId: 'one', nowMs});
+    expect(attempt.allowed).toBe(false);
+    expect(bridge.sendAction({type: 'resolve_decision', resolution: {decisionId: 'choice',
+      resolvedAt: nowMs, resolvedFrom: 'band', outcome: 'selected', selectedOptionId: 'one'}}, 'select')).toBe(false);
+    expect(bridge.getSnapshot().pendingCount).toBe(1);
+  });
+
+  it('极高危决策严禁从手环批准，仅允许 deferred', () => {
     const baseMs = 1_700_000_000_000;
     const bridge = new BandSimulatorBridge(baseMs);
     const ctrl = new BandInteractionController();

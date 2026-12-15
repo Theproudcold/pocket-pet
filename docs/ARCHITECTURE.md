@@ -42,13 +42,14 @@
 1. 用户在小米妙享背屏中任意生成一张系统 AI 壁纸，获取系统自动创建的 MAML 目录：
    `Android/data/com.android.thememanager/files/MIUI/.ai_wallpaper/maml/<id>/rearscreen`
 2. 主屏 App 根据用户机型（17 Pro / 17 Pro Max）与孔位校准参数，生成定制 `manifest.xml`、单文件内联 WebView 页面（矢量主线，存在终稿 `pet.riv` 时自动打入），并提供双通道落盘：
-   - **默认兜底通道**：导出至公共目录 `Download/PocketPet/rearscreen/`，配合图文引导手动覆盖；
-   - **Shizuku 自动通道**：检测到设备已授权 Shizuku（免 Root 无线调试）时一键自动覆写并刷新；
+   - **手动导出**到公共目录 `Download/PocketPet/rearscreen/`。用户先备份原文件，再覆盖目标槽位并在系统中应用。
+   - **Shizuku 写入**需用户授权并确认槽位。首次写入前验证原件备份，升级保留最初备份。写后回读校验摘要及结构，失败时尝试还原。
    - 若设备已 Root 并安装 `REAREye`，可直接作为独立卡片导入，业务代码完全一致。
 
 ### 2.2 自有 ContentProvider 替代第三方 UriRoute（零 Flutter 引擎唤醒）
-- **读取状态**：Flutter 每次状态变更将最新 `PocketPetSnapshot` JSON 写入 SQLite 快照表；MAML 通过 `<ContentProviderBinder uri="content://com.pocketpet.provider/state">` 直接由 Kotlin 原生层秒读并注入 WebView，无需冷启 Flutter Engine。
-- **提交动作**：背屏触控触发 `window.maml.doAction(...)` → 调用 `content://com.pocketpet.provider/action?type=<action>&payload=<encoded>` → Kotlin 原生层写入动作队列并做轻量乐观快照更新，若是决策拍板则直接由原生轻 HTTP 客户端异步回调 `mac-bridge`，App 唤醒后再由完整状态机对齐结算。
+- **读取状态**由 Kotlin 按调用方和解锁状态选择预编码的 SQLite 投影。主题管理器只能读取预览标志，真实背屏通过 `content://com.pocketpet.provider/state` 读取投影和回执，无需冷启 Flutter Engine。
+- **部署确认**由模板和页面分别携带本次安装 ID 和模板版本。真实背屏查询后，页面通过 `content://com.pocketpet.provider/deployment` 回报已解码的快照序号。单独导出、写入或系统预览均不能证明背屏已就绪。详见[第四阶段实施记录](./REARSCREEN_PHASE_FOUR.md)。
+- **提交动作**经 `window.maml.doAction(...)` 触发自有 `/action` 端点。Kotlin 校验并持久化操作和回执，照料由主屏状态机合并，审批沿用[第一阶段的防重与投递流程](./REARSCREEN_PHASE_ONE.md)。
 
 ## 3. 核心离线时间结算原则
 

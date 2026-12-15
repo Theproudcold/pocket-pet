@@ -730,41 +730,41 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
               ),
             ],
             const SizedBox(height: 12),
+            if (decision.riskLevel == DecisionRiskLevel.critical)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() {
+                    _criticalUnlocked[decision.decisionId] = !unlocked;
+                  }),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: unlocked,
+                        activeColor: DirectionATokens.dangerCrimson,
+                        onChanged: (v) => setState(() {
+                          _criticalUnlocked[decision.decisionId] = v ?? false;
+                        }),
+                      ),
+                      const Expanded(
+                        child: Text(
+                          '我已完整审阅变更并确认执行该极高危操作',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: DirectionATokens.charcoalSub,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (decision.kind == DecisionKind.choice &&
                 decision.options != null &&
                 decision.options!.isNotEmpty)
               _buildChoiceOptions(decision)
             else ...[
-              if (decision.riskLevel == DecisionRiskLevel.critical)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => setState(() {
-                      _criticalUnlocked[decision.decisionId] = !unlocked;
-                    }),
-                    child: Row(
-                      children: [
-                        Checkbox(
-                          value: unlocked,
-                          activeColor: DirectionATokens.dangerCrimson,
-                          onChanged: (v) => setState(() {
-                            _criticalUnlocked[decision.decisionId] = v ?? false;
-                          }),
-                        ),
-                        const Expanded(
-                          child: Text(
-                            '我已完整审阅变更并确认执行该极高危操作',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: DirectionATokens.charcoalSub,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
               Row(
                 children: [
                   Expanded(
@@ -867,24 +867,30 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
     return Column(
       children: decision.options!.map((opt) {
         final recommended = opt.recommended ?? false;
+        final hold = decision.riskLevel == DecisionRiskLevel.high ||
+            decision.riskLevel == DecisionRiskLevel.critical;
+        final locked = decision.riskLevel == DecisionRiskLevel.critical &&
+            !(_criticalUnlocked[decision.decisionId] ?? false);
+        void select() {
+          if (locked) return;
+          widget.onResolve(
+            decision,
+            DecisionResolution(
+              decisionId: decision.decisionId,
+              outcome: 'selected',
+              selectedOptionId: opt.id,
+              voiceNote: _trimmedNoteFor(decision.decisionId),
+              resolvedFrom: widget.resolvedFromSource,
+              resolvedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+          _maybeClose();
+        }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: InkWell(
             borderRadius: BorderRadius.circular(18),
-            onTap: () {
-              widget.onResolve(
-                decision,
-                DecisionResolution(
-                  decisionId: decision.decisionId,
-                  outcome: 'selected',
-                  selectedOptionId: opt.id,
-                  voiceNote: _trimmedNoteFor(decision.decisionId),
-                  resolvedFrom: widget.resolvedFromSource,
-                  resolvedAt: DateTime.now().millisecondsSinceEpoch,
-                ),
-              );
-              _maybeClose();
-            },
+            onTap: hold ? null : select,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -934,6 +940,20 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                       style: const TextStyle(
                         fontSize: 12,
                         color: DirectionATokens.mutedStone,
+                      ),
+                    ),
+                  ],
+                  if (hold) ...[
+                    const SizedBox(height: 8),
+                    IgnorePointer(
+                      ignoring: locked,
+                      child: Opacity(
+                        opacity: locked ? 0.4 : 1,
+                        child: HoldToConfirmButton(
+                          key: ValueKey((decision.decisionId, opt.id)),
+                          label: '长按 1s 选定此方案',
+                          onConfirmed: select,
+                        ),
                       ),
                     ),
                   ],
@@ -1087,7 +1107,7 @@ class _DecisionInboxSheetState extends State<DecisionInboxSheet> {
                     ],
                   ),
                 ),
-                if (item.outcome != 'deferred') ...[
+                if (const {'approved', 'denied', 'selected'}.contains(item.outcome)) ...[
                   const SizedBox(width: 10),
                   const GlazeCoinAmount(
                     label: '+20 金币',

@@ -44,7 +44,8 @@ object XiaomiBandBridge {
                     context = appContext,
                     dbHelper = dbHelper,
                     actionType = actionType,
-                    payloadJson = payloadJson
+                    payloadJson = payloadJson,
+                    source = "band"
                 )
             },
             sendPacket = { packetJson -> selectedTransport.sendPacket(packetJson) }

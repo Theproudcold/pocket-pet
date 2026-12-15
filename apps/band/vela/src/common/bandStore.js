@@ -185,7 +185,7 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
 
   function getHighRiskArm(decisionId) {
     if (!highRiskArm) return null;
-    if (nowProvider() >= highRiskArm.expiresAt) {
+    if (nowProvider() < highRiskArm.armedAt || nowProvider() >= highRiskArm.expiresAt) {
       highRiskArm = null;
       return null;
     }
@@ -198,7 +198,7 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
 
   function armHighRisk(decision) {
     const now = nowProvider();
-    if (!decision || decision.risk !== 'high' || Number(decision.expAt || 0) <= now) {
+    if (!decision || decision.risk !== 'high' || decision.kind !== 'approval' || Number(decision.expAt || 0) <= now) {
       return null;
     }
     highRiskArm = {
@@ -333,7 +333,7 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
     if (!connect || typeof connect.send !== 'function') {
       return { allowed: false, reason: 'disconnected' };
     }
-    sendEnvelope(
+    const sent = sendEnvelope(
       {
         t: 'action',
         id: nextMsgId(),
@@ -341,7 +341,7 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
       },
       '发送失败'
     );
-    return { allowed: true };
+    return sent ? { allowed: true } : { allowed: false, reason: 'disconnected' };
   }
 
   function submitDecision(outcome, selectedOptionId) {
@@ -357,9 +357,12 @@ export function createBandStore(connect, nowProvider = () => Date.now()) {
       resetHighRiskArm();
       return { allowed: false, reason: 'expired' };
     }
-    if (top.risk === 'critical' && outcome === 'approved') {
+    if (outcome !== 'deferred' && (top.risk === 'critical' ||
+        (top.kind === 'choice' && (top.risk === 'high' || outcome === 'approved')) ||
+        (outcome === 'selected' && (top.kind !== 'choice' || !Array.isArray(top.options) ||
+          !top.options.some(o => o.id === selectedOptionId))))) {
       resetHighRiskArm();
-      lastError = '极高危任务禁止手环批准';
+      lastError = '请回主屏审阅完整决策';
       emit();
       return { allowed: false, reason: 'critical_forbidden' };
     }

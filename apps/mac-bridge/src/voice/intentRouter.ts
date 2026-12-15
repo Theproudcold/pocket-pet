@@ -350,18 +350,20 @@ function enforceDecisionRiskPolicy(
 ): VoiceIntentResult {
   if (
     result.intent !== 'decision' ||
-    (result.action !== 'approve' && result.action !== 'select')
+    (result.action !== 'approve' && result.action !== 'select' && result.action !== 'deny')
   ) {
     return result;
   }
   const target = pendingDecisions.find((d) => d.decisionId === result.decisionId);
   if (!target) return result;
 
-  if (target.riskLevel === 'high' || target.riskLevel === 'critical') {
+  if ((target.riskLevel === 'high' && result.action !== 'deny') || target.riskLevel === 'critical') {
     const guidance =
       target.riskLevel === 'critical'
         ? '该操作属于极高危任务，已记录语音备注，请回到主屏审阅完整 Diff 后手动确认。'
-        : '该操作属于高危任务，已记录语音备注，请在主屏长按 1 秒或背屏二次确认批准。';
+        : target.kind === 'choice'
+          ? '请回主屏审阅完整选项并长按 1 秒确认。'
+          : '该操作属于高危任务，已记录语音备注，请在主屏长按 1 秒或背屏二次确认批准。';
     return {
       ...result,
       action: 'note',

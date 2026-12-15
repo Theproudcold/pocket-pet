@@ -21,7 +21,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
     expect(resolveRearStyleMode('flip')).toBe('flip');
   });
 
-  it('shouldShowRearStatsStrip 遵守按需留白与伴工看板常驻、AOD 强隐藏约束', () => {
+  it('shouldShowRearStatsStrip 遵守按需速览与 AOD 强隐藏约束', () => {
     const base = createInitialSnapshot(1_700_000_000_000);
     const healthy = {
       ...base,
@@ -43,16 +43,16 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
       shouldShowRearStatsStrip({ mode: 'flip', snapshot: healthy, overlayAllowed: true, peekActive: false }),
     ).toBe(false);
 
-    // 伴工看板模式在允许浮层时常驻展示
+    // 伴工看板给任务进度留空间
     expect(
       shouldShowRearStatsStrip({ mode: 'companion', snapshot: healthy, overlayAllowed: true, peekActive: false }),
-    ).toBe(true);
+    ).toBe(false);
 
-    // 低水位预警或 3.5s peek 时在所有模式下浮现
+    // 低水位只显示提示，点击时钟才展示数值
     expect(hasLowStatWarning(hungry)).toBe(true);
     expect(
       shouldShowRearStatsStrip({ mode: 'editorial', snapshot: hungry, overlayAllowed: true, peekActive: false }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldShowRearStatsStrip({ mode: 'zen', snapshot: healthy, overlayAllowed: true, peekActive: true }),
     ).toBe(true);
@@ -116,7 +116,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
     expect(formatRearDate(ts, 'companion')).toBe('3月8日');
   });
 
-  it('describeRearAodStatus 在息屏常态清零留白，仅在待拍板/虚弱/伴工时显露精简提示', () => {
+  it('describeRearAodStatus 息屏不显示工作、待办、健康提示', () => {
     const base = createInitialSnapshot(1_700_000_000_000);
     expect(describeRearAodStatus(base)).toEqual({ text: '', tone: 'idle' });
 
@@ -130,7 +130,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
       ...base,
       stats: { ...base.stats, isSick: true, health: 22 },
     };
-    expect(describeRearAodStatus(sick)).toEqual({ text: '需要照料', tone: 'danger' });
+    expect(describeRearAodStatus(sick)).toEqual({ text: '', tone: 'idle' });
 
     const working = {
       ...base,
@@ -142,10 +142,7 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
         updatedAt: 1_700_000_000_000,
       },
     };
-    expect(describeRearAodStatus(working)).toEqual({
-      text: 'Codex 运行测试中',
-      tone: 'accent',
-    });
+    expect(describeRearAodStatus(working)).toEqual({ text: '', tone: 'idle' });
 
     const withDecision = {
       ...working,
@@ -162,9 +159,6 @@ describe('背屏多样式模式与 $ux-polish 规则', () => {
         },
       ],
     };
-    expect(describeRearAodStatus(withDecision)).toEqual({
-      text: '有 1 项待确认',
-      tone: 'danger',
-    });
+    expect(describeRearAodStatus(withDecision)).toEqual({ text: '', tone: 'idle' });
   });
 });

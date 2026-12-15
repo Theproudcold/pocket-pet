@@ -230,7 +230,12 @@ export function registerDecisionRoutes(ctx: BridgeRouteContext): void {
       });
     }
 
-    const result = store.resolveDecision(resolution);
+    // 原生重试绑定建单时的有效期。同 ID 的新请求不能消费旧回执。
+    const expected = (request.body as { expiresAt?: unknown }).expiresAt;
+    if (expected !== undefined && (typeof expected !== 'number' || !Number.isSafeInteger(expected))) {
+      return reply.code(400).send({ error: 'INVALID_RESOLUTION' });
+    }
+    const result = store.resolveDecision(resolution, expected);
     if (!result.ok) {
       return reply.code(result.statusCode).send({
         error: result.code,

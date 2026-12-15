@@ -30,6 +30,11 @@ import java.util.concurrent.Executors
  */
 class MainActivity : FlutterActivity() {
 
+    override fun onResume() {
+        super.onResume()
+        if (::dbHelper.isInitialized) HardwareActionDispatcher.reconcile(this, dbHelper)
+    }
+
     private lateinit var dbHelper: PocketPetDatabaseHelper
     private lateinit var ceramicSoundPlayer: CeramicSoundPlayer
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -243,6 +248,11 @@ class MainActivity : FlutterActivity() {
                     )
                 }
 
+                "reconcileRearDecisions" -> {
+                    HardwareActionDispatcher.reconcile(this, dbHelper)
+                    result.success(null)
+                }
+
                 "saveBridgeCredentials" -> {
                     val baseUrl = call.argument<String>("baseUrl") ?: ""
                     val token = call.argument<String>("bearerToken") ?: ""
@@ -265,6 +275,9 @@ class MainActivity : FlutterActivity() {
                                 PocketPetContentProvider.KEY_BEARER_TOKEN,
                                 token
                             )
+                        }
+                        if (vaultOk && token.isNotEmpty()) {
+                            HardwareActionDispatcher.reconcile(this, dbHelper)
                         }
                         if (!vaultOk) {
                             NativeFileLogger.warn(

@@ -1,6 +1,6 @@
 import { DecisionGuard } from './stage/decisionGuard.js';
 import type { PetAction, PocketPetSnapshot } from '@pocket-pet/protocol';
-import { applyAction, createInitialSnapshot, deriveExpression, settleState } from '@pocket-pet/engine';
+import { createInitialSnapshot, deriveExpression, settleState } from '@pocket-pet/engine';
 
 declare global {
   interface Window {
@@ -13,9 +13,9 @@ declare global {
       getVariable?: (name: string) => unknown;
       getStringValue?: (name: string) => string;
     };
-    /** MAML ContentProviderBinder 通过 runjs paramsExp 推入的最新快照（兼容对象与 JSON 字符串） */
+    /** 兼容旧宿主和调试器主动传递的快照 */
     __POCKET_PET_PUSH_SNAPSHOT__?: (payload: string | PocketPetSnapshot) => void;
-    /** 兜底主动从 MAML 变量表拉取 snapshot_json，避免特殊字符转义问题 */
+    /** 从 MAML 变量表读取数据，不把快照拼入脚本 */
     __POCKET_PET_PULL_MAML__?: () => void;
     /** MAML enterAod / exitAod 生命周期回调 */
     __setAod?: (flag: number | boolean) => void;
@@ -26,6 +26,7 @@ declare global {
 
 export interface SnapshotMeta {
   fromRemote?: boolean;
+  feedback?: string;
   /** 模拟器「触发晋升演出」：即使阶位未变化也播放一次演出 */
   promotionPreview?: boolean;
 }
@@ -50,12 +51,33 @@ export interface RearScreenBridge {
   setAodActive?(active: boolean): void;
 }
 
+interface RearReceipt {
+  id: string;
+  type: string;
+  decisionId?: string;
+  expiresAt?: number;
+  status: string;
+  detail?: string;
+  updatedAt: number;
+}
+
+const terminalDecisions = new Set(['other', 'approved', 'denied', 'selected', 'expired', 'withdrawn']);
+const messages = new Map(Object.entries({
+  queued: '正在同步', sending: '正在同步', offline: '等待连接',
+  approved: '已批准', denied: '已拒绝', selected: '已选定', other: '已在其他设备处理',
+  withdrawn: '已撤回', expired: '已过期', deferred: '请回主屏查看', review: '请回主屏查看',
+  voice_failed: '收音失败，请检查连接', voice_done: '已完成收音',
+}));
+
 /** 真机 MAML 环境桥接器：通过自有 ContentProvider 读写，零外部中间件 */
 export class MamlBridge implements RearScreenBridge {
   readonly confirmation = new DecisionGuard();
   readonly isMamlRuntime = true;
   private snapshot: PocketPetSnapshot;
   private lastSnapshotJson = '';
+  private receiptsJson = '';
+  private readonly recent = new Map<string, RearReceipt>();
+  private clockTimer?: number;
   private lastLocalDispatchAt = 0;
   private hasReceivedRemote = false;
   private aodActive = false;
@@ -92,15 +114,12 @@ export class MamlBridge implements RearScreenBridge {
       const maml = window.maml;
       if (!maml) return;
       // 兼容 HyperOS MAML WebView 各版本原生桥接方法名
-      const candidate =
-        maml.getString?.('snapshot_json') ??
-        maml.getStringByName?.('snapshot_json') ??
-        maml.getStringValue?.('snapshot_json') ??
-        maml.getVariable?.('snapshot_json');
-      const raw = typeof candidate === 'string' ? candidate : '';
-      if (raw && raw.startsWith('{')) {
-        applyIncoming(raw);
-      }
+      const read = (key: string) => maml.getString?.(key) ?? maml.getStringByName?.(key) ??
+        maml.getStringValue?.(key) ?? maml.getVariable?.(key);
+      const receipts = read('receipts_json');
+      if (typeof receipts === 'string' && receipts !== this.receiptsJson) this.receiveReceipts(receipts);
+      const raw = read('snapshot_json');
+      if (typeof raw === 'string' && raw.startsWith('{')) applyIncoming(raw);
     };
 
     const requestSync = () => {
@@ -117,7 +136,10 @@ export class MamlBridge implements RearScreenBridge {
     window.setTimeout(requestSync, 100);
     window.setTimeout(requestSync, 700);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.confirmation.clear();
+      if (document.hidden) {
+        this.confirmation.clear();
+        clearTimeout(this.clockTimer);
+      }
       if (!document.hidden && !this.aodActive) {
         requestSync();
       }
@@ -138,14 +160,24 @@ export class MamlBridge implements RearScreenBridge {
   setAodActive(active: boolean): void {
     const wasAod = this.aodActive;
     this.aodActive = active;
-    if (active) this.confirmation.clear();
+    if (active) {
+      this.confirmation.clear();
+      clearTimeout(this.clockTimer);
+    }
     if (wasAod && !active) {
       this.requestSyncFn();
     }
   }
 
   getSnapshot(): PocketPetSnapshot {
-    return settleState(this.snapshot, this.getNowMs());
+    const snapshot = settleState(this.snapshot, this.getNowMs());
+    const pendingDecisions = snapshot.pendingDecisions.filter(decision =>
+      !Array.from(this.recent.values()).some(receipt =>
+        receipt.decisionId === decision.decisionId && receipt.expiresAt === decision.expiresAt &&
+        terminalDecisions.has(receipt.status)));
+    if (pendingDecisions.length === snapshot.pendingDecisions.length) return snapshot;
+    const next = { ...snapshot, pendingDecisions };
+    return { ...next, expression: deriveExpression(next) };
   }
 
   getNowMs(): number {
@@ -159,74 +191,108 @@ export class MamlBridge implements RearScreenBridge {
   }
 
   dispatch(action: PetAction): boolean {
+    if (document.hidden || this.aodActive) return false;
     const now = this.getNowMs();
-    if (action.type === 'resolve_decision' &&
-        !this.confirmation.accept(this.getSnapshot().pendingDecisions[0], action.resolution, now)) {
+    const snapshot = this.getSnapshot();
+    if (action.type !== 'resolve_decision') return this.sendMamlAction(action);
+    const target = snapshot.pendingDecisions[0];
+    const armedAt = this.confirmation.armedAt;
+    if (!target || !this.confirmation.accept(target, action.resolution, now)) {
       this.emit();
       return false;
     }
-    this.lastLocalDispatchAt = now;
-    this.sendMamlAction(action.type, action);
-    // 同步做本地乐观反馈，待宿主 ContentProvider 回推权威快照对齐
-    this.snapshot = applyAction(this.snapshot, action, now);
-    this.emit(false);
-    return true;
+    const pending = Array.from(this.recent.values()).find(r => r.decisionId === target.decisionId &&
+      r.expiresAt === target.expiresAt && ['sending', 'offline', 'review'].includes(r.status));
+    if (pending) {
+      this.emit(false, messages.get(pending.status));
+      return false;
+    }
+    return this.sendMamlAction({ ...action, armedAt, expiresAt: target.expiresAt });
   }
 
   triggerVoice(): void {
-    this.lastLocalDispatchAt = Date.now();
-    this.sendMamlAction('trigger_voice', {
-      type: 'trigger_voice',
-      durationSec: 4,
-      petName: this.snapshot.pet.name,
-    });
+    if (!document.hidden && !this.aodActive) this.sendMamlAction({ type: 'trigger_voice' });
+  }
 
-    const now = Date.now();
-    const next: PocketPetSnapshot = {
-      ...this.snapshot,
-      voice: {
-        ...this.snapshot.voice,
-        status: 'listening',
-        route: 'mac_mic',
-        silentSubtitleOnly: true,
-        transcript: '正在触发 Mac 麦克风收音…',
-        replyText: undefined,
-        updatedAt: now,
-      },
-    };
-    this.snapshot = { ...next, expression: deriveExpression(next) };
-    this.emit(false);
-
+  /** 一次触摸只生成一个 ID。入队前不预支奖励，不篡改宿主快照。 */
+  private sendMamlAction(action: (PetAction & { armedAt?: number; expiresAt?: number }) | { type: 'trigger_voice' }): boolean {
+    const now = this.getNowMs();
+    const voice = action.type === 'trigger_voice';
+    const failure = voice ? '收音失败，请检查连接' : '请回主屏查看';
+    const host = window.maml;
+    if (!host?.putString || !host.doAction || !globalThis.crypto?.getRandomValues) {
+      this.emit(false, failure);
+      return false;
+    }
+    const id = 'rear:' + now + ':' + crypto.getRandomValues(new Uint32Array(3)).join('.');
+    const receipt: RearReceipt = { id, type: action.type, status: 'sending', updatedAt: now };
+    if (action.type === 'resolve_decision') {
+      receipt.decisionId = action.resolution.decisionId;
+      receipt.expiresAt = action.expiresAt;
+    }
+    this.recent.set(id, receipt);
+    this.lastLocalDispatchAt = now;
+    try {
+      host.putString('rear_action_type', action.type);
+      host.putString('rear_action_payload', encodeURIComponent(JSON.stringify({ ...action, actionId: id })));
+      host.doAction('rear_action');
+    } catch {
+      this.recent.delete(id);
+      this.emit(false, failure);
+      return false;
+    }
+    if (this.recent.get(id) === receipt) this.emit(false, action.type === 'pet_tap' ? undefined : '正在同步');
     window.setTimeout(() => {
-      if (this.snapshot.voice.status === 'listening' && this.snapshot.voice.updatedAt === now) {
-        const settled: PocketPetSnapshot = {
-          ...this.snapshot,
-          voice: {
-            ...this.snapshot.voice,
-            status: 'idle',
-            updatedAt: Date.now(),
-          },
-        };
-        this.snapshot = { ...settled, expression: deriveExpression(settled) };
-        this.emit(false);
+      const current = this.recent.get(id);
+      if (!current || (current !== receipt && !(voice && current.status === 'sending'))) return;
+      current.status = 'review';
+      this.emit(false, failure);
+    }, voice ? 20000 : 3000);
+    return true;
+  }
+
+  private receiveReceipts(raw: string): void {
+    let rows: RearReceipt[];
+    try {
+      rows = JSON.parse(raw);
+      if (!Array.isArray(rows)) return;
+    } catch {
+      return;
+    }
+    this.receiptsJson = raw;
+    let feedback: string | undefined;
+    for (const row of rows) {
+      if (!row || typeof row.id !== 'string' || typeof row.status !== 'string') continue;
+      const previous = this.recent.get(row.id);
+      if (previous && previous.updatedAt > row.updatedAt && previous.status !== 'sending') continue;
+      if (previous && previous.status !== row.status && row.status === 'applied') {
+        this.lastLocalDispatchAt = this.getNowMs();
       }
-    }, 5500);
+      if (previous && previous.status !== row.status && !feedback && row.status !== 'queued') {
+        feedback = row.status === 'applied' ? row.detail : messages.get(row.status);
+      }
+      this.recent.set(row.id, row);
+    }
+    const now = this.getNowMs();
+    for (const [id, row] of this.recent) {
+      // 普通动作没有决策期限，SQLite 的空值在部分宿主中读作 0。
+      const deadline = row.expiresAt || row.updatedAt + (row.status === 'queued' ? 300000 : 60000);
+      if (deadline <= now) this.recent.delete(id);
+    }
+    this.emit(false, feedback);
   }
 
-  /** 将动作类型与载荷写入 MAML 变量，驱动 <Trigger action="rear_action"> 写入 ContentProvider */
-  private sendMamlAction(actionType: string, payloadObj: unknown): void {
-    const payload = encodeURIComponent(JSON.stringify(payloadObj));
-    window.maml?.putString?.('rear_action_type', actionType);
-    window.maml?.putString?.('rear_action_payload', payload);
-    window.maml?.doAction('rear_action');
-  }
-
-  private emit(fromRemote = false): void {
+  /** 只唤醒显示层。下一次时刻取下一整分和最近待办到期时间的较早值。 */
+  private emit(fromRemote = false, feedback?: string): void {
     const now = this.getNowMs();
     const projected = this.getSnapshot();
-    this.confirmation.secondsLeft(projected.pendingDecisions[0], this.getNowMs());
-    for (const listener of this.listeners) {
-      listener(projected, now, { fromRemote });
+    this.confirmation.secondsLeft(projected.pendingDecisions[0], now);
+    clearTimeout(this.clockTimer);
+    if (!document.hidden && !this.aodActive) {
+      const delay = projected.pendingDecisions.reduce((ms, d) =>
+        Math.min(ms, d.expiresAt - now), 60000 - now % 60000);
+      this.clockTimer = window.setTimeout(() => this.emit(), Math.max(1, delay));
     }
+    for (const listener of this.listeners) listener(projected, now, { fromRemote, feedback });
   }
 }

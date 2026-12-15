@@ -2,6 +2,18 @@ part of '../native_bridge.dart';
 
 /// 负责原生能力探测、小米背屏/iOS 灵动岛状态同步与小米手环 Interconnect 通道
 mixin _NativeBridgeWearablesRearScreenMixin on _NativeBridgeBase {
+  /// 连接恢复后由原生队列对账。Web 和桌面没有这份硬件队列。
+  Future<void> reconcileRearDecisions() async {
+    if (!_supportsNative || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('reconcileRearDecisions');
+    } on MissingPluginException {
+      // 老版宿主会在主屏恢复时自行读取本地队列。
+    } on PlatformException catch (error) {
+      AppLogger.instance.warn('bridge', '背屏决策对账失败', fields: {'code': error.code});
+    }
+  }
+
   /// 探测当前宿主的原生硬件与协同支持能力
   Future<NativeDeviceCapabilities> getDeviceCapabilities() async {
     if (!_supportsNative) return NativeDeviceCapabilities.fallbackWeb;

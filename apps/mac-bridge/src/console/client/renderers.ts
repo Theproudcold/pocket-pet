@@ -45,19 +45,21 @@ function renderDecisionCard(d: ConsolePendingDecision): string {
   const unlocked = state.criticalUnlocked.has(d.decisionId);
   let controls = '';
 
-  if (d.kind === 'choice' && Array.isArray(d.options) && d.options.length > 0) {
-    controls = d.options
-      .map(
-        (opt) =>
-          `<button class="btn ${opt.recommended ? 'btn-primary' : 'btn-ghost'} btn-sm" data-act="select" data-id="${esc(d.decisionId)}" data-opt="${esc(opt.id)}">${esc(opt.label)}${opt.recommended ? '（推荐）' : ''}</button>`,
-      )
-      .join('');
+  if (d.riskLevel === 'critical' && !unlocked) {
+    controls = `<button class="btn btn-ghost btn-sm" data-act="unlock-critical" data-id="${esc(d.decisionId)}">审阅并解锁极高危操作</button>`;
+  } else if (d.kind === 'choice') {
+    controls = (d.options ?? []).map((opt) => {
+      const label = esc(opt.label) + (opt.recommended ? '（推荐）' : '');
+      const attrs = `data-opt="${esc(opt.id)}"`;
+      if (d.riskLevel === 'high' || d.riskLevel === 'critical') {
+        return `<button class="btn hold-btn btn-sm" data-hold-id="${esc(d.decisionId)}" ${attrs}><span class="hold-fill"></span><span class="hold-label">长按 1s 选定 · ${label}</span></button>`;
+      }
+      return `<button class="btn ${opt.recommended ? 'btn-primary' : 'btn-ghost'} btn-sm" data-act="select" data-id="${esc(d.decisionId)}" ${attrs}>${label}</button>`;
+    }).join('');
   } else if (d.riskLevel === 'high') {
     controls = `<button class="btn hold-btn btn-sm" data-hold-id="${esc(d.decisionId)}"><span class="hold-fill"></span><span class="hold-label">长按 1s 批准高危</span></button>`;
   } else if (d.riskLevel === 'critical') {
-    controls = unlocked
-      ? `<button class="btn btn-danger btn-sm" data-act="approve" data-id="${esc(d.decisionId)}">我已审阅 Diff，确认执行</button>`
-      : `<button class="btn btn-ghost btn-sm" data-act="unlock-critical" data-id="${esc(d.decisionId)}">第一步：审阅并解锁极高危批准</button>`;
+    controls = `<button class="btn btn-danger btn-sm" data-act="approve" data-id="${esc(d.decisionId)}">我已审阅 Diff，确认执行</button>`;
   } else {
     controls = `<button class="btn btn-primary btn-sm" data-act="approve" data-id="${esc(d.decisionId)}">确认执行</button>`;
   }
@@ -154,7 +156,8 @@ function bindDecisionHandlers(): void {
       if (fill) fill.style.width = `${(pct * 100).toFixed(1)}%`;
       if (pct >= 1) {
         reset();
-        if (id) void resolveDecision(id, 'approved');
+        const option = btn.getAttribute('data-opt');
+        if (id && btn.isConnected) void resolveDecision(id, option ? 'selected' : 'approved', option ?? undefined);
         return;
       }
       raf = requestAnimationFrame(tick);

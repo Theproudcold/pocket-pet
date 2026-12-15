@@ -167,11 +167,11 @@ function renderBandInner(): string {
         <div class="arm-hint">手机未连接 · 请回主屏处理</div>
         <button class="band-btn is-ghost" data-nav="home">返回</button>
       `;
-    } else if (topDecision.risk === 'critical') {
+    } else if (topDecision.risk === 'critical' ||
+        (topDecision.kind === 'choice' && (topDecision.risk === 'high' || !topDecision.options?.length))) {
       controlsHtml = `
-        <div class="arm-hint">极高危操作禁止手环直接批准</div>
+        <div class="arm-hint">请在主屏审阅完整决策</div>
         <button class="band-btn is-amber" data-decision="deferred">稍后回主屏审阅</button>
-        <button class="band-btn is-danger" data-decision="denied">立即拒绝</button>
       `;
     } else if (topDecision.kind === 'choice' && topDecision.options && topDecision.options.length > 0) {
       controlsHtml = `

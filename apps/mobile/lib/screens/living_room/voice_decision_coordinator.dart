@@ -185,11 +185,51 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
     );
   }
 
-  void _handleResolveDecision(
+  Future<void> _handleResolveDecision(
     PendingDecision decision,
     DecisionResolution resolution, {
     bool announceWhisper = true,
-  }) {
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final current = settleState(_snapshot, now).pendingDecisions.where(
+      (d) => d.decisionId == resolution.decisionId && d.createdAt == decision.createdAt &&
+          d.expiresAt == decision.expiresAt && d.riskLevel == decision.riskLevel && d.kind == decision.kind,
+    ).firstOrNull;
+    if (current == null || now < current.createdAt ||
+        (resolution.outcome == 'approved' && current.kind != DecisionKind.approval) ||
+        (resolution.outcome == 'selected' && (current.kind != DecisionKind.choice ||
+            !(current.options?.any((o) => o.id == resolution.selectedOptionId) ?? false)))) {
+      _showWhisper('待办已变化，请重新审阅');
+      return;
+    }
+    if (!_demoDecisionIds.contains(current.decisionId)) {
+      if (!_submittingDecisions.add(current.decisionId)) return;
+      try {
+        _showWhisper('正在同步');
+        final result = await _bridgeClient.confirmDecision(current, resolution);
+        if (!mounted) return;
+        await _enqueueSession(() {
+          if (_history.any((e) => e.decision.decisionId == current.decisionId)) return;
+          if (result == null) {
+            _showWhisper('尚未确认，请检查连接后再查看');
+            return;
+          }
+          _applyMacBridgeEvent(MacBridgeDecisionResolvedEvent(
+            decision: current, resolution: result, deferredForMainScreen: false,
+          ));
+          if (announceWhisper) {
+            _showWhisper(result.resolvedFrom != resolution.resolvedFrom ||
+                result.outcome != resolution.outcome || result.selectedOptionId != resolution.selectedOptionId
+                ? '已在其他设备处理' : '决策已确认');
+          }
+        });
+      } finally {
+        _submittingDecisions.remove(current.decisionId);
+      }
+      return;
+    }
+    // 只有本机会话主动生成的演示单允许离线演示。
+    _demoDecisionIds.remove(current.decisionId);
     final entry = DecisionHistoryEntry.fromResolution(
       decision: decision,
       resolution: resolution,
@@ -218,14 +258,12 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
         _emitFx(PetFxKind.coinReward, caption: '+20 金币');
       }
     });
-    unawaited(_repository.appendDecisionHistory(entry));
-    unawaited(_bridgeClient.sendDecisionResolution(resolution));
-    _persistSnapshot();
+    _persistSnapshot(confirmed: [entry]);
 
     if (!announceWhisper) return;
     final hint = switch (resolution.outcome) {
       'approved' => '已批准执行 · ${_snapshot.pet.name}获得 +20 金币',
-      'denied' => '已拒绝操作 · 已同步回传电脑端',
+      'denied' => '演示任务已拒绝',
       'selected' => '已选定方案 · ${_snapshot.pet.name}获得 +20 金币',
       _ => '已延后处理',
     };
@@ -256,10 +294,10 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
     if (!created.ok) {
       return created;
     }
-    _handleResolveDecision(decision, resolution, announceWhisper: false);
+    await _handleResolveDecision(decision, resolution, announceWhisper: false);
     if (mounted) {
       _showWhisper(
-        '已批准并添加免打扰规则 · ${draft.commandPrefix}',
+        '已添加免打扰规则 · ${draft.commandPrefix}',
         tone: WhisperTone.celebrate,
         targets: const [LinkageTarget.levelStrip, LinkageTarget.dockInbox],
       );
@@ -289,6 +327,7 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
   void _handleInjectDemoDecision(String kind) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final demo = createDemoDecision(kind, now);
+    _demoDecisionIds.add(demo.decisionId);
     final isHighRisk = demo.riskLevel == DecisionRiskLevel.high ||
         demo.riskLevel == DecisionRiskLevel.critical;
     _updateState(() {
@@ -557,7 +596,7 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
     if (outcome.intent == 'pet') {
       _applyPetVoiceAction(outcome.action, replyText: outcome.replyText);
     } else if (outcome.intent == 'decision' && !outcome.handledRemotely) {
-      // 离线本地规则命中低/中风险审批或方案选择时，直接结算本端待办
+      // 本地语音命中待办也走同一确认路径，不能凭识别结果结算
       if (outcome.decisionId != null &&
           (outcome.action == 'approve' ||
               outcome.action == 'deny' ||
@@ -569,7 +608,9 @@ extension _VoiceDecisionCoordinator on _LivingRoomScreenState {
             break;
           }
         }
-        if (target != null) {
+        if (target != null && !outcome.blockedByRiskPolicy &&
+            target.riskLevel != DecisionRiskLevel.critical &&
+            (target.riskLevel != DecisionRiskLevel.high || outcome.action == 'deny')) {
           final resolvedOutcome = switch (outcome.action) {
             'approve' => 'approved',
             'deny' => 'denied',

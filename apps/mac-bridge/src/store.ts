@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalPetSyncKey, mergeRemoteSnapshot } from '@pocket-pet/engine';
+import { acceptsDecisionOutcome, canonicalPetSyncKey, mergeRemoteSnapshot } from '@pocket-pet/engine';
 import type {
   AgentBridgeStatus,
   DecisionResolution,
@@ -36,7 +36,6 @@ import {
 } from './config.js';
 import { QueuedJsonFileWriter } from './storage/queuedJsonFileWriter.js';
 import {
-  compressDecisionOptions,
   defaultCallbackDispatcher,
   isValidPetSnapshot,
   loadApprovalRulesFromDisk,
@@ -590,8 +589,8 @@ export class BridgeStore {
     const now = this.nowProvider();
     const decisionId = input.decisionId?.trim() || `dec-${now}-${crypto.randomBytes(4).toString('hex')}`;
     const ttlMs = Math.max(5_000, input.ttlMs ?? this.config.defaultDecisionTtlMs);
-    const compressedOptions = compressDecisionOptions(input.options);
-    const kind = input.kind ?? (compressedOptions && compressedOptions.length > 0 ? 'choice' : 'approval');
+    const options = input.options?.map(option => ({ ...option }));
+    const kind = input.kind ?? (options && options.length > 0 ? 'choice' : 'approval');
 
     const decision: PendingDecision = {
       decisionId,
@@ -602,7 +601,7 @@ export class BridgeStore {
       summary: input.summary.trim(),
       ...(input.commandPreview ? { commandPreview: input.commandPreview } : {}),
       ...(input.diffPreview ? { diffPreview: input.diffPreview } : {}),
-      ...(compressedOptions ? { options: compressedOptions } : {}),
+      ...(options?.length ? { options } : {}),
       createdAt: now,
       expiresAt: now + ttlMs,
     };
@@ -714,8 +713,8 @@ export class BridgeStore {
     | { matched: false }
     | { matched: true; rule: ApprovalWhitelistRule; record: ResolvedDecisionRecord } {
     this.pruneExpired();
-    const compressedOptions = compressDecisionOptions(input.options);
-    const kind = input.kind ?? (compressedOptions && compressedOptions.length > 0 ? 'choice' : 'approval');
+    const options = input.options?.map(option => ({ ...option }));
+    const kind = input.kind ?? (options && options.length > 0 ? 'choice' : 'approval');
     const riskLevel = input.riskLevel ?? 'medium';
     const source = input.source.trim() || 'Mac Agent';
 
@@ -747,7 +746,7 @@ export class BridgeStore {
       summary: input.summary.trim(),
       ...(input.commandPreview ? { commandPreview: input.commandPreview } : {}),
       ...(input.diffPreview ? { diffPreview: input.diffPreview } : {}),
-      ...(compressedOptions ? { options: compressedOptions } : {}),
+      ...(options?.length ? { options } : {}),
       createdAt: now,
       expiresAt: now + ttlMs,
     };
@@ -850,7 +849,7 @@ export class BridgeStore {
   /**
    * 消费一条决策回执（严格防重放、防过期，并守住 critical 不可在背屏/手环直接批准的安全红线）
    */
-  resolveDecision(resolution: DecisionResolution): ResolveDecisionResult {
+  resolveDecision(resolution: DecisionResolution, expiresAt?: number): ResolveDecisionResult {
     const now = this.nowProvider();
     const { decisionId } = resolution;
 
@@ -873,6 +872,10 @@ export class BridgeStore {
     this.pruneExpired();
 
     const already = this.consumed.get(decisionId);
+    const target = already?.decision ?? targetBeforePrune?.decision;
+    if (expiresAt !== undefined && target && expiresAt !== target.expiresAt) {
+      return { ok: false, statusCode: 410, code: 'DECISION_EXPIRED', message: '原决策已失效。' };
+    }
     if (already) {
       return {
         ok: false,
@@ -899,13 +902,24 @@ export class BridgeStore {
     if (
       meta.decision.riskLevel === 'critical' &&
       isSecondaryHardware &&
-      resolution.outcome === 'approved'
+      resolution.outcome !== 'deferred'
     ) {
       return {
         ok: false,
         statusCode: 403,
         code: 'CRITICAL_REQUIRES_MAIN_SCREEN',
         message: '极高危决策禁止在背屏或手环直接批准，请打开主屏 App 审阅完整 Diff 后确认。',
+      };
+    }
+
+    if (!acceptsDecisionOutcome(meta.decision, resolution) ||
+        (isSecondaryHardware && (!Number.isSafeInteger(resolution.resolvedAt) ||
+          resolution.resolvedAt < meta.decision.createdAt || resolution.resolvedAt >= meta.decision.expiresAt))) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'INVALID_RESOLUTION',
+        message: '请回主屏核对决策类型、风险与完整选项。',
       };
     }
 
@@ -921,19 +935,6 @@ export class BridgeStore {
         deferredForMainScreen: true,
       });
       return { ok: true, record, deferredForMainScreen: true };
-    }
-
-    // 多选校验：若为 selected，必须匹配合法 optionId
-    if (resolution.outcome === 'selected' && meta.decision.options) {
-      const matched = meta.decision.options.some((o) => o.id === resolution.selectedOptionId);
-      if (!matched) {
-        return {
-          ok: false,
-          statusCode: 400,
-          code: 'INVALID_RESOLUTION',
-          message: '所选方案 ID 不在当前决策选项列表中。',
-        };
-      }
     }
 
     this.pending.delete(decisionId);

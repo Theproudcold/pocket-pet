@@ -1315,6 +1315,22 @@ body.maml-mode .rear-bezel {
   color: #ff8c8c;
 }
 
+.decision-title,
+.decision-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.decision-source {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
 .decision-title {
   margin: 10px 0 6px;
   font-size: 26px;

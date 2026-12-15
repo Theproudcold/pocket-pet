@@ -75,7 +75,10 @@ void main() {
       expect(xml, contains('action="enterEdit"'));
       expect(xml, contains('action="exitEdit"'));
       expect(xml, contains('__setEditMode'));
-      expect(xml, contains('paramsExp='));
+      expect(xml, isNot(contains('@snapshot_json')));
+      expect(xml, isNot(contains('paramsExp=')));
+      expect(xml, contains('column="receipts_json"'));
+      expect(xml, contains('useNetwork="false"'));
       expect(xml, contains('__POCKET_PET_PULL_MAML__'));
       expect(xml, isNot(contains('{{CANVAS_WIDTH}}')));
     });

@@ -287,7 +287,6 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
       }
     });
     if (state == MacBridgeConnectionState.connected) {
-      unawaited(_deliverRearDecisions());
       _updateState(() => _emitFx(PetFxKind.syncPulse, caption: '已连线 Mac'));
       SoundDirector.instance.play(PetSoundCue.syncPulse);
       _showWhisper(
@@ -295,6 +294,8 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
         tone: WhisperTone.sync,
         targets: const [LinkageTarget.statusBadge, LinkageTarget.dockSettings],
       );
+      unawaited(_deliverRearDecisions());
+      unawaited(NativeBridge.instance.reconcileRearDecisions());
       unawaited(_syncRemoteHistoryAndAgents());
       if (_sttConfig.mode == SttMode.customOpenAi &&
           _sttConfig.hasValidCustomCredentials) {
@@ -318,15 +319,15 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
   Future<void> _syncRemoteHistoryAndAgents() async {
     final remote = await _bridgeClient.fetchDecisionHistory(limit: 30);
     if (remote == null || !mounted) return;
-    final added = _mergeRemoteResolutions(remote.resolutions);
-    _updateState(() {
-      _activeAgents
-        ..clear()
-        ..addAll(remote.activeAgents);
+    await _enqueueSession(() {
+      final added = _mergeRemoteResolutions(remote.resolutions);
+      _updateState(() {
+        _activeAgents
+          ..clear()
+          ..addAll(remote.activeAgents);
+      });
+      if (added.isNotEmpty) _persistSnapshot(confirmed: added);
     });
-    for (final entry in added) {
-      unawaited(_repository.appendDecisionHistory(entry));
-    }
   }
 
   List<DecisionHistoryEntry> _mergeRemoteResolutions(
@@ -341,6 +342,13 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
         decision: item.decision,
         resolution: item.resolution,
       );
+      // 断线期间由另一端完成的待办，仅在本机仍持有同一目标时结算一次。
+      if (_snapshot.pendingDecisions.any((d) => d.decisionId == item.decision.decisionId &&
+          d.expiresAt == item.decision.expiresAt) &&
+          item.resolution.resolvedAt >= item.decision.createdAt &&
+          item.resolution.resolvedAt < item.decision.expiresAt) {
+        _snapshot = applyAction(_snapshot, ResolveDecisionAction(item.resolution), item.resolution.resolvedAt);
+      }
       existingIds.add(item.decision.decisionId);
       newlyAdded.add(entry);
     }
@@ -356,9 +364,17 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
   }
 
   void _handleMacBridgeEvent(MacBridgeEvent event) {
+    // 与硬件恢复串行，先完成的一路已经消费的目标不再二次发奖。
+    unawaited(_enqueueSession(() => _applyMacBridgeEvent(event)));
+  }
+
+  void _applyMacBridgeEvent(MacBridgeEvent event) {
     if (!mounted) return;
     switch (event) {
       case MacBridgeStateSyncedEvent():
+        for (final decision in event.pendingDecisions) {
+          _demoDecisionIds.remove(decision.decisionId);
+        }
         final mergedHistory = _mergeRemoteResolutions(event.recentResolutions);
         _updateState(() {
           if (_bridgeConfig != null) {
@@ -383,8 +399,8 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
           );
           _snapshot = next.copyWith(expression: deriveExpression(next));
         });
-        for (final entry in mergedHistory) {
-          unawaited(_repository.appendDecisionHistory(entry));
+        if (mergedHistory.isNotEmpty) {
+          unawaited(_saveCurrentSnapshot(mergedHistory));
         }
         final remotePet = event.petSnapshot;
         if (remotePet != null) {
@@ -405,6 +421,7 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
         _applyRemotePetSnapshot(record, announce: true);
 
       case MacBridgeDecisionCreatedEvent(decision: final decision):
+        _demoDecisionIds.remove(decision.decisionId);
         final isHighRisk = decision.riskLevel == DecisionRiskLevel.high ||
             decision.riskLevel == DecisionRiskLevel.critical;
         _updateState(() {
@@ -463,25 +480,28 @@ extension _BridgeSyncCoordinator on _LivingRoomScreenState {
           return;
         }
         final stillPending = _snapshot.pendingDecisions.any(
-          (d) => d.decisionId == resolution.decisionId,
+          (d) => d.decisionId == resolution.decisionId &&
+              d.createdAt == decision.createdAt && d.expiresAt == decision.expiresAt,
         );
-        if (!stillPending) return;
+        if (!stillPending || decision.decisionId != resolution.decisionId ||
+            resolution.resolvedAt < decision.createdAt || resolution.resolvedAt >= decision.expiresAt ||
+            _history.any((e) => e.decision.decisionId == resolution.decisionId)) {
+          return;
+        }
         final entry = DecisionHistoryEntry.fromResolution(
           decision: decision,
           resolution: resolution,
         );
         _updateState(() {
-          final next = applyAction(
-            _snapshot,
-            ResolveDecisionAction(resolution),
+          final next = settleState(
+            applyAction(_snapshot, ResolveDecisionAction(resolution), resolution.resolvedAt),
             DateTime.now().millisecondsSinceEpoch,
           );
           _maybeDetectPromotion(next);
           _snapshot = next;
           _history.insert(0, entry);
         });
-        unawaited(_repository.appendDecisionHistory(entry));
-        _persistSnapshot();
+        _persistSnapshot(confirmed: [entry]);
 
       case MacBridgeDecisionExpiredEvent(decisionId: final id):
         _updateState(() {

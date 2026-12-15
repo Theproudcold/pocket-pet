@@ -38,6 +38,8 @@ export class SimulatorBridge implements RearScreenBridge {
   private snapshot: PocketPetSnapshot;
   private readonly listeners = new Set<SnapshotListener>();
   private readonly liveClient: RearLiveBridgeClient;
+  private readonly sending = new Set<string>();
+  private readonly remoteIds = new Set<string>();
 
   constructor() {
     this.simulatedNowMs = Date.now();
@@ -47,6 +49,9 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit();
       },
       onStateSynced: ({ agentBridge, pendingDecisions, voice }) => {
+        this.sending.clear();
+        this.remoteIds.clear();
+        for (const d of pendingDecisions) this.remoteIds.add(d.decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           agentBridge,
@@ -57,6 +62,7 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionCreated: (decision) => {
+        this.remoteIds.add(decision.decisionId);
         const filtered = this.snapshot.pendingDecisions.filter(
           (d) => d.decisionId !== decision.decisionId,
         );
@@ -68,7 +74,12 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionResolved: (decisionId, deferredForMainScreen) => {
-        if (deferredForMainScreen) return;
+        this.sending.delete(decisionId);
+        if (deferredForMainScreen) {
+          this.emit({ feedback: '请回主屏查看' });
+          return;
+        }
+        this.remoteIds.delete(decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           pendingDecisions: this.snapshot.pendingDecisions.filter(
@@ -79,6 +90,8 @@ export class SimulatorBridge implements RearScreenBridge {
         this.emit({ fromRemote: true });
       },
       onDecisionExpired: (decisionId) => {
+        this.sending.delete(decisionId);
+        this.remoteIds.delete(decisionId);
         const next: PocketPetSnapshot = {
           ...this.snapshot,
           pendingDecisions: this.snapshot.pendingDecisions.filter(
@@ -142,7 +155,21 @@ export class SimulatorBridge implements RearScreenBridge {
       return false;
     }
     if (action.type === 'resolve_decision' && this.liveClient.isConnected()) {
-      this.liveClient.sendResolution(action.resolution);
+      const id = action.resolution.decisionId;
+      if (this.sending.has(id) || !this.liveClient.sendResolution(action.resolution)) return false;
+      this.sending.add(id);
+      this.emit({ feedback: '正在同步' });
+      return true;
+    }
+    if (action.type === 'resolve_decision') {
+      if (this.remoteIds.has(action.resolution.decisionId) || this.sending.has(action.resolution.decisionId)) {
+        this.emit({ feedback: '等待连接' });
+        return false;
+      }
+      if (action.resolution.outcome === 'deferred') {
+        this.emit({ feedback: '请回主屏查看' });
+        return true;
+      }
     }
     this.simulatedNowMs = now;
     this.snapshot = applyAction(this.snapshot, action, now);
@@ -152,14 +179,8 @@ export class SimulatorBridge implements RearScreenBridge {
 
   triggerVoice(): void {
     if (this.liveClient.isConnected()) {
-      this.liveClient.triggerMacVoiceCapture(this.snapshot.pet.name, 4);
-      this.setVoicePreview({
-        status: 'listening',
-        route: 'mac_mic',
-        silentSubtitleOnly: true,
-        transcript: '正在通过 Mac 麦克风收音（4s）…',
-        replyText: undefined,
-      });
+      const sent = this.liveClient.triggerMacVoiceCapture(this.snapshot.pet.name, 4);
+      this.emit({ feedback: sent ? '正在同步' : '收音失败，请检查连接' });
       return;
     }
 
@@ -305,6 +326,8 @@ export class SimulatorBridge implements RearScreenBridge {
 
   /** 重置为开箱健康状态 */
   reset(): void {
+    this.sending.clear();
+    this.remoteIds.clear();
     this.simulatedNowMs = Date.now();
     this.snapshot = createInitialSnapshot(this.simulatedNowMs);
     this.emit();

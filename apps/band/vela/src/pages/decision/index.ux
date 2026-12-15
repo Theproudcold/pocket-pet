@@ -26,19 +26,16 @@
           </div>
         </div>
 
-        <!-- 极高危（critical）：禁止手环批准，仅允许回主屏审阅或拒绝 -->
-        <div if="{{ hasDecision && connected && risk === 'critical' }}" class="actions">
-          <text class="warn-hint">极高危禁止手环批准</text>
+        <!-- 极高危与高危多选仅允许交由主屏审阅 -->
+        <div if="{{ hasDecision && connected && (risk === 'critical' || (risk === 'high' && isChoice)) }}" class="actions">
+          <text class="warn-hint">请回主屏审阅完整决策</text>
           <div class="btn btn-amber" onclick="submitDeferred">
             <text class="btn-text">回主屏审阅</text>
-          </div>
-          <div class="btn btn-danger" onclick="submitDenied">
-            <text class="btn-text">立即拒绝</text>
           </div>
         </div>
 
         <!-- 多选方案（L2，至多 3 项） -->
-        <div if="{{ hasDecision && connected && risk !== 'critical' && isChoice }}" class="actions">
+        <div if="{{ hasDecision && connected && !isDanger && isChoice }}" class="actions">
           <div for="{{ options }}" class="btn {{ $item.rec ? 'btn-amber' : '' }}" onclick="selectOption($item.id)">
             <text class="btn-text">{{ $item.rec ? '★ ' : '' }}{{ $item.label }}</text>
           </div>
@@ -164,13 +161,13 @@ export default {
     }
     this.risk = top.risk || 'low';
     this.isDanger = this.risk === 'high' || this.risk === 'critical';
-    this.isChoice = top.kind === 'choice' && Array.isArray(top.options) && top.options.length > 0;
+    this.isChoice = top.kind === 'choice';
     this.highArmed = Boolean(state.highRiskArm);
     this.sourceText = top.src || 'Agent';
     this.riskText = RISK_LABELS[this.risk] || '提醒';
     this.titleText = top.title || '';
     this.summaryText = top.summary || '';
-    this.options = this.isChoice ? top.options.slice(0, 3) : [];
+    this.options = this.isChoice && Array.isArray(top.options) ? top.options.slice(0, 3) : [];
   },
 
   showToast(text) {
@@ -206,7 +203,7 @@ export default {
     if (!res.allowed) {
       this.showToast(
         res.reason === 'critical_forbidden'
-          ? '极高危禁止手环批准'
+          ? '请回主屏审阅完整决策'
           : res.reason === 'disconnected'
             ? '手机未连接'
             : '请先完成二次解锁'
@@ -227,19 +224,19 @@ export default {
   },
 
   submitApproved() {
-    this.finishSubmit('approved', undefined, '已批准并回传');
+    this.finishSubmit('approved', undefined, '正在同步');
   },
 
   submitDenied() {
-    this.finishSubmit('denied', undefined, '已拒绝操作');
+    this.finishSubmit('denied', undefined, '正在同步');
   },
 
   submitDeferred() {
-    this.finishSubmit('deferred', undefined, '已保留回主屏');
+    this.finishSubmit('deferred', undefined, '正在同步');
   },
 
   selectOption(optionId) {
-    this.finishSubmit('selected', optionId, '已选定方案');
+    this.finishSubmit('selected', optionId, '正在同步');
   },
 
   goBack() {

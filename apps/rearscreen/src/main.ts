@@ -40,7 +40,7 @@ import type {
   SimulatorSidebarController,
   SimulatorUiHooks,
 } from './simulator/panel.js';
-import { renderDecisionOverlayMarkup } from './stage/decisionOverlay.js';
+import { bindDecisionText, renderDecisionOverlayMarkup } from './stage/decisionOverlay.js';
 import { emitRearFxToLayer, type RearFxOptions } from './stage/fxLayer.js';
 import {
   describeRearAodStatus,
@@ -838,12 +838,14 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         ? `
             <button class="decision-teaser${isDangerDecision ? ' is-danger' : ''}" data-act="open-decision">
               <span class="amber-dot${isDangerDecision ? ' danger' : ''}"></span>
-              <span class="decision-teaser-label">${activeDecision.source} · 待拍板</span>
+              <span class="decision-teaser-label"></span>
               <svg class="decision-teaser-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
             </button>
           `
         : '',
     );
+    const teaser = shell.teaserSlot.querySelector('.decision-teaser-label');
+    if (teaser && activeDecision) teaser.textContent = activeDecision.source + ' · 待拍板';
     const isSick = snapshot.stats.isSick;
     patchSlotHtml(
       shell.dockSlot,
@@ -887,7 +889,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       voiceVisible
         ? `
             <div class="voice-banner" data-stop-prop="true" data-act="dismiss-voice">
-              <span class="voice-lead"><span class="voice-dot" aria-hidden="true"></span><span class="voice-text">${snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…'}</span></span>
+              <span class="voice-lead"><span class="voice-dot" aria-hidden="true"></span><span class="voice-text"></span></span>
               <span class="voice-route-tag">${snapshot.voice.silentSubtitleOnly ? '静音字幕' : snapshot.voice.route === 'mac_mic' ? '电脑麦' : '本机麦'}</span>
             </div>
           `
@@ -903,6 +905,10 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
           })
         : '',
     );
+
+    const subtitle = shell.voiceSlot.querySelector('.voice-text');
+    if (subtitle) subtitle.textContent = snapshot.voice.replyText ?? snapshot.voice.transcript ?? '正在聆听…';
+    if (ui.decisionOpen && activeDecision) bindDecisionText(shell.decisionSlot, activeDecision);
 
     // 3. 桌面模拟器侧栏增量刷新（仅开发入口挂载；正在编辑输入框时由模拟器自行跳过）
     if (simulator && shell.sidebarMount && !simulator.isEditingInput()) {
@@ -1272,6 +1278,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         if (!ui.decisionOpen || !current || !activeDecision ||
             current.decisionId !== activeDecision.decisionId ||
             current.riskLevel !== activeDecision.riskLevel ||
+            current.kind !== activeDecision.kind ||
             current.createdAt !== activeDecision.createdAt ||
             current.expiresAt !== activeDecision.expiresAt ||
             (act === 'confirm-high-risk' && current.riskLevel !== 'high') ||
@@ -1299,58 +1306,60 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
         if (!sent) {
           ui.decisionOpen = true;
           render(bridge.getSnapshot(), bridge.getNowMs());
-        } else if (act === 'confirm-high-risk') {
-          emitRearFx('hold_confirm', '批准已提交');
-        } else if (act === 'approve-decision') {
-          emitRearFx('coin_drop', '+20 金币');
-        } else if (act === 'deny-decision') {
-          emitRearFx('decision_deny');
+        } else if (!bridge.isMamlRuntime && !bridge.getSnapshot().pendingDecisions.some(
+          d => d.decisionId === current.decisionId)) {
+          emitRearFx('pet_tap', outcome === 'approved' ? '已批准' : outcome === 'selected' ? '已选定' : '已拒绝');
         }
         break;
       }
       case 'feed':
-        setTemporaryFace('chomp', 1100);
-        bridge.dispatch({ type: 'feed' });
-        renderer?.triggerReaction('feed');
-        emitRearFx('care_feed', '+30 饱食', { sparkCount: 4 });
+      case 'medicine': {
+        const before = bridge.getSnapshot();
+        const feed = act === 'feed';
+        if ((feed ? before.inventory.food : before.inventory.medicine) <= 0) {
+          emitRearFx('pet_tap', feed ? '缺少食物' : '缺少药品');
+          break;
+        }
+        if (!bridge.dispatch({ type: act })) break;
+        setTemporaryFace(feed ? 'chomp' : 'happy_squint', 1100);
+        renderer?.triggerReaction(feed ? 'feed' : 'headpat');
+        if (!bridge.isMamlRuntime) {
+          const after = bridge.getSnapshot();
+          const delta = feed ? after.stats.hunger - before.stats.hunger : after.stats.health - before.stats.health;
+          emitRearFx('care_feed', '+' + delta + (feed ? ' 饱食' : ' 健康'), { sparkCount: 4 });
+        }
         scheduleDockAutoHide();
         break;
+      }
       case 'clean':
         setTemporaryFace('happy_squint', 1000);
-        bridge.dispatch({ type: 'clean' });
+        if (!bridge.dispatch({ type: 'clean' })) break;
         renderer?.triggerReaction('clean');
-        emitRearFx('care_clean', '焕然一新', { sparkCount: 5 });
-        scheduleDockAutoHide();
-        break;
-      case 'medicine':
-        setTemporaryFace('happy_squint', 1000);
-        bridge.dispatch({ type: 'medicine' });
-        renderer?.triggerReaction('headpat');
-        emitRearFx('care_feed', '+40 健康', { sparkCount: 4 });
+        if (!bridge.isMamlRuntime) emitRearFx('care_clean', '焕然一新', { sparkCount: 5 });
         scheduleDockAutoHide();
         break;
       case 'work':
-        bridge.dispatch({
+        if (!bridge.dispatch({
           type: 'start_activity',
           activityType: 'working',
           label: '安静桌面打工中',
           durationHours: 2,
-        });
+        })) break;
         ui.dockOpen = false;
         render(bridge.getSnapshot(), bridge.getNowMs());
         renderer?.triggerReaction('hop');
-        emitRearFx('pet_tap', '开始 2h 打工', { sparkCount: 3 });
+        if (!bridge.isMamlRuntime) emitRearFx('pet_tap', '开始 2h 打工', { sparkCount: 3 });
         break;
       case 'collect_coins':
         setTemporaryFace('happy_squint', 1000);
-        bridge.dispatch({ type: 'collect_coins' });
+        if (!bridge.dispatch({ type: 'collect_coins' })) break;
         renderer?.triggerReaction('coin');
-        emitRearFx('coin_drop', '金币入袋', { sparkCount: 5 });
+        if (!bridge.isMamlRuntime) emitRearFx('coin_drop', '金币入袋', { sparkCount: 5 });
         break;
       case 'trigger-voice':
         ui.dockOpen = false;
         bridge.triggerVoice();
-        emitRearFx('pet_tap', '语音收音');
+        if (!bridge.isMamlRuntime) emitRearFx('pet_tap');
         break;
       case 'dismiss-voice':
         options.onDismissVoice?.();
@@ -1466,7 +1475,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       setTemporaryFace('chomp', 1100);
       render(next, bridge.getNowMs());
       renderer?.triggerReaction('feed');
-      emitRearFx('care_feed', '主屏喂食 +30', { sparkCount: 4 });
+      emitRearFx('care_feed', '主屏喂食 +' + (next.stats.hunger - prev.stats.hunger), { sparkCount: 4 });
       return;
     }
     if (next.stats.hygiene > prev.stats.hygiene) {
@@ -1480,7 +1489,7 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
       setTemporaryFace('happy_squint', 1000);
       render(next, bridge.getNowMs());
       renderer?.triggerReaction('headpat');
-      emitRearFx('care_feed', '主屏照料', { sparkCount: 4 });
+      emitRearFx('care_feed', '主屏照料 +' + (next.stats.health - prev.stats.health), { sparkCount: 4 });
       return;
     }
     const expDelta = next.pet.exp - prev.pet.exp;
@@ -1505,6 +1514,9 @@ export function mountRearScreen(options: MountRearScreenOptions): void {
     const prev = prevRenderedSnapshot;
     prevRenderedSnapshot = snapshot;
     render(snapshot, nowMs);
+    if (meta?.feedback && !ui.aodMode && !ui.editMode && !document.hidden) {
+      emitRearFx('pet_tap', meta.feedback);
+    }
     if (prev && !meta?.promotionPreview) {
       announcePromotion(prev, snapshot);
     }

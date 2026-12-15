@@ -185,6 +185,53 @@ void main() {
       expect((sentMap['resolution'] as Map)['decisionId'], 'dec-ws-1');
     });
 
+    test('审批发送成功不等于 Mac 确认，409 必须核实原决策结果', () async {
+      final transport = _FakeBridgeTransport();
+      final client = MacBridgeClient(transport: transport);
+      addTearDown(client.dispose);
+      await client.connect(MacBridgeConfig(
+        baseUrl: 'http://127.0.0.1:18765',
+        bearerToken: DateTime.now().microsecondsSinceEpoch.toString(),
+      ));
+      await client.disconnect();
+      const attempted = DecisionResolution(decisionId: 'same', outcome: 'approved',
+          resolvedAt: 150, resolvedFrom: 'mobile_app');
+      transport.onRequest = (_, _, _) => const BridgeHttpResponse(
+        statusCode: 409, body: '{"existingResolution":{"decisionId":"same","outcome":"denied","resolvedAt":145,"resolvedFrom":"mac"}}',
+      );
+      expect(await client.sendDecisionResolution(attempted), isFalse);
+      const decision = PendingDecision(decisionId: 'same', source: '测试',
+          kind: DecisionKind.approval, riskLevel: DecisionRiskLevel.medium,
+          title: '审阅', summary: '确认', createdAt: 100, expiresAt: 200);
+      final result = await client.confirmDecision(decision, attempted);
+      expect(result?.outcome, 'denied');
+      expect(result?.resolvedFrom, 'mac');
+      transport.onRequest = (_, _, _) => const BridgeHttpResponse(statusCode: 200, body: '{"ok":true}');
+      expect(await client.confirmDecision(decision, attempted), isNull);
+    });
+
+    test('旧版待回传记录已过期，恢复后只查结果，不能重新提交', () async {
+      final transport = _FakeBridgeTransport();
+      final client = MacBridgeClient(transport: transport);
+      addTearDown(client.dispose);
+      await client.connect(MacBridgeConfig(
+        baseUrl: 'http://127.0.0.1:18765',
+        bearerToken: DateTime.now().microsecondsSinceEpoch.toString(),
+      ));
+      await client.disconnect();
+      transport.requests.clear();
+      transport.onRequest = (_, _, _) => const BridgeHttpResponse(
+        statusCode: 200,
+        body: '{"status":"pending","decision":{"decisionId":"old","createdAt":10,"expiresAt":100,'
+            '"kind":"approval","riskLevel":"low","title":"测试","source":"测试","summary":"确认"}}',
+      );
+      final result = await client.reconcileLegacyDecision(const DecisionResolution(
+        decisionId: 'old', outcome: 'approved', resolvedAt: 80, resolvedFrom: 'rearscreen',
+      ));
+      expect(result, RearDelivery.invalid);
+      expect(transport.requests.single.method, 'GET');
+    });
+
     test('断连时决策回执自动降级为 HTTP POST，并支持切换 STT 引擎配置', () async {
       final transport = _FakeBridgeTransport();
       transport.onRequest = (method, uri, body) {

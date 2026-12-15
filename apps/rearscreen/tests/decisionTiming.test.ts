@@ -150,3 +150,86 @@ describe('背屏确认窗口', () => {
     expect(host).not.toHaveBeenCalledWith('rear_action');
   });
 });
+
+describe('宿主回执与时钟', () => {
+  it('无新快照时单独唤醒到期和整分时间，读取不覆盖原始快照', () => {
+    const { bridge, snapshot } = setup();
+    const seen = vi.fn();
+    bridge.subscribe(seen);
+    vi.advanceTimersByTime(10000);
+    expect(seen.mock.calls.at(-1)?.[0].pendingDecisions).toEqual([]);
+    const nextMinute = start + 60000 - start % 60000;
+    vi.advanceTimersByTime(nextMinute - Date.now());
+    expect(seen.mock.calls.at(-1)?.[1]).toBe(nextMinute);
+    expect(snapshot.pendingDecisions).toHaveLength(1);
+  });
+
+  it('等待真实结果期间不预支奖励，不重复提交，电脑先拒绝时不显示批准', () => {
+    const { bridge, snapshot, host } = setup();
+    const seen = vi.fn();
+    bridge.subscribe(seen);
+    const put = vi.mocked(window.maml!.putString!);
+    bridge.confirmation.arm(decision, start);
+    expect(bridge.dispatch(approve())).toBe(true);
+    const raw = put.mock.calls.find(([key]) => key === 'rear_action_payload')![1];
+    const body = JSON.parse(decodeURIComponent(raw));
+    expect(body.actionId).toBeTruthy();
+    expect(body.expiresAt).toBe(decision.expiresAt);
+    expect(body.armedAt).toBe(start);
+    expect(bridge.getSnapshot().pet.coins).toBe(snapshot.pet.coins);
+    bridge.confirmation.arm(decision, start);
+    expect(bridge.dispatch(approve())).toBe(false);
+    expect(host.mock.calls.filter(([key]) => key === 'rear_action')).toHaveLength(1);
+    for (const status of ['offline', 'other']) {
+      window.maml!.getString = key => key === 'receipts_json' ? JSON.stringify([{
+        id: body.actionId, type: 'resolve_decision', decisionId: decision.decisionId,
+        expiresAt: decision.expiresAt, status, updatedAt: start,
+      }]) : JSON.stringify(snapshot);
+      window.__POCKET_PET_PULL_MAML__!();
+      expect(seen.mock.calls.at(-1)?.[2]?.feedback).toBe(status === 'other' ? '已在其他设备处理' : '等待连接');
+    }
+    expect(bridge.getSnapshot().pendingDecisions).toEqual([]);
+    expect(bridge.getSnapshot().pet.coins).toBe(snapshot.pet.coins);
+  });
+
+  it('恶意来源、文案及 ID 不进入模板，长选项、重名和四个选项退回主屏', () => {
+    const d = { ...decision, source: '<script>', summary: '<svg>', title: '<img>', riskLevel: 'low' as const, kind: 'choice' as const };
+    const render = (labels: string[]) => renderDecisionOverlayMarkup({
+      decision: { ...d, options: labels.map((label,i) => ({id:'" onfocus=' + i, label})) },
+      armedDecisionId: null, armedSecondsLeft: 0,
+    });
+    const html = render(['<b>', '选项二']);
+    expect(html).toContain('select-option');
+    expect(html).not.toMatch(/<script>|<svg>|<img>|<b>|onfocus/);
+    for (const labels of [['相同',' 相同'],['四','项','选','择'], ['一二三四五六七八九十十一二','短']]) {
+      expect(render(labels)).toContain('defer-decision');
+    }
+  });
+});
+
+describe('其他硬件动作', () => {
+  it.each([['feed','applied','+5 饱食'], ['trigger_voice','voice_failed','收音失败，请检查连接']])(
+    '%s 已入队后收到结果，前端不预支数值或重放收音', (type, status, text) => {
+      const { bridge, snapshot, host } = setup();
+      const listener = vi.fn();
+      bridge.subscribe(listener);
+      if (type === 'feed') bridge.dispatch({ type: 'feed' });
+      else bridge.triggerVoice();
+      expect(bridge.getSnapshot().inventory).toEqual(snapshot.inventory);
+      expect(bridge.getSnapshot().voice.status).toBe('idle');
+      const put = vi.mocked(window.maml!.putString!);
+      const raw = put.mock.calls.find(([key]) => key === 'rear_action_payload')![1];
+      const { actionId } = JSON.parse(decodeURIComponent(raw));
+      for (const state of [type === 'feed' ? 'queued' : 'sending', status]) {
+        window.maml!.getString = key => key === 'receipts_json' ? JSON.stringify([{
+          id: actionId, type, status: state, expiresAt: 0, updatedAt: start,
+          detail: type === 'feed' && state === 'applied' ? text : undefined,
+        }]) : JSON.stringify(snapshot);
+        window.__POCKET_PET_PULL_MAML__!();
+      }
+      expect(listener.mock.calls.at(-1)?.[2]?.feedback).toBe(text);
+      vi.advanceTimersByTime(22000);
+      expect(host.mock.calls.filter(([key]) => key === 'rear_action')).toHaveLength(1);
+    },
+  );
+});

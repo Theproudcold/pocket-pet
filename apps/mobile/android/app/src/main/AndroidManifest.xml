@@ -70,6 +70,7 @@
         <!-- Android 11+ 包可见性声明：用于检测免 Root Shizuku 直写能力、小米主题壁纸、小米运动健康与系统语音识别服务 -->
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.android.thememanager" />
+        <package android:name="com.xiaomi.subscreencenter" />
         <package android:name="com.mi.health" />
         <package android:name="com.xiaomi.wearable" />
         <intent>

@@ -19,18 +19,15 @@
   <Var name="rear_haptic_pattern" type="string" expression="'pet_tap'" const="true" />
 
   <VariableBinders>
-    <!-- 零 Flutter Engine 冷启直读最新宠物状态快照；查询完成瞬间通过 paramsExp 动态推给 WebView -->
+    <!-- 零 Flutter Engine 冷启直读最新宠物状态快照；查询完成瞬间通知 WebView 读取变量，动态文本不进入脚本 -->
     <ContentProviderBinder
       name="pocketPetState"
       uri="content://com.pocketpet.provider/state"
-      columns="snapshot_json"
+      columns="snapshot_json,receipts_json"
       countName="has_snapshot">
       <Variable name="snapshot_json" type="string" column="snapshot_json" row="0" />
+      <Variable name="receipts_json" type="string" column="receipts_json" row="0" />
       <Trigger>
-        <WebViewCommand
-          target="wv"
-          command="runjs"
-          paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'" />
         <WebViewCommand
           target="wv"
           command="runjs"
@@ -46,6 +43,9 @@
       columns="ok"
       queryAtStart="false">
       <Variable name="action_ok" type="number" column="ok" row="0" />
+      <Trigger>
+        <BinderCommand name="pocketPetState" command="refresh" />
+      </Trigger>
     </ContentProviderBinder>
 
     <!-- 背屏线性马达波形触发（按需触发） -->
@@ -90,22 +90,12 @@
       <WebViewCommand
         target="wv"
         command="runjs"
-        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
-        delay="650" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
         params="window.__POCKET_PET_PULL_MAML__ &amp;&amp; window.__POCKET_PET_PULL_MAML__()"
         delay="800" />
     </Trigger>
     <Trigger action="resume">
       <BinderCommand name="pocketPetState" command="refresh" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0); window.__setEditMode &amp;&amp; window.__setEditMode(0)" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
-        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
-        delay="220" />
       <WebViewCommand
         target="wv"
         command="runjs"
@@ -124,11 +114,6 @@
     <Trigger action="exitAod">
       <BinderCommand name="pocketPetState" command="refresh" />
       <WebViewCommand target="wv" command="runjs" params="window.__setAod &amp;&amp; window.__setAod(0)" />
-      <WebViewCommand
-        target="wv"
-        command="runjs"
-        paramsExp="'window.__POCKET_PET_PUSH_SNAPSHOT__ &amp;&amp; window.__POCKET_PET_PUSH_SNAPSHOT__(' + @snapshot_json + ')'"
-        delay="220" />
       <WebViewCommand
         target="wv"
         command="runjs"

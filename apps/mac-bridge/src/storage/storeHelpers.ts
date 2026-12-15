@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type {
-  DecisionOption,
   DecisionResolution,
   PendingDecision,
   PocketPetSnapshot,
@@ -15,8 +14,6 @@ import type {
 } from '../types.js';
 
 export const MAX_RECENT_RESOLUTIONS = 50;
-const MAX_OPTION_COUNT = 3;
-const MAX_OPTION_LABEL_LEN = 12;
 
 export interface InternalDecisionMeta {
   decision: PendingDecision;
@@ -46,22 +43,6 @@ export function isValidPetSnapshot(value: unknown): value is PocketPetSnapshot {
       typeof events.lastTickAt === 'number' &&
       Number.isFinite(events.lastTickAt),
   );
-}
-
-/** 截断过长的选项文案以适配小米 17 Pro 背屏安全热区（建议 <= 12 字） */
-export function compressDecisionOptions(options?: DecisionOption[]): DecisionOption[] | undefined {
-  if (!options || options.length === 0) return undefined;
-  return options.slice(0, MAX_OPTION_COUNT).map((opt) => {
-    const trimmed = opt.label.trim();
-    const compactLabel =
-      trimmed.length > MAX_OPTION_LABEL_LEN
-        ? `${trimmed.slice(0, MAX_OPTION_LABEL_LEN - 1)}…`
-        : trimmed;
-    return {
-      ...opt,
-      label: compactLabel,
-    };
-  });
 }
 
 /** 标准化来源不同的决策回执（兼容背屏 ContentProvider 整包 PetAction 与直接 DecisionResolution） */

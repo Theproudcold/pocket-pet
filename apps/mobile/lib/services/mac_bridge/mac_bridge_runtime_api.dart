@@ -69,43 +69,104 @@ mixin _MacBridgeRuntimeApiMixin on _MacBridgeClientBase {
       }
     }
 
-    final base = activeBaseUrl;
-    if (base == null || base.isEmpty) return false;
+    final response = await _postResolution(resolution);
+    if (response?.statusCode == 200) return true;
+    final existing = _readResolution(response);
+    return existing != null && existing.decisionId == resolution.decisionId &&
+        existing.outcome == resolution.outcome &&
+        existing.selectedOptionId == resolution.selectedOptionId &&
+        existing.resolvedFrom == resolution.resolvedFrom &&
+        existing.resolvedAt == resolution.resolvedAt;
+  }
+
+  /// 操作界面只看权威回执。WebSocket 写入成功不能证明 Mac 已消费。
+  Future<DecisionResolution?> confirmDecision(
+    PendingDecision decision, DecisionResolution resolution,
+  ) async {
+    final reply = await _postResolution(resolution, expiresAt: decision.expiresAt);
+    final result = _readResolution(reply);
+    if (result == null || result.decisionId != decision.decisionId ||
+        result.resolvedAt < decision.createdAt || result.resolvedAt >= decision.expiresAt ||
+        !const {'mac','mobile_app','band','rearscreen'}.contains(result.resolvedFrom) ||
+        !const {'approved','denied','selected','deferred'}.contains(result.outcome) ||
+        (result.outcome == 'approved' && decision.kind != DecisionKind.approval) ||
+        (result.outcome == 'selected' && (decision.kind != DecisionKind.choice ||
+          !(decision.options?.any((o) => o.id == result.selectedOptionId) ?? false)))) {
+      return null;
+    }
+    return result;
+  }
+
+  DecisionResolution? _readResolution(BridgeHttpResponse? reply) {
+    if (reply == null || !const {200,409}.contains(reply.statusCode)) return null;
     try {
-      final res = await _transport.request(
+      final body = jsonDecode(reply.body) as Map<String, dynamic>;
+      final record = body['record'];
+      final raw = reply.statusCode == 409
+          ? body['existingResolution']
+          : (body['ok'] == true && record is Map ? record['resolution'] : null);
+      return raw is Map<String, dynamic> ? DecisionResolution.fromJson(raw) : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<BridgeHttpResponse?> _postResolution(DecisionResolution resolution, {int? expiresAt}) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.isConfigured || !cfg.enabled || base == null || base.isEmpty) return null;
+    try {
+      return await _transport.request(
         method: 'POST',
         uri: Uri.parse('$base/v1/decisions/resolve'),
         headers: {
           'Authorization': 'Bearer ${cfg.bearerToken}',
           'Content-Type': 'application/json',
         },
-        body: jsonEncode(resolution.toJson()),
+        body: jsonEncode({...resolution.toJson(), 'expiresAt': ?expiresAt}),
       );
-      if (res.statusCode != 200 && res.statusCode != 409) {
-        AppLogger.instance.warn(
-          'bridge',
-          'HTTP 决策回执返回异常状态码',
-          fields: {
-            'decisionId': resolution.decisionId,
-            'statusCode': res.statusCode,
-          },
-        );
+    } catch (error) {
+      AppLogger.instance.warn('bridge', '未获得决策回执', fields: {'error': error.runtimeType.toString()});
+      return null;
+    }
+  }
+
+  /// 旧版已发奖的队列没有原生回执，先查状态，不能重放已过期或已撤销的操作。
+  Future<RearDelivery> reconcileLegacyDecision(DecisionResolution resolution) async {
+    final cfg = _config;
+    final base = activeBaseUrl;
+    if (cfg == null || !cfg.enabled || !cfg.isConfigured || base == null) return RearDelivery.retry;
+    try {
+      final reply = await _transport.request(
+        method: 'GET',
+        uri: Uri.parse('$base/v1/decisions/${Uri.encodeComponent(resolution.decisionId)}'),
+        headers: {'Authorization': 'Bearer ${cfg.bearerToken}'},
+      );
+      if (reply.statusCode == 404 || reply.statusCode == 410) return RearDelivery.invalid;
+      if (reply.statusCode != 200) return RearDelivery.retry;
+      final body = jsonDecode(reply.body) as Map<String, dynamic>;
+      final target = PendingDecision.fromJson(body['decision'] as Map<String, dynamic>);
+      if (target.decisionId != resolution.decisionId || resolution.resolvedAt < target.createdAt ||
+          resolution.resolvedAt >= target.expiresAt) {
+        return RearDelivery.invalid;
       }
-      return res.statusCode == 200 || res.statusCode == 409;
-    } catch (err) {
-      AppLogger.instance.error(
-        'bridge',
-        '决策回执发送失败',
-        error: err,
-        fields: {'decisionId': resolution.decisionId},
-      );
-      return false;
+      if (body['status'] == 'resolved') {
+        final result = DecisionResolution.fromJson(body['resolution'] as Map<String, dynamic>);
+        return result.decisionId == resolution.decisionId && result.outcome == resolution.outcome &&
+            result.selectedOptionId == resolution.selectedOptionId ? RearDelivery.confirmed : RearDelivery.invalid;
+      }
+      if (body['status'] != 'pending' || DateTime.now().millisecondsSinceEpoch >= target.expiresAt) {
+        return RearDelivery.invalid;
+      }
+      return deliverRearDecision(resolution, expiresAt: target.expiresAt);
+    } catch (_) {
+      return RearDelivery.retry;
     }
   }
 
   /// WebSocket 写入成功不代表服务端已消费。硬件补发使用有明确答复的 HTTP 接口。
   Future<RearDelivery> deliverRearDecision(
-    DecisionResolution resolution,
+    DecisionResolution resolution, {int? expiresAt}
   ) async {
     final cfg = _config;
     final base = activeBaseUrl;
@@ -124,7 +185,7 @@ mixin _MacBridgeRuntimeApiMixin on _MacBridgeClientBase {
           'Authorization': 'Bearer ${cfg.bearerToken}',
           'Content-Type': 'application/json',
         },
-        body: jsonEncode(resolution.toJson()),
+        body: jsonEncode({...resolution.toJson(), 'expiresAt': ?expiresAt}),
       );
       if (reply.statusCode == 410 || reply.statusCode == 404) {
         return RearDelivery.invalid;

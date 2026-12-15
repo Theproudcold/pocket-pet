@@ -7,6 +7,9 @@ import android.content.UriMatcher
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Binder
+import android.os.Process
+import android.content.pm.PackageManager
 
 /**
  * Pocket Pet 自有 ContentProvider（零外部中间件，替代第三方 UriRoute）。
@@ -26,6 +29,20 @@ class PocketPetContentProvider : ContentProvider() {
         return true
     }
 
+    private fun checkAccess(ctx: Context, stateOnly: Boolean): RearAccess {
+        val uid = Binder.getCallingUid()
+        if (uid == Process.myUid()) return rearAccess(true, null, false, false)
+        val caller = callingPackage
+        val pm = ctx.packageManager
+        val belongs = caller != null && pm.getPackagesForUid(uid)?.contains(caller) == true
+        val signed = belongs && pm.checkSignatures(caller!!, "android") == PackageManager.SIGNATURE_MATCH
+        val access = rearAccess(false, caller, belongs, signed)
+        if (access != RearAccess.WRITE && !(stateOnly && access == RearAccess.PREVIEW)) {
+            throw SecurityException("未授权的背屏访问")
+        }
+        return access
+    }
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -34,45 +51,41 @@ class PocketPetContentProvider : ContentProvider() {
         sortOrder: String?
     ): Cursor? {
         val ctx = context ?: return null
-        return when (uriMatcher.match(uri)) {
+        val route = uriMatcher.match(uri)
+        val access = checkAccess(ctx, route == CODE_STATE)
+        return when (route) {
             CODE_STATE -> {
-                val cursor = MatrixCursor(arrayOf("snapshot_json", "updated_at"))
-                val latest = dbHelper.readLatestSnapshot()
-                if (latest != null) {
-                    cursor.addRow(arrayOf<Any>(latest.first, latest.second))
+                val cursor = MatrixCursor(arrayOf("snapshot_json", "updated_at", "receipts_json"))
+                // 壁纸预览使用前端内置的初始宠物，完全不读真实快照和操作记录。
+                if (access == RearAccess.PREVIEW) {
+                    cursor.addRow(arrayOf<Any>("{}", 0L, "[]"))
                 } else {
-                    cursor.addRow(arrayOf<Any>("{}", 0L))
+                    val latest = dbHelper.readLatestSnapshot()
+                    cursor.addRow(arrayOf<Any>(latest?.first ?: "{}", latest?.second ?: 0L, dbHelper.readRearReceipts()))
+                    cursor.setNotificationUri(ctx.contentResolver, STATE_URI)
                 }
-                cursor.setNotificationUri(ctx.contentResolver, STATE_URI)
                 cursor
             }
-
             CODE_ACTION -> {
-                val actionType = uri.getQueryParameter("type") ?: "pet_tap"
-                val payload = uri.getQueryParameter("payload") ?: """{"type":"$actionType"}"""
-                handleRearAction(ctx, actionType, payload)
-                MatrixCursor(arrayOf("ok")).apply { addRow(arrayOf(1)) }
+                val row = handleRearAction(ctx, uri.getQueryParameter("type"), uri.getQueryParameter("payload"))
+                MatrixCursor(arrayOf("ok")).apply { addRow(arrayOf(if (row > 0) 1 else 0)) }
             }
-
             CODE_HAPTIC -> {
-                val pattern = uri.getQueryParameter("pattern") ?: "pet_tap"
-                LinearHapticPlayer.playPreset(ctx, pattern)
-                MatrixCursor(arrayOf("ok")).apply { addRow(arrayOf(1)) }
+                val pattern = uri.getQueryParameter("pattern").orEmpty()
+                val played = pattern.length in 1..48 && LinearHapticPlayer.hasPreset(pattern) &&
+                    LinearHapticPlayer.playPreset(ctx, pattern)
+                MatrixCursor(arrayOf("ok")).apply { addRow(arrayOf(if (played) 1 else 0)) }
             }
-
             else -> null
         }
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         val ctx = context ?: return null
-        if (uriMatcher.match(uri) == CODE_ACTION && values != null) {
-            val actionType = values.getAsString("type") ?: "pet_tap"
-            val payload = values.getAsString("payload") ?: """{"type":"$actionType"}"""
-            val rowId = handleRearAction(ctx, actionType, payload)
-            return Uri.withAppendedPath(ACTION_URI, rowId.toString())
-        }
-        return null
+        checkAccess(ctx, false)
+        if (uriMatcher.match(uri) != CODE_ACTION || values == null) return null
+        val row = handleRearAction(ctx, values.getAsString("type"), values.getAsString("payload"))
+        return if (row > 0) Uri.withAppendedPath(ACTION_URI, row.toString()) else null
     }
 
     override fun update(
@@ -91,18 +104,14 @@ class PocketPetContentProvider : ContentProvider() {
         else -> null
     }
 
-    private fun handleRearAction(context: Context, actionType: String, payloadJson: String): Long {
-        NativeFileLogger.info(
-            "rearscreen",
-            "接收背屏原生动作",
-            mapOf("actionType" to actionType)
-        )
-        return HardwareActionDispatcher.dispatchAction(
-            context = context,
-            dbHelper = dbHelper,
-            actionType = actionType,
-            payloadJson = payloadJson
-        )
+    private fun handleRearAction(context: Context, type: String?, payload: String?): Long {
+        if (type == null || payload == null) return -1L
+        return try {
+            HardwareActionDispatcher.dispatchAction(context, dbHelper, type, payload, "rearscreen")
+        } catch (error: Exception) {
+            NativeFileLogger.warn("rearscreen", "背屏动作校验或入队失败", mapOf("error" to error.javaClass.simpleName))
+            -1L
+        }
     }
 
     companion object {

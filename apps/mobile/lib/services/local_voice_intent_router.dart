@@ -82,10 +82,13 @@ abstract final class LocalVoiceIntentRouter {
           .hasMatch(lower)) {
         return VoiceIntentOutcome(
           intent: 'decision',
-          action: 'deny',
+          action: top.riskLevel == DecisionRiskLevel.critical ? 'note' : 'deny',
+          blockedByRiskPolicy: top.riskLevel == DecisionRiskLevel.critical,
           decisionId: top.decisionId,
           note: text,
-          replyText: '已拒绝「${top.title}」。',
+          replyText: top.riskLevel == DecisionRiskLevel.critical
+              ? '请回主屏审阅此极高危任务。'
+              : '已收到拒绝请求。',
           transcript: text,
         );
       }
@@ -117,7 +120,7 @@ abstract final class LocalVoiceIntentRouter {
             decisionId: top.decisionId,
             optionId: matched.id,
             note: text,
-            replyText: '已为你选定「${matched.label}」。',
+            replyText: '正在确认「${matched.label}」。',
             transcript: text,
           );
         }
@@ -141,7 +144,7 @@ abstract final class LocalVoiceIntentRouter {
             decisionId: top.decisionId,
             optionId: preferred.id,
             note: text,
-            replyText: '已按推荐选定「${preferred.label}」。',
+            replyText: '正在确认「${preferred.label}」。',
             transcript: text,
           );
         }
@@ -151,7 +154,7 @@ abstract final class LocalVoiceIntentRouter {
           action: 'approve',
           decisionId: top.decisionId,
           note: text,
-          replyText: '已批准「${top.title}」。',
+          replyText: '正在确认「${top.title}」。',
           transcript: text,
         );
       }

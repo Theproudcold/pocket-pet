@@ -1,3 +1,4 @@
+import { acceptsDecisionOutcome } from '@pocket-pet/engine';
 import type { DecisionResolution, PendingDecision } from '@pocket-pet/protocol';
 
 const confirmationMs = 4000;
@@ -12,6 +13,10 @@ export class DecisionGuard {
     end: number;
     monotonicEnd: number;
   } | null = null;
+
+  get armedAt(): number | undefined {
+    return this.armed ? this.armed.end - confirmationMs : undefined;
+  }
 
   clear(): void {
     this.armed = null;
@@ -53,13 +58,7 @@ export class DecisionGuard {
     if (!target || target.decisionId !== res.decisionId || target.expiresAt <= now ||
         target.createdAt > now || res.resolvedAt >= target.expiresAt ||
         res.resolvedAt < target.createdAt) return false;
-    if (res.outcome === 'deferred') return true;
-    if (target.riskLevel === 'critical') return false;
-    if (res.outcome === 'denied') return true;
-    if (target.riskLevel === 'high') return confirmed && res.outcome === 'approved';
-    if (target.kind === 'choice') {
-      return res.outcome === 'selected' && !!target.options?.some(o => o.id === res.selectedOptionId);
-    }
-    return res.outcome === 'approved';
+    return res.resolvedFrom === 'rearscreen' && acceptsDecisionOutcome(target, res) &&
+      (target.riskLevel !== 'high' || res.outcome !== 'approved' || confirmed);
   }
 }

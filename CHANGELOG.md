@@ -2,6 +2,36 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.7.0] - 2026-12-16
+
+跨端存档保护、离线结算精度修复与小米 17 Pro 妙享背屏五阶段全链路加固版本。
+
+### 新增与优化
+- **跨端存档保护、事务原子化与离线结算精度修复**：
+  - [`PetFileStore`](./apps/mobile/lib/storage/pet_file_store_io.dart) 增加桌面存档读取损坏保护与备份恢复拦截，避免将受损存档覆盖为新档；
+  - [`rear_action_batch.dart`](./apps/mobile/lib/storage/rear_action_batch.dart) 与 [`PetRepository`](./apps/mobile/lib/storage/pet_repository.dart) 在单次 SQLite 事务内原子写入主档、手环投影、背屏投影、决策历史与动作队列状态，并将决策去重校验下沉至持久化事务内防止超历史长度窗口的迟到回执重复发奖；
+  - [`stateMachine.ts`](./packages/engine/src/stateMachine.ts)、[`pet_engine.dart`](./apps/mobile/lib/engine/pet_engine.dart) 与 [`offline_progress.dart`](./apps/mobile/lib/engine/offline_progress.dart) 统一持久化分段衰减整数余量、日程奖励及掉落周期进度，并补充跨语言 Golden 用例校验。
+- **小米妙享背屏可信操作与跨端审批护栏（阶段一）**：
+  - [`PocketPetContentProvider.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/PocketPetContentProvider.kt) 与 [`RearActionPolicy.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearActionPolicy.kt) 落地调用方鉴权、动作字段及选项 ID 校验与预览只读隔离；
+  - [`DecisionGuard`](./apps/rearscreen/src/stage/decisionGuard.ts) 严格执行高危二元审批 4 秒错位确认窗口，提交前复核目标、有效期与单调时钟，切页/息屏/换单即时复位；
+  - [`secondaryDecision.ts`](./packages/engine/src/secondaryDecision.ts) 拦截复杂选择（超出 2～3 项、单选项超过 12 字或含详细说明）、高危多选与 `critical` 极高危任务直答并转回主屏审阅；背屏补齐 `actionId` 持久化去重、断网恢复、实际数值增量与跨端冲突回执提示及独立分钟校时。
+- **背屏脱敏精简快照、低功耗同步与 AOD 隐私分流（阶段二）**：
+  - 新增只读表 `rear_display_snapshot`（[`rear_projection.dart`](./apps/mobile/lib/engine/rear_projection.dart) / [`rearSnapshot.ts`](./apps/rearscreen/src/rearSnapshot.ts) / [`RearDisplay.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearDisplay.kt)）拆分公开版与解锁授权版快照；
+  - 设置页新增默认关闭的「解锁后显示任务和字幕」隐私开关，未授权或锁屏态不露出待办正文、语音字幕与决策回执；
+  - 取消常驻轮询，改为亮屏事件推送、64 ms 合并与基于 `revision` / `delivery` 的乱序覆盖保护；后台、壁纸编辑及息屏期间停止业务同步，AOD 关闭保持纯黑、开启仅显示单色睡姿线稿与时间。
+- **背屏自然陪伴、伴工看板联动与跨端布局校准（阶段三）**：
+  - 新增默认开启的「待机小动作」与默认关闭的「伴工时自动切换看板」（[`companion.ts`](./apps/rearscreen/src/stage/companion.ts)），展示实时在途任务数、已用时间及任务完成/失败轻量演出；
+  - 统一浮层互斥优先级，合并金币与清理入口，点击时钟短暂查看四维状态；[`layout.ts`](./apps/rearscreen/src/stage/layout.ts) 与 [`rear_layout.dart`](./apps/mobile/lib/engine/rear_layout.dart) 共用逻辑像素样例对齐小米 17 Pro / 17 Pro Max 四种样式与极限偏移防遮挡校准。
+- **背屏原壁纸备份恢复、写后校验与七阶段部署诊断（阶段四）**：
+  - [`RearSlotTransaction.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearSlotTransaction.kt) 与 [`RearScreenZipBuilder.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearScreenZipBuilder.kt) 在 Shizuku 写入前确认目标槽位并保存原壁纸 `.orig.zip` 及 SHA-256 摘要，写入后执行完整结构与摘要回读校验，失败自动尝试还原（保留免 Root 手动导出通道）；
+  - [`RearDeployment.kt`](./apps/mobile/android/app/src/main/kotlin/com/pocketpet/pocket_pet_mobile/RearDeployment.kt) 在设置页区分「已导出 / 已写入并回读 / 系统已预览 / 背屏已读取 / 页面已就绪 / 背屏已就绪 / 待更新」状态诊断；独立模板保持 Debug 实验状态暂不对外开放。
+- **分层工程验证与离线 AOD 像素巡检（阶段五）**：
+  - 新增离线渲染巡检脚本 [`check-rearscreen-release.py`](./scripts/check-rearscreen-release.py)（420 组形态与配饰组合、两款画布极限位移与亮灭屏切换，模拟画布最大非黑像素占比 1.60% / 1.42%，低于 8% 上限）与连续 100 轮模拟亮灭屏回归，并归档 [`REARSCREEN_OPTIMIZATION_PLAN.md`](./docs/REARSCREEN_OPTIMIZATION_PLAN.md) 与阶段一至五实施记录。
+
+### 升级与验收说明
+- **背屏包升级必读**：旧版背屏离线包缺少 `actionId` 与精简投影支持，升级到 `v0.7.0` 后须在手机端「背屏设置」重新导出并覆写（或通过 Shizuku 重新部署）背屏包。
+- **真机待验边界**：本版本已通过全量双端自动化验证、Android 原生单测与桌面离线 AOD 像素巡检，但小米 17 Pro / 17 Pro Max 两款机型的真实功耗、触控延迟、宿主签名与原壁纸恢复仍待真机实测补齐（详见 [`REARSCREEN_PHASE_FIVE.md`](./docs/REARSCREEN_PHASE_FIVE.md)）。
+
 ## [0.6.0] - 2026-12-07
 
 内置离线语音识别引擎、自定义 STT 接口全端落地与小米 17 Pro 背屏多槽位体验优化版本。

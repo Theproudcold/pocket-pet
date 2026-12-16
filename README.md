@@ -28,7 +28,7 @@
 <p align="center">
   <a href="https://github.com/Theproudcold/pocket-pet/releases/download/v0.1.0/pocket-pet-demo-v0.1.0.mp4"><strong>观看 / 下载 1080p 完整演示视频（40s · 含窑瓷音效 · 7.2 MB）</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Theproudcold/pocket-pet/releases">下载 v0.6.0 多端发行包（Android APK / macOS DMG / Windows 安装包 .exe / 背屏离线包）</a>
+  <a href="https://github.com/Theproudcold/pocket-pet/releases">下载 v0.7.0 多端发行包（Android APK / macOS DMG / Windows 安装包 .exe / 背屏离线包）</a>
 </p>
 
 | 小米 17 Pro 妙享背屏 · 高危两段错位二次确认 | 息屏直回 Mac · 审批完成与静音字幕 |
@@ -47,14 +47,14 @@
 
 ## 核心特性
 
-- **真实离线时间养成（零常驻计时器）**：融合经典桌面宠物的饱食、清洁、心情、健康、窑变成长、打工/学习/出游明信片与轻成就体系；所有数值由纯函数 `settleState(snapshot, nowMs)` 按时间戳差分结算，TypeScript 与 Dart 双端共享 [Golden Tests](./packages/protocol/golden-cases.json) 确保 100% 数值一致；自带时钟回拨保护与虚弱底线（不设永久死亡）。
-- **AI Agent 轻决策终端（8 大生态一键接入）**：通过跨平台桌面连接器（`apps/mac-bridge`，内置零框架 Web 控制中心）支持 **Claude Code、Codex CLI、Cursor、Windsurf、OpenCode、Antigravity、DeepSeek Harness (`dsh`)、T3 Code** 以及通用 HTTP Webhook / stdio MCP Server，将电脑端待拍板的审批与方案多选实时同步至手机主屏、桌面浮窗、小米背屏与手环。
+- **真实离线时间养成（零常驻计时器）**：融合经典桌面宠物的饱食、清洁、心情、健康、窑变成长、打工/学习/出游明信片与轻成就体系；所有数值由纯函数 `settleState(snapshot, nowMs)` 按时间戳差分结算并持久化分段衰减整数余量与掉落周期进度，TypeScript 与 Dart 双端共享 [Golden Tests](./packages/protocol/golden-cases.json) 确保 100% 数值一致；自带时钟回拨保护、虚弱底线（不设永久死亡）与桌面存档损坏保护及备份恢复。
+- **AI Agent 轻决策终端（8 大生态一键接入）**：通过跨平台桌面连接器（`apps/mac-bridge`，内置零框架 Web 控制中心）支持 **Claude Code、Codex CLI、Cursor、Windsurf、OpenCode、Antigravity、DeepSeek Harness (`dsh`)、T3 Code** 以及通用 HTTP Webhook / stdio MCP Server，提供待办队列持久化、低/中危审批白名单减噪、伴工复盘与实时同步。
 - **分级防误触与安全红线**：
-  - `low / medium`：快速确认 / 拒绝 / 多选；
-  - `high`：严禁单击批准，主屏与桌面控制台采用 **1 秒长按蓄力**，小米背屏与手环采用 **两段错位 4 秒自动复位二次确认**（规避 HyperOS 原生长按切壁纸冲突）；
+  - `low / medium`：快速确认 / 拒绝 / 多选（支持低/中危白名单减噪，硬件级禁止高危与壳链式注入进入白名单）；
+  - `high`：严禁单击批准，主屏与桌面控制台采用 **1 秒长按蓄力**，小米背屏与手环采用 **两段错位 4 秒自动复位二次确认**（规避 HyperOS 原生长按切壁纸冲突，并在切页/息屏/过期时自动复位），高危多选与复杂选择（超出 2～3 项、选项过长或含详细说明）统一回主屏审阅；
   - `critical`：服务端硬性拦截背屏与手环批准回执（`403`），强制回主屏或桌面端审阅完整 Diff 后手动确认；语音与 LLM 意图分流同样无法绕过高危拦截。
-- **双路语音与本地优先隐私**：桌边优先调用电脑麦克风（`sox` / `ffmpeg` + 云端 Whisper 或本地 `mlx-whisper`），离桌自动切换手机原生语音识别与 TTS；默认「办公静音仅字幕」；支持任意 OpenAI 兼容模型（含本地 Ollama 离线直连）。
-- **零外部中间件硬件协同**：Android 端内置共享 SQLite（WAL 模式）与自有 `PocketPetContentProvider` + `HardwareActionDispatcher`，供小米 17 Pro 妙享背屏 MAML WebView 毫秒级直读快照与息屏异步回传，不依赖第三方 `UriRoute` 且不冷启 Flutter Engine；完整支持 JSON 存档主权导出/导入（自动剥离密钥）与内置 **GitHub Releases 检查更新**（设置 -> 关于与检查更新）。
+- **双路语音与本地优先隐私**：支持内置端侧离线识别（`sherpa_onnx` / SenseVoice-Small int8 模型）、自定义 OpenAI 兼容 STT 接口（独立密钥隔离）与系统原生三模式切换，四端统一 `16kHz / Mono / 16-bit PCM WAV` 采音；桌边可调用电脑麦克风直录或本地 `mlx-whisper`；默认「办公静音仅字幕」，支持任意 OpenAI 兼容模型（含本地 Ollama 离线直连）。
+- **零外部中间件硬件协同**：Android 端内置共享 SQLite（WAL 模式，单事务原子写入主档、手环投影、背屏脱敏投影与持久化动作队列）与自有 `PocketPetContentProvider` + `HardwareActionDispatcher`，供小米 17 Pro / 17 Pro Max 妙享背屏 MAML WebView 事件驱动直读、息屏零业务轮询与离线动作恢复，不依赖第三方 `UriRoute` 且不冷启 Flutter Engine；提供原壁纸 SHA-256 备份还原与七阶段部署诊断，完整支持 JSON 存档主权导出/导入（自动剥离密钥）与内置 **GitHub Releases 检查更新**（设置 -> 关于与检查更新）。
 
 ---
 
@@ -62,9 +62,9 @@
 
 | 端侧模块 | 目录 | 核心能力 | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **跨端主应用（Android / iOS / macOS / Windows）** | [`apps/mobile`](./apps/mobile/README.md) | 3D 陶瓷分层养宠客厅、窑变成长、商场、明信片相册、决策信箱、双路语音、macOS 双窗自由桌宠 / Windows `.exe` 安装向导与桌面工作台、原生音频/触觉与存档主权 | 核心完成（Windows 提供完整桌面工作台与标准安装器，iOS WidgetKit 需 Xcode 挂载扩展） |
+| **跨端主应用（Android / iOS / macOS / Windows）** | [`apps/mobile`](./apps/mobile/README.md) | 3D 陶瓷分层养宠客厅、窑变成长、商场、明信片相册、决策信箱与低/中危白名单、内置离线/自定义 STT、macOS 双窗桌宠 / Windows `.exe` 安装向导与桌面工作台、全端原生安全凭据仓与存档损坏保护 | 核心完成（Windows 提供完整桌面工作台与标准安装器，iOS WidgetKit 需 Xcode 挂载扩展） |
 | **桌面连接器 & Web 控制中心** | [`apps/mac-bridge`](./apps/mac-bridge/README.md) | Fastify + `ws` 私网网关、随机 Bearer Token 扫码配对、8 大 AI 工具一键合并、MCP Server、Claude Code Hooks、跨平台开机守护（launchd / systemd / Windows Startup） | 核心完成（内嵌官方 Node 22 并自动同步至 `~/.pocket-pet/runtime/mac-bridge`，桌面端零依赖开箱） |
-| **小米 17 Pro 妙享背屏** | [`apps/rearscreen`](./apps/rearscreen/README.md) | `904×572` / `976×596` 纯黑 OLED 单文件离线包、双摄避让安全区、AOD 防烧屏、免 Root 导出/Shizuku 通道 + 桌面 1:1 模拟器 | 真机主链路已跑通（3D 分层 + 背屏矢量为默认主渲染线） |
+| **小米 17 Pro 妙享背屏** | [`apps/rearscreen`](./apps/rearscreen/README.md) | `904×572` / `976×596` 纯黑 OLED 单文件离线包、四样式 3D 分层与跨端布局校准、脱敏精简投影与锁屏隐私开关、AOD 单色防烧屏、待机互动与伴工切看板、免 Root 导出/Shizuku 原壁纸备份还原与部署诊断 + 桌面 1:1 模拟器 | 工程全量门禁与离线 AOD 巡检通过（v0.7.0 五阶段改造待小米 17 Pro / 17 Pro Max 真机复测；旧包升级需重装） |
 | **小米手环腕上延伸端** | [`apps/band`](./apps/band/README.md) | L0 全系高优震动提醒（零侧载默认主力）+ 可选 Xiaomi Vela 快应用（手环 9 / 9 Pro / 10）与三机型桌面 1:1 模拟器 | L0 真机通过；L1 模拟器与 `.rpk` 工具链就绪 |
 | **共享协议与纯函数状态机** | [`packages/protocol`](./packages/protocol) / [`packages/engine`](./packages/engine) | 跨端 TypeScript 数据契约、离线状态机、≤ 1.2 KB 手环投影与 TS/Dart 双端 Golden Tests | 完成并由 CI 强制守护 |
 
@@ -80,7 +80,7 @@ pocket-pet/
 │   ├── protocol/           # 跨端共享 TypeScript 契约与 TS/Dart Golden Tests 样本
 │   └── engine/             # 纯函数离线时间戳养宠状态机与手环精简投影
 ├── apps/
-│   ├── mobile/             # Flutter 跨端主应用（Android + iOS + macOS 桌面版 + 极薄原生层）
+│   ├── mobile/             # Flutter 跨端主应用（Android + iOS + macOS + Windows 桌面版 + 极薄原生层）
 │   ├── rearscreen/         # 小米 17 Pro 背屏单文件离线包（entry-prod）+ 桌面 1:1 模拟器（entry-sim）
 │   ├── band/               # 小米手环 Vela 快应用源码与三机型桌面 1:1 模拟器
 │   └── mac-bridge/         # 跨平台桌面连接器（Fastify + ws + Web 控制中心 + MCP / Hooks）
@@ -143,7 +143,8 @@ pnpm sync:rearscreen-assets
 ## 安全与隐私设计
 
 - **私网隔离**：桌面连接器默认仅接受回环、RFC1918 局域网与 Tailscale（`100.64.0.0/10`）访问，绝不默认暴露公网。
-- **凭据安全**：Bearer Token 与可选 AI API Key 仅存本机受保护配置（`0600` / Keychain），存档导出与诊断日志自动脱敏剥离；支持一键轮换密钥。
+- **凭据安全**：Bearer Token、AI API Key 与自定义 STT Key 存入各端原生安全凭据仓（iOS / macOS Keychain、Android Keystore AES-256-GCM、Windows DPAPI）与 `0600` 本机配置；存档导出与全链路排查日志自动脱敏剥离敏感字段，支持一键轮换密钥。
+- **背屏锁屏脱敏与调用鉴权**：`PocketPetContentProvider` 按调用方身份与锁屏状态分流预序列化投影；默认关闭「解锁后显示任务和字幕」，锁屏态与系统预览不暴露任务正文、语音字幕或决策回执。
 - **闭源 SDK 隔离**：小米手环可选闭源互联 SDK（`xms-wearable-lib*.aar`）与签名私钥均不在仓库分发，由用户按需通过带双层 SHA-256 校验的 `pnpm band:fetch-sdk` 自行拉取。
 
 完整安全边界、已知平台权衡与漏洞私密上报方式请参阅 [`SECURITY.md`](./SECURITY.md)。
@@ -156,6 +157,7 @@ pnpm sync:rearscreen-assets
 - 三层架构与通信协议：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
 - 全链路技术栈与工程基线：[`docs/TECH_STACK.md`](./docs/TECH_STACK.md)
 - 方向 A 视觉与背屏人机规范：[`docs/DESIGN_SYSTEM.md`](./docs/DESIGN_SYSTEM.md)
+- 小米妙享背屏优化与五阶段验收记录：[`docs/REARSCREEN_OPTIMIZATION_PLAN.md`](./docs/REARSCREEN_OPTIMIZATION_PLAN.md) · [`docs/REARSCREEN_PHASE_FIVE.md`](./docs/REARSCREEN_PHASE_FIVE.md)
 - 温润窑瓷音效设计规范：[`docs/SOUND_DESIGN.md`](./docs/SOUND_DESIGN.md)
 - 小米手环腕上适配方案：[`docs/XIAOMI_BAND_DESIGN.md`](./docs/XIAOMI_BAND_DESIGN.md)
 - 里程碑与进度追踪：[`docs/ROADMAP.md`](./docs/ROADMAP.md)
